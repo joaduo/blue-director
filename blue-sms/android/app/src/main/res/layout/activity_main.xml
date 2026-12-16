@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/link_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="8dp"
+        android:textSize="12sp"
+        android:textColor="#8AB4F8"
+        android:background="#1A1A1A" />
+
+    <ListView
+        android:id="@+id/thread_list"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:divider="#222222"
+        android:dividerHeight="1dp" />
+</LinearLayout>

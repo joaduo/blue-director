@@ -1,0 +1,77 @@
+#!/bin/bash
+# bdirector — compatibility alias for `bdocker`, the single env
+# launcher (docs/operations/bdocker.md). Legacy spellings map onto
+# `bdocker -e <env>`; every other argument forwards verbatim. The mode
+# an env launches in (host-single | host-multi | docker-multi |
+# docker-single) is a config decision — see
+# docs/operations/deployment-modes.md.
+#
+#   bdirector                  → bdocker -e beta
+#   bdirector -dev             → bdocker -e dev
+#   bdirector -dev_e2e         → bdocker -e dev_e2e
+#   bdirector -e dev|beta|e2e  → bdocker -e dev|beta|dev_e2e
+#   bdirector -pull            → git pull the selected checkout, then exit
+#   bdirector -ls              → the service table (blauncher --list-services)
+#   bdirector -dev -S          → status; -dev -k vo → stop the window —
+#     the -s/-b/-r/-k/-S/-x/-p/--home/--echo/--reload/--preview/
+#     --kill-window/--stt-reuse-only/--no-seed-grants/--supervisor/-br
+#     surface forwards verbatim to bdocker
+#   bdirector --no-tailscale / --tailscale / --ts-port N  → forwarded
+#   bdirector --private-sidecar / --shared-sidecar        → --sidecar private|shared
+#   bdirector --docker         → ignored with a note — `runtime: docker`
+#     keys in agent_config.yaml decide the mode
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+REAL_FILE="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO="$(cd "$(dirname "$REAL_FILE")/.." && pwd)"
+BDOCKER="$REPO/scripts/bdocker/bdocker"
+
+ENV_SEL=""
+PULL=false
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -dev)               ENV_SEL=dev ;;
+    -beta)              ENV_SEL=beta ;;
+    -dev_e2e|-e2e)      ENV_SEL=dev_e2e ;;
+    -e|--env|--environment)
+      [ $# -ge 2 ] || { echo "bdirector: -e|--env needs an env name" >&2; exit 1; }
+      case "$2" in e2e) ENV_SEL=dev_e2e ;; *) ENV_SEL="$2" ;; esac
+      shift ;;
+    --env=*|--environment=*)
+      case "${1#*=}" in e2e) ENV_SEL=dev_e2e ;; *) ENV_SEL="${1#*=}" ;; esac ;;
+    -pull)              PULL=true ;;
+    -ls|--list-services)
+      exec "$REPO/scripts/blauncher/blauncher" --list-services ;;
+    --private-sidecar)  args+=(--sidecar private) ;;
+    --shared-sidecar)   args+=(--sidecar shared) ;;
+    --docker)
+      echo "bdirector: --docker is a no-op — runtime: keys in agent_config.yaml decide" >&2 ;;
+    --)                 ;;  # pass-through separator — everything else forwards anyway
+    *)                  args+=("$1") ;;
+  esac
+  shift
+done
+
+# bdirector's default env was beta on macOS, dev on Linux — bdocker's
+# own default is dev, so the alias passes -e explicitly.
+if [ -z "$ENV_SEL" ]; then
+  if [ "$(uname -s)" = Linux ]; then ENV_SEL=dev; else ENV_SEL=beta; fi
+fi
+
+if [ "$PULL" = true ]; then
+  case "$ENV_SEL" in
+    beta)          folder="$(dirname "$REPO")/blue-secretary-beta" ;;
+    dev|dev_e2e)   folder="${REPO%-beta}" ;;
+    *)             folder="$REPO" ;;
+  esac
+  git -C "$folder" pull
+  exit $?
+fi
+
+# The beta stack runs its own port-keeper build: reinstall the package +
+# shim from the beta checkout so the running shim isn't whichever env's
+# was last (bdirector's --pkeeper-reinstall).
+[ "$ENV_SEL" = beta ] && args+=(--pkeeper-reinstall)
+
+exec "$BDOCKER" -e "$ENV_SEL" "${args[@]}"

@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# bagent — launcher/status/attach for the blue-agent sidecar
+# (`blue-agent serve`), one detached GNU screen session per checkout.
+#
+#   bagent              ensure the dev sidecar is running
+#   bagent -x           attach (screen -x — Ctrl+A D detaches)
+#   bagent -s           status: screen session, port, /config probe
+#   bagent -k           stop the session and sweep the port
+#   bagent --beta       beta env: 'blue-agent-beta' session,
+#                       ../blue-secretary-beta/blue-agent, port 8770
+#   bagent -p PORT -d DIR   override port / repo dir
+#   bagent --config FILE    pass --config to `serve` (JSON runner
+#                           config; normally blue-secretary pushes
+#                           it via PUT /config, so this is optional)
+#
+# Interop: the dev session is named 'blue-agent' and its port is
+# recorded in ~/.cache/blue-secretary/screen-sessions/blue-agent — the same file
+# run_blue_director.sh reads, so `bbutton` reuses a bagent-started
+# sidecar (and vice versa) as long as the port matches.
+set -euo pipefail
+
+# ----------------------------------------------------------------------
+# Env tables — dev is canonical; --beta swaps all three.
+# ----------------------------------------------------------------------
+# Repo dirs self-resolve from this script's location (readlink -f
+# follows the ~/.local/bin symlink back into its checkout): dev is this
+# checkout's blue-agent, beta the sibling blue-secretary-beta clone's.
+_DEV_REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+
+DEV_SESSION="blue-agent"
+DEV_DIR="$_DEV_REPO"
+DEV_PORT=8767
+
+BETA_SESSION="blue-agent-beta"
+BETA_DIR="$(dirname "$_DEV_REPO")/../blue-secretary-beta/blue-agent"
+BETA_PORT=8770
+
+SESSION="$DEV_SESSION"
+DIR="$DEV_DIR"
+PORT="$DEV_PORT"
+CONFIG_FILE=""
+
+STOP=0
+ATTACH=0
+STATUS=0
+
+SHARED_PORTS_DIR="$HOME/.cache/blue-secretary/screen-sessions"
+
+# ----------------------------------------------------------------------
+# Small helpers (mirror run_blue_director.sh conventions)
+# ----------------------------------------------------------------------
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [options]
+
+  --beta            Beta env — session '$BETA_SESSION', repo $BETA_DIR, port $BETA_PORT
+  -p, --port PORT   Sidecar port (default $DEV_PORT dev / $BETA_PORT beta)
+  -d, --dir DIR     blue-agent repo (default $DEV_DIR dev / $BETA_DIR beta)
+      --config FILE Pass --config FILE to 'blue-agent serve'
+  -x, --attach      Attach to the '$SESSION' screen session
+  -s, --status      Report screen/port/config status and exit
+  -k, --stop        Kill the '$SESSION' screen session and sweep the port
+  -h, --help        Show this help
+
+No options starts the sidecar if it isn't running (idempotent).
+Attach later with: bagent -x   ·   stop with: bagent -k
+EOF
+}
+
+# Screen-session lifecycle (probes, window plumbing, TERM→grace→KILL
+# teardown) comes from screen_stack.sh — sourced in main.
+# Canonical: blue-secretary/port-keeper/scripts/screen_stack.sh.
+
+ports_file() { printf '%s/%s' "$SHARED_PORTS_DIR" "$SESSION"; }
+
+# ----------------------------------------------------------------------
+# Commands
+# ----------------------------------------------------------------------
+attach_session() {
+  local ref
+  ref="$(screen_stack_session_ref "$SESSION")"
+  if [ -n "$ref" ]; then
+    # -x (multi-display) attaches even when attached elsewhere.
+    # PID-qualified — a bare name prefix-matches sibling sessions.
+    exec screen -x "$ref"
+  fi
+  echo "no '$SESSION' screen session — start it first: bagent" >&2
+  exit 1
+}
+
+stop_session() {
+  screen_stack_kill "$SESSION" "$PORT"
+  rm -f "$(ports_file)" 2>/dev/null || true
+  exit 0
+}
+
+svc_pid() { lsof -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
+
+# The real server proc is the venv python — `pgrep -f` on the bare
+# module string also matches the screen/bash -c wrappers (their
+# cmdline embeds the launch command).
+serve_pid() {
+  pgrep -f "\.venv/bin/python -m blue_agent\.cli serve --port $1" \
+    2>/dev/null | head -1 || true
+}
+
+status_session() {
+  echo "$SESSION — status"
+  echo "  folder $DIR"
+  echo "  screen: $SESSION=$(screen_stack_session_exists "$SESSION" && echo up || echo down)"
+  echo
+
+  local pid rc=0
+  pid="$(svc_pid "$PORT")"
+  if [ -n "$pid" ]; then
+    # /docs is the always-on FastAPI probe; /config proves the
+    # agent-user runtime-config code is present.
+    if curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/docs" 2>/dev/null; then
+      printf '  sidecar  :%-5s up      pid %s · http ok\n' "$PORT" "$pid"
+      if curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/config" 2>/dev/null; then
+        echo "           PUT /config supported (agent-user config live)"
+      else
+        echo "           ! PUT /config missing — old sidecar, agent-user isolation inactive"
+        rc=1
+      fi
+    else
+      printf '  sidecar  :%-5s up      pid %s · http FAIL\n' "$PORT" "$pid"
+      rc=1
+    fi
+  else
+    local wpid
+    wpid="$(serve_pid "$PORT")"
+    if [ -n "$wpid" ]; then
+      printf '  sidecar  :%-5s wedged?  pid %s · alive, :%s not listening\n' \
+        "$PORT" "$wpid" "$PORT"
+    else
+      printf '  sidecar  :%-5s down\n' "$PORT"
+    fi
+    rc=1
+  fi
+
+  local recorded
+  recorded="$(cat "$(ports_file)" 2>/dev/null || true)"
+  [ -n "$recorded" ] && [ "$recorded" != "$PORT" ] && {
+    echo "  ! recorded port $recorded != requested $PORT"
+    rc=1
+  }
+  return "$rc"
+}
+
+start_session() {
+  if screen_stack_session_exists "$SESSION"; then
+    if screen_stack_port_in_use "$PORT"; then
+      echo "screen session '$SESSION' already running — attach: bagent -x"
+      return 0
+    fi
+    # `; exec bash` keeps the window alive after the server exits —
+    # a crashed serve leaves the session up with nothing listening.
+    # Restart unless a serve process is still alive (mid-startup).
+    if [ -n "$(serve_pid "$PORT")" ]; then
+      echo "session '$SESSION' exists, serve still starting (port not bound yet) — attach: bagent -x"
+      return 0
+    fi
+    echo "session '$SESSION' alive but sidecar not listening — restarting"
+    # Full teardown, not just `quit`: the wedged serve must die too,
+    # or it keeps holding its RAM after the restart.
+    screen_stack_kill "$SESSION" "$PORT"
+  fi
+  if [ ! -d "$DIR" ]; then
+    echo "blue-agent repo not found: $DIR" >&2
+    exit 1
+  fi
+  if screen_stack_port_in_use "$PORT"; then
+    echo "port $PORT is already listening but no '$SESSION' session — pick another -p or stop the other process" >&2
+    exit 1
+  fi
+
+  mkdir -p "$SHARED_PORTS_DIR"
+  echo "$PORT" > "$(ports_file)"
+
+  local config_arg=""
+  [ -n "$CONFIG_FILE" ] && config_arg=" --config '$CONFIG_FILE'"
+  # `; exec bash` keeps the window (and session) alive after the
+  # command exits — a crashed server doesn't take the session down.
+  screen_stack_new_window "$SESSION" serve \
+    "cd '$DIR' && uv run --extra server python -m blue_agent.cli serve --port $PORT$config_arg"
+  echo "blue-agent sidecar → session '$SESSION' (port=$PORT, repo=$DIR)"
+  echo "attach: bagent -x · status: bagent -s · stop: bagent -k"
+}
+
+# ----------------------------------------------------------------------
+# Entry point
+# ----------------------------------------------------------------------
+main() {
+  local beta=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --beta)        beta=1 ;;
+      -p|--port)     PORT="${2:?'--port' needs a port}"; shift ;;
+      -d|--dir)      DIR="${2:?'--dir' needs a directory}"; shift ;;
+      --config)      CONFIG_FILE="${2:?'--config' needs a file}"; shift ;;
+      -x|--attach)   ATTACH=1 ;;
+      -s|--status)   STATUS=1 ;;
+      -k|--stop)     STOP=1 ;;
+      -h|--help)     usage; exit 0 ;;
+      *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+    esac
+    shift
+  done
+
+  # --beta swaps the defaults; explicit -p/-d still win (flags are
+  # parsed in order, so --beta must come first to be overridden).
+  if [ "$beta" = 1 ]; then
+    case "$PORT" in "$DEV_PORT") PORT="$BETA_PORT" ;; esac
+    case "$DIR"  in "$DEV_DIR")  DIR="$BETA_DIR"  ;; esac
+    case "$SESSION" in "$DEV_SESSION") SESSION="$BETA_SESSION" ;; esac
+  fi
+
+  # Shared screen-session lifecycle — sourced lazily so -h works
+  # without it. Canonical: blue-secretary/port-keeper/scripts/
+  # screen_stack.sh.
+  . "$HOME/.local/lib/screen_stack.sh" || {
+    echo "missing ~/.local/lib/screen_stack.sh — symlink it from blue-secretary/port-keeper/scripts/screen_stack.sh (or run scripts/install)" >&2
+    exit 1
+  }
+
+  screen_stack_is_port "$PORT" || { echo "Invalid port '$PORT' (expected 1-65535)" >&2; exit 1; }
+
+  if [ "$ATTACH" = 1 ]; then attach_session; fi
+  if [ "$STOP" = 1 ]; then stop_session; fi
+  if [ "$STATUS" = 1 ]; then status_session; exit $?; fi
+
+  for cmd in screen lsof curl uv; do
+    command -v "$cmd" >/dev/null 2>&1 || { echo "Missing required command: $cmd" >&2; exit 1; }
+  done
+
+  start_session
+}
+
+main "$@"

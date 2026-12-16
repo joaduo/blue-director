@@ -1,0 +1,34 @@
+# docker-single default seed — the OS accounts + projects the
+# host-multi lane (inner_users: multi) provisions inside the fat
+# container through the real `bsec user add` path. This file is the
+# FALLBACK seed: the env's own agent_config.yaml
+# (agent.docker_single.{secretary,users}) overrides it wholesale when
+# present (stack.sh mounts it at /outer-config/). provision-multi.sh
+# consumes the seed; `{env}` substitutes the env name, so one seed
+# serves every env. Keep it small — the lane proves the mechanism,
+# not scale.
+
+secretary:
+  # agent.secretary.user — the secagent uid. Its live workspace is a
+  # clone of `repo` checked out at <home>/<path> on `branch`; the
+  # director's --home points at that checkout. Under the gitserver /
+  # shared git lanes `repo` becomes the store URL — the local path
+  # below only names the repo (<basename>.git).
+  name: "{env}-secretary"
+  path: "~/projects/{env}"
+  repo: /root/src/secretary-home
+  branch: "{env}"
+
+users:
+  # Regular agent users — `bsec user add` accounts + worker-dispatch
+  # agent_users in the generated agent_config. Their projects stay
+  # registered-but-uncloned until a real dispatch (worker agents need
+  # real auth; this lane only exercises the secagent's echo turn).
+  - name: personal
+    path: ~/projects
+    projects:
+      scratch: {repo: /root/src/personal-scratch}
+  - name: work
+    path: ~/projects
+    projects:
+      notes: {repo: /root/src/work-notes}

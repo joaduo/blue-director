@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""blauncher — lifecycle launcher for the bluedirector stack (the
+Python port of scripts/run_blue_director.sh; see README.md).
+
+Resolves its own location (works through the ~/.local/bin symlink), then
+runs blauncherlib.cli under the repo's .venv (Typer + PyYAML), re-executing
+itself there — or via `uv run` — when started by another interpreter.
+"""
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(os.path.realpath(__file__)).parent
+REPO = HERE.parent.parent
+VENV_PY = REPO / ".venv" / "bin" / "python"
+
+
+def _in_repo_venv() -> bool:
+    try:
+        return Path(sys.prefix).resolve() == (REPO / ".venv").resolve()
+    except OSError:
+        return False
+
+
+if not _in_repo_venv() and not os.environ.get("BLAUNCHER_NO_REEXEC"):
+    os.environ["BLAUNCHER_NO_REEXEC"] = "1"
+    argv = [str(Path(os.path.realpath(__file__))), *sys.argv[1:]]
+    if VENV_PY.exists():
+        os.execv(str(VENV_PY), [str(VENV_PY), *argv])
+    os.execvp("uv", ["uv", "run", "--project", str(REPO), "python", *argv])
+
+sys.path[:0] = [str(HERE), str(REPO)]
+from blauncherlib.cli import main  # noqa: E402
+
+sys.exit(main())

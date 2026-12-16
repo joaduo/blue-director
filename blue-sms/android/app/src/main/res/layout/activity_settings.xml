@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Blue SMS Client"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:paddingBottom="8dp" />
+
+    <EditText
+        android:id="@+id/settings_host"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Host (127.0.0.1 via adb reverse)"
+        android:inputType="textUri" />
+
+    <EditText
+        android:id="@+id/settings_port"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Port"
+        android:inputType="number" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Outbound retries"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:paddingTop="16dp"
+        android:paddingBottom="8dp" />
+
+    <EditText
+        android:id="@+id/settings_retry_count"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Retries"
+        android:inputType="number" />
+
+    <EditText
+        android:id="@+id/settings_retry_interval"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Retry interval (seconds)"
+        android:inputType="number" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="end">
+
+        <Button
+            android:id="@+id/settings_test"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Test server" />
+
+        <Button
+            android:id="@+id/settings_save"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Save" />
+    </LinearLayout>
+</LinearLayout>

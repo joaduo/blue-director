@@ -1,0 +1,69 @@
+# Blue Telegram Client — per-environment configuration.
+#
+# One client per environment — a sibling of the env's blue-director,
+# not shared infra. `bsec telegram up --env <env>` seeds this file as
+#   ~/.config/blue-secretary/<env>.telegram-client.yaml
+# on first run (same file the bdirector launcher window uses on
+# bare-metal envs) and mounts it into the blue-telegram-<env>
+# container. It is watched for changes: edits reload live.
+#
+# WIRING IS NEVER CONFIG — the launcher resolves everything from Port
+# Keeper and injects it as environment variables:
+#
+#   TELEGRAM_BOT_TOKEN            the env's bot token — store it once:
+#                                 port-keeper secret set \
+#                                   blue-secretary/<env>/blue-telegram-client \
+#                                   TELEGRAM_BOT_TOKEN
+#   BLUE_TELEGRAM_DIRECTOR_URL    the env director's HTTP base
+#                                 (the client appends /events and calls
+#                                 /conversations… and /tools/* on it;
+#                                 empty = echo mode)
+#   PKEEPER_TOKEN_BLUE_DIRECTOR   the director's access token (Bearer)
+#   BLUE_TELEGRAM_STT_URL         the shared STT service's HTTP base
+#   PKEEPER_TOKEN_STT_SERVER      its access token when it gates
+#
+# Uncommented keys are required; commented ones are optional overrides.
+
+# THE ALLOWLIST — the only auth gate. Glob patterns (filename syntax,
+# `*` wildcards) matched against the message's chat_id as a string.
+# In private chats the chat_id IS the sender's Telegram user id —
+# e.g. ["123456789"]. Group chats have their own negative ids
+# (["-100…"]). A chat whose id matches may send prompts and receive
+# replies; anyone else gets one "private bot" reply per hour and is
+# otherwise ignored. Empty = serve nobody.
+allowed_chats: []
+#   - "123456789"
+#   - "-100987654321"
+
+# Bus identity prefix — each chat hellos as `client: "mobile"` with
+# `client_id` "<client_id>-<chat_id>", so every Telegram chat is a
+# first-class device with its own focus (coupled/decoupled).
+# client_id: "telegram"
+
+# Inbound voice/audio/video-note → shared STT → prompt: the POST
+# /transcribe timeout.
+# stt_timeout_s: 120
+
+# Per-chat defaults — set at first contact, then each chat's own
+# /verbosity, /auto and /timeout commands take over.
+# defaults:
+#   # `all` forwards every non-quiet agent_message as it lands;
+#   # `last` sends only the turn's final one at turn_end.
+#   verbosity: all
+#   # Automated turns (dispatch notes, wait fires, spontaneous agent
+#   # messages): `important` = only __IMPORTANT__-marked messages
+#   # cross, `all` = everything non-quiet, `none` = silence.
+#   automation: important
+#   # Seconds of inbound silence before a chat's notifications
+#   # disconnect (silent — the next plain message or voice note
+#   # reconnects). `0` = never expire. `/timeout` overrides it per
+#   # chat at runtime.
+#   idle_timeout_s: 7200
+
+# Optional JSON file where per-chat pins, settings and notification
+# lifecycle (receiving, idle_timeout_s, last activity) persist across
+# restarts. Inside the bsec container use
+# /var/lib/blue-telegram/state.json (the directory is bind-mounted).
+# Empty = ephemeral: a restart re-couples every chat to the
+# server-current conversation (`/use` restores any pin).
+# state_file: ""

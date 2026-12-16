@@ -1,0 +1,18 @@
+# Secrets — never commit
+.local.env
+
+# Server-managed state — everything under .storage/ except voices/
+# (reference audio stays versioned).
+.storage/*
+!.storage/voices/
+
+# Runtime state / agent workspace
+plans/
+memory/
+temp/
+.blue_agent/
+
+# Noise
+*.log
+__pycache__/
+.DS_Store

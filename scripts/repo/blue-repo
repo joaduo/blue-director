@@ -1,0 +1,1264 @@
+#!/usr/bin/env bash
+# blue-repo — director-side repo administration for managed worker
+# volumes (`agent.runner.docker_git: secagent`).
+#
+# The director container is the sole git actor for docker-managed
+# projects: every worker's `*-projects` volume mounts rw at the SAME
+# absolute path it has inside the worker (linked-worktree `gitdir:`/
+# `commondir` metadata stores absolute paths), so checkouts created
+# here are exactly what the worker sees. The worker sidecar's
+# `/repo/*` verbs are unchanged — they serve host checkouts.
+#
+# One machine-readable result on stdout (JSON), or one JSON error on
+# stderr plus a non-zero exit. Every subcommand takes `--help`.
+#
+# Usage:
+#   blue-repo prepare  --root DIR --project P --repo URL
+#                      [--checkout NAME|--worktree auto] [--source-ref R]
+#                      [--no-fetch] [--pull] [--agent-user U]
+#   blue-repo publish  --root DIR --project P --repo URL [--checkout NAME]
+#                      [--ref R] [--target-ref R] [--agent-user U]
+#   blue-repo pull     --root DIR --project P --repo URL [--checkout NAME]
+#                      [--source-ref R] [--agent-user U]
+#   blue-repo commit   --root DIR --project P [--checkout NAME]
+#                      [--message MSG]
+#   blue-repo status   --root DIR --project P
+#   blue-repo unmerged --root DIR --project P
+#   blue-repo archive  --root DIR --project P
+#                      [--branch B | --all-unmerged]
+#   blue-repo cleanup  --root DIR --project P --repo URL
+#                      [--checkout NAME] [--branch B]...
+#   blue-repo delete-merged --repo URL --branch B
+#   blue-repo merge  --repo URL --branch B [--target T]
+#
+# Args mirror the old `/repo/*` endpoint parameters; env carries the
+# context the request used to supply:
+#
+#   BLUE_GITSERVER_KEY   ssh private key for the core-net gitserver
+#                        (default: /run/blue-seed/gitserver_key, then
+#                        $HOME/.ssh/gitserver). Only consulted when
+#                        spawning git as the checkout's uid — a
+#                        non-root run uses the caller's own ssh setup.
+#   BLUE_REPO_PYTHON     python3 for the journal-busy probe, branch
+#                        listing and realpath (default: python3 on
+#                        PATH).
+#   GIT                  git binary (default: git on PATH).
+#   PATH                 must provide `gosu` for owner drops,
+#                        `agent-skel` for rules injection on
+#                        clone/worktree-add, `git-branch-commit` for
+#                        `commit`, and `ssh`.
+#
+# Remote validation mirrors the managed-repo contract: local paths
+# (/, ./, ../, ~) pass for dev/test sources; ssh URLs must resolve to
+# `<user>@gitserver/<project>.git` — the core-net gitserver is the
+# only host a managed project talks to.
+set -euo pipefail
+
+PROG=${0##*/}
+GIT=${GIT:-git}
+PY=${BLUE_REPO_PYTHON:-python3}
+SEED_KEY=${BLUE_GITSERVER_KEY:-/run/blue-seed/gitserver_key}
+# The store's accepted URL hosts — `host.docker.internal` is the
+# canonical container-facing name (the gitserver is external to every
+# daemon); `gitserver` is the retired net alias kept for
+# pre-migration configs (ssh config maps both to the seeded key).
+GITSERVER_HOST=host.docker.internal
+GITSERVER_HOST_LEGACY=gitserver
+DELETE_MERGED_VERB=blue-gitserver-delete-merged
+MERGE_VERB=blue-gitserver-merge
+SOURCE_TRACK="refs/blue-agent/source"
+ARCHIVE_PREFIX="archive/"
+DELETEME_PREFIX="DELETEME--"
+
+# -- JSON emitters -------------------------------------------------------
+
+_j() { # escape one JSON string body (no quotes)
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\t'/\\t}
+    s=${s//$'\r'/\\r}
+    printf '%s' "$s"
+}
+_js() { printf '"%s"' "$(_j "$1")"; }                    # quoted string
+_jo() { [ -n "${1:-}" ] && _js "$1" || printf 'null'; }  # null when empty
+_jb() { [ "${1:-0}" = 1 ] && printf 'true' || printf 'false'; }
+_kv()  { printf '"%s":%s' "$(_j "$1")" "$2"; }           # raw json value
+_kvs() { _kv "$1" "$(_js "$2")"; }
+_kvo() { _kv "$1" "$(_jo "${2:-}")"; }
+_kvb() { _kv "$1" "$(_jb "$2")"; }
+
+die() { # code message [status] [extra-fragment "key":json,...]
+    local code=$1 msg=$2 status=${3:-400} extra=${4:-}
+    printf '{"code":%s,"message":%s,"status":%s%s}\n' \
+        "$(_js "$code")" "$(_js "$msg")" "$status" \
+        "${extra:+,$extra}" >&2
+    exit 1
+}
+die_plain() { # the plain-text BlueError equivalent — message only
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+_tail() { printf '%s' "${1:$((${#1} > $2 ? ${#1} - $2 : 0))}"; }
+
+# -- owner drop ----------------------------------------------------------
+# Git spawns as the checkout's file owner when running as root (the
+# worker uid): `gosu <uid>:<gid>` keeps the volume's ownership model and
+# dodges safe.directory. A non-root run whose uid differs from the
+# checkout owner's fails honestly on git's own permission error.
+
+OWNER=""; OWNER_DROP=0; DROP_HOME=""; DROP_SSH=""
+
+_stat_owner() { # uid:gid of $1 (GNU and BSD stat)
+    if stat -c '%u:%g' "$1" 2>/dev/null; then return 0; fi
+    stat -f '%u:%g' "$1"
+}
+
+_drop_env() { # stage key + known_hosts somewhere the uid can read
+    local ids=$1 uid=${ids%%:*} d src key kh
+    d=${TMPDIR:-/tmp}/blue-repo-ssh/$uid
+    mkdir -p "$d"; chmod 700 "$d" 2>/dev/null || true
+    chown "$ids" "$d" 2>/dev/null || true
+    src=$SEED_KEY
+    [ -f "$src" ] || src=${HOME:-/}/.ssh/gitserver
+    key=$d/key kh=$d/known_hosts
+    if [ -f "$src" ] && { [ ! -f "$key" ] || [ "$src" -nt "$key" ]; }; then
+        cp "$src" "$key"
+    fi
+    touch "$kh"
+    chown "$ids" "$key" "$kh" 2>/dev/null || true
+    [ -f "$key" ] && chmod 400 "$key"
+    DROP_HOME=$d
+    DROP_SSH="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$kh -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+}
+
+_set_owner() { # $1 = path whose uid:gid git should run as
+    local ids
+    ids=$(_stat_owner "$1") \
+        || die not_a_checkout "cannot stat $1" 400
+    OWNER=$ids
+    if [ "$(id -u)" = 0 ] && [ "${ids%%:*}" != 0 ] \
+        && command -v gosu >/dev/null 2>&1; then
+        OWNER_DROP=1
+        _drop_env "$ids"
+    else
+        OWNER_DROP=0
+    fi
+}
+
+_as_owner() {
+    if [ "$OWNER_DROP" = 1 ]; then
+        gosu "$OWNER" env HOME="$DROP_HOME" \
+            GIT_SSH_COMMAND="$DROP_SSH" GIT_TERMINAL_PROMPT=0 "$@"
+    else
+        GIT_TERMINAL_PROMPT=0 "$@"
+    fi
+}
+_gitd() { _as_owner "$GIT" -C "$1" "${@:2}"; }
+
+# -- helpers -------------------------------------------------------------
+
+_realpath() {
+    "$PY" -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
+
+_busy() { # 0 when a journal under $1/.blue_agent shows a live session
+    [ -d "$1" ] || return 1
+    "$PY" - "$1" <<'PYEOF'
+import glob, json, os, sys
+root = os.path.join(sys.argv[1], ".blue_agent")
+for path in glob.glob(os.path.join(root, "*/sessions/*.jsonl")):
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        continue
+    resolved = set()
+    state = "unknown"
+    for line in reversed(lines):
+        try:
+            frame = json.loads(line)
+        except Exception:
+            continue
+        kind = frame.get("kind")
+        data = frame.get("data") or {}
+        if kind == "permission_resolved":
+            rid = data.get("request_id")
+            if rid is not None:
+                resolved.add(str(rid))
+            continue
+        if kind == "permission_request":
+            rid = data.get("request_id")
+            if rid is not None and str(rid) not in resolved:
+                state = "waiting_permission"
+            else:
+                continue
+            break
+        if kind in ("turn_result", "interrupted", "error"):
+            state = {"turn_result": "idle"}.get(kind, kind)
+            break
+        if kind == "user_message":
+            state = "interrupted"
+            break
+    if state in ("running", "waiting_permission"):
+        sys.exit(0)
+sys.exit(1)
+PYEOF
+}
+
+_worktree_list() { # realpaths from `git worktree list --porcelain` at $1
+    local out line
+    out=$(_gitd "$1" worktree list --porcelain 2>/dev/null) || return 0
+    while IFS= read -r line; do
+        case $line in
+            "worktree "*) _realpath "${line#worktree }" ;;
+        esac
+    done <<<"$out"
+}
+
+_in_worktree_list() { # $1=main dir  $2=realpath of candidate
+    local line
+    while IFS= read -r line; do
+        [ "$line" = "$2" ] && return 0
+    done < <(_worktree_list "$1")
+    return 1
+}
+
+_ref_exists() {
+    _gitd "$1" rev-parse --verify --quiet "$2" >/dev/null 2>&1
+}
+_ref_sha() {
+    local out
+    out=$(_gitd "$1" rev-parse "$2" 2>/dev/null | head -n1) || out=""
+    printf '%s' "$out"
+}
+_current_branch() {
+    local out
+    out=$(_gitd "$1" symbolic-ref --quiet --short HEAD 2>/dev/null) \
+        || out=""
+    [ "$out" = HEAD ] && out=""
+    printf '%s' "$out"
+}
+_check_ref_name() {
+    _gitd "$1" check-ref-format "refs/heads/$2" >/dev/null 2>&1
+}
+_default_ref() { # origin/HEAD target, then main/master, then HEAD
+    local out b
+    out=$(_gitd "$1" symbolic-ref --quiet --short \
+        refs/remotes/origin/HEAD 2>/dev/null) || out=""
+    case $out in origin/*) printf '%s' "$out"; return 0;; esac
+    for b in main master; do
+        if _ref_exists "$1" "refs/remotes/origin/$b"; then
+            printf 'origin/%s' "$b"; return 0
+        fi
+    done
+    printf 'HEAD'
+}
+
+# The remote a managed project is allowed to talk to. Prints the
+# validated location (local paths pass for dev/test sources).
+_remote() { # $1=configured repo  $2=project
+    local repo host path
+    repo=$(printf '%s' "$1" | tr -d '[:space:]')
+    [ -n "$repo" ] || die no_source \
+        "managed project '$2' has no configured repo" 400 \
+        "$(_kvs project "$2")"
+    case $repo in
+        /*|./*|../*|~*)
+            "$PY" -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' \
+                "$repo"
+            return 0 ;;
+    esac
+    if [[ ! $repo =~ ^(ssh://)?[^/@[:space:]]+@([A-Za-z0-9.-]+)(:[0-9]+)?[:/]([^[:space:]]+)$ ]]; then
+        die invalid_remote \
+            "managed repo '$repo' is not an ssh URL — the director only publishes to the core-net gitserver" 400 \
+            "$(_kvs project "$2")"
+    fi
+    host=${BASH_REMATCH[2]}; path=${BASH_REMATCH[4]}
+    if { [ "$host" != "$GITSERVER_HOST" ] \
+        && [ "$host" != "$GITSERVER_HOST_LEGACY" ]; } \
+        || [ "${path##*/}" != "$2.git" ]; then
+        die invalid_remote \
+            "managed repo '$repo' must be <user>@$GITSERVER_HOST[:port]/$2.git on the shared gitserver" 400 "$(_kvs project "$2")"
+    fi
+    printf '%s' "$repo"
+}
+
+_checkout_dir() { # main|<project>|<project>-N -> dir inside the root
+    local root=$1 project=$2 name=${3:-main} cand
+    if [ -z "$name" ] || [ "$name" = main ] \
+        || [ "$name" = "$project" ]; then
+        printf '%s/%s' "$root" "$project"; return 0
+    fi
+    if [[ ! $name =~ ^([A-Za-z0-9._-]+)-([0-9]+)$ ]] \
+        || [ "${BASH_REMATCH[1]}" != "$project" ] \
+        || [[ $name == */* ]] || [[ $name == *..* ]]; then
+        die_plain "unknown checkout '$name' — expected 'main' or '$project-N'"
+    fi
+    cand=$root/$name
+    if [ "$(_realpath "${cand%/*}")" != "$(_realpath "$root")" ]; then
+        die_plain "checkout '$name' escapes the managed root"
+    fi
+    printf '%s' "$cand"
+}
+
+_inject_rules() { # agent-skel inject on clone/worktree add
+    local d=$1 skel="" self cand
+    skel=$(command -v agent-skel 2>/dev/null || true)
+    if [ -z "$skel" ]; then
+        self=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null \
+            && pwd) || self=""
+        for cand in \
+            "$self/blue-utils/scripts/agent-skel" \
+            /opt/blue/blue-utils/scripts/agent-skel; do
+            [ -x "$cand" ] && { skel=$cand; break; }
+        done
+    fi
+    [ -n "$skel" ] && [ -x "$skel" ] || return 0
+    _as_owner "$skel" inject "$d" >/dev/null 2>&1 || true
+}
+
+# Default-branch ref family used by unmerged/archive — mirrors
+# repo_refs.main_refs: resolved default name, verified refnames under
+# refs/remotes/origin/*, the source-mirror namespace and refs/heads/*.
+# Prints "<name>\t<ref1 ref2...>\t<name1 name2...>" (name may be empty).
+_default_refs() {
+    local d=$1 name="" b ref refs=""
+    local out
+    out=$(_gitd "$d" symbolic-ref --quiet --short \
+        refs/remotes/origin/HEAD 2>/dev/null) || out=""
+    case $out in origin/*) name=${out#origin/};; esac
+    if [ -z "$name" ]; then
+        for b in main master; do
+            for ref in "refs/remotes/origin/$b" "refs/heads/$b"; do
+                if _ref_exists "$d" "$ref"; then name=$b; break 2; fi
+            done
+        done
+    fi
+    local names="$name main master"
+    for b in $name main master; do
+        [ -n "$b" ] || continue
+        for ref in "refs/remotes/origin/$b" "$SOURCE_TRACK/$b" \
+            "refs/heads/$b"; do
+            case " $refs " in *" $ref "*) continue;; esac
+            _ref_exists "$d" "$ref" && refs+="${refs:+ }$ref"
+        done
+    done
+    printf '%s\t%s\t%s' "$name" "$refs" "$names"
+}
+
+_unmerged() { # $1=dir $2="ref1 ref2..." $3="name1 name2..." -> one name
+              # per line for branches not ancestors of any default ref
+    local d=$1 refs=$2 names=$3 b merged ref
+    for b in $(_gitd "$d" for-each-ref \
+        '--format=%(refname:strip=2)' refs/heads 2>/dev/null); do
+        case " $names " in *" $b "*) continue;; esac
+        case $b in
+            "$ARCHIVE_PREFIX"* | "$DELETEME_PREFIX"*) continue ;;
+        esac
+        merged=0
+        for ref in $refs; do
+            if _gitd "$d" merge-base --is-ancestor \
+                "refs/heads/$b" "$ref" >/dev/null 2>&1; then
+                merged=1; break
+            fi
+        done
+        [ "$merged" = 0 ] && printf '%s\n' "$b"
+    done
+}
+
+# Local branches with upstream, last commit and worktree attribution —
+# a JSON array on stdout (mirrors the broker's _branch_list).
+_branch_list() { # $1=dir
+    _as_owner "$PY" - "$1" <<'PYEOF'
+import json, os, subprocess, sys
+d = sys.argv[1]
+gitbin = os.environ.get("GIT", "git")
+env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+def git(*args):
+    try:
+        r = subprocess.run([gitbin, "-C", d, *args],
+                           capture_output=True, text=True, env=env)
+    except Exception:
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+fmt = ("%(refname:short)%00%(objectname:short)%00"
+       "%(upstream:short)%00%(committerdate:unix)%00"
+       "%(contents:subject)")
+out = git("for-each-ref", f"--format={fmt}", "refs/heads")
+cur = git("symbolic-ref", "--quiet", "--short", "HEAD").strip()
+if cur == "HEAD":
+    cur = ""
+self_real = os.path.realpath(d)
+wts = {}
+path = None
+for line in git("worktree", "list", "--porcelain").splitlines():
+    if line.startswith("worktree "):
+        path = line[9:]
+    elif line.startswith("branch "):
+        wts[line[7:]] = path
+branches = []
+for line in out.splitlines():
+    f = (line.split("\x00") + ["", "", "", "", ""])[:5]
+    name, sha, upstream, ts, subject = f
+    b = {"name": name, "sha": sha or None,
+         "upstream": upstream or None, "ts": int(ts or 0),
+         "subject": subject, "current": name == cur}
+    wt = wts.get("refs/heads/" + name)
+    if wt and os.path.realpath(wt) != self_real:
+        b["checked_out_in"] = wt
+    branches.append(b)
+print(json.dumps(branches))
+PYEOF
+}
+
+_skip_frag() { # reason [branch] -> one {"reason":..[,"branch":..]}
+    printf '{"reason":%s%s}' "$(_js "$1")" \
+        "${2:+,\"branch\":$(_js "$2")}"
+}
+
+_branch_worktree() { # $1=dir $2=branch -> path of the worktree holding it ("")
+    local wt="" line
+    while IFS= read -r line; do
+        case $line in
+            "worktree "*) wt=${line#worktree } ;;
+            "branch refs/heads/$2") printf '%s\n' "$wt"; return 0 ;;
+        esac
+    done < <(_gitd "$1" worktree list --porcelain 2>/dev/null)
+}
+
+# Post-merge housekeeping on ONE checkout — LOCAL only, the canonical
+# store is never touched: refresh the source mirror + origin's
+# remote-tracking refs, land on the default branch fast-forwarded to
+# the synced tip, and `git branch -d` each candidate already merged
+# into it. KEEP=1 instead leaves the checked-out branch alone (the
+# drained-queue path — the worker stays on its last branch): merged
+# candidates still drop via -D, with `branch -d`'s two protections —
+# merged-into-HEAD and no-worktree-occupancy — re-verified by hand
+# (store-side ancestry proves the merge; HEAD is the kept branch, so
+# merged-into-HEAD would refuse wrongly). Best-effort: every skip
+# carries a reason, nothing dies.
+# Prints a comma-joined `"k":v` fragment (no braces) the caller
+# embeds — {"default","store_ref","before_branch","after_branch",
+# "default_head","deleted","skipped"}.
+_checkout_cleanup() { # $1=dir $2=validated-source $3=keep(0/1) $4..=candidates
+    local d=$1 src=$2 keep=$3; shift 3
+    local deleted="" skipped="" b err wt
+    local triple name rest names store_ref cur dhead
+    triple=$(_default_refs "$d")
+    name=${triple%%$'\t'*}
+    rest=${triple#*$'\t'}
+    names=${rest#*$'\t'}
+    if [ -z "$name" ]; then
+        printf '"default":null,"deleted":[],"skipped":[%s]' \
+            "$(_skip_frag "no resolved default ref")"
+        return 0
+    fi
+    store_ref=$SOURCE_TRACK/$name
+    # Refresh the source mirror — the authoritative compare/ff ref —
+    # and origin's tracking refs for the worker's own git status.
+    # A failed fetch leaves a stale mirror: ancestor checks stay
+    # conservative (a stale tip can only keep a merged branch, never
+    # delete an unmerged one).
+    _gitd "$d" fetch --quiet "$src" \
+        "+refs/heads/*:$SOURCE_TRACK/*" >/dev/null 2>&1 || true
+    _gitd "$d" fetch --quiet origin >/dev/null 2>&1 || true
+    if _busy "$d"; then
+        printf '"default":%s,"store_ref":%s,"deleted":[],"skipped":[%s]' \
+            "$(_js "$name")" "$(_js "$store_ref")" \
+            "$(_skip_frag "checkout has a live agent session")"
+        return 0
+    fi
+    cur=$(_current_branch "$d")
+    local before=$cur
+    if [ "$keep" != 1 ] && [ "$cur" != "$name" ]; then
+        if [ -n "$(_gitd "$d" status --porcelain 2>/dev/null)" ]; then
+            skipped+="${skipped:+,}$(_skip_frag \
+                "checkout dirty on '$cur' — leaving it" "$cur")"
+            printf '"default":%s,"store_ref":%s,"before_branch":%s,"deleted":[],"skipped":[%s]' \
+                "$(_js "$name")" "$(_js "$store_ref")" \
+                "$(_jo "$cur")" "$skipped"
+            return 0
+        fi
+        if _ref_exists "$d" "refs/heads/$name"; then
+            if ! err=$(_gitd "$d" checkout "$name" 2>&1); then
+                skipped+="${skipped:+,}$(_skip_frag \
+                    "cannot land on '$name': $(_tail "$err" 200)")"
+                printf '"default":%s,"store_ref":%s,"before_branch":%s,"deleted":[],"skipped":[%s]' \
+                    "$(_js "$name")" "$(_js "$store_ref")" \
+                    "$(_jo "$cur")" "$skipped"
+                return 0
+            fi
+        else
+            # No local default yet — create it at the synced tip;
+            # origin/<name> as the start point when present so the
+            # new branch tracks the store.
+            local start=$store_ref
+            _ref_exists "$d" "refs/remotes/origin/$name" \
+                && start="origin/$name"
+            if ! err=$(_gitd "$d" checkout -b "$name" "$start" 2>&1); then
+                skipped+="${skipped:+,}$(_skip_frag \
+                    "cannot land on '$name': $(_tail "$err" 200)")"
+                printf '"default":%s,"store_ref":%s,"before_branch":%s,"deleted":[],"skipped":[%s]' \
+                    "$(_js "$name")" "$(_js "$store_ref")" \
+                    "$(_jo "$cur")" "$skipped"
+                return 0
+            fi
+        fi
+    fi
+    if [ "$keep" != 1 ]; then
+        if _ref_exists "$d" "$store_ref"; then
+            if ! err=$(_gitd "$d" merge --ff-only "$store_ref" 2>&1); then
+                skipped+="${skipped:+,}$(_skip_frag \
+                    "cannot fast-forward '$name' to $store_ref: $(_tail "$err" 200)")"
+            fi
+        fi
+        dhead=$(_ref_sha "$d" HEAD)
+    else
+        # No switch — the synced tip answers "where is the default".
+        dhead=$(_ref_sha "$d" "$store_ref")
+    fi
+    for b in "$@"; do
+        b=${b#refs/heads/}
+        [ -n "$b" ] || continue
+        case " $names " in *" $b "*) continue;; esac
+        case $b in
+            "$ARCHIVE_PREFIX"* | "$DELETEME_PREFIX"*) continue ;;
+        esac
+        if ! _ref_exists "$d" "refs/heads/$b"; then
+            skipped+="${skipped:+,}$(_skip_frag "no local ref" "$b")"
+            continue
+        fi
+        # Only a merge that actually landed is deletable — the source
+        # mirror holds the store's default tip.
+        if ! _gitd "$d" merge-base --is-ancestor \
+            "refs/heads/$b" "$store_ref" >/dev/null 2>&1; then
+            skipped+="${skipped:+,}$(_skip_frag \
+                "not merged into $store_ref — kept" "$b")"
+            continue
+        fi
+        if [ "$keep" = 1 ]; then
+            # `branch -d`'s merged-into-HEAD check is meaningless on a
+            # kept branch — the worktree-occupancy half is re-verified
+            # here and the store-ancestry above replaces the rest.
+            if [ "$b" = "$cur" ]; then
+                skipped+="${skipped:+,}$(_skip_frag \
+                    "checked out here — kept" "$b")"
+                continue
+            fi
+            wt=$(_branch_worktree "$d" "$b")
+            if [ -n "$wt" ]; then
+                skipped+="${skipped:+,}$(_skip_frag \
+                    "checked out in $wt — kept" "$b")"
+                continue
+            fi
+            if err=$(_gitd "$d" branch -D "$b" 2>&1); then
+                deleted+="${deleted:+,}$(_js "$b")"
+            else
+                skipped+="${skipped:+,}$(_skip_frag \
+                    "$(_tail "$err" 200)" "$b")"
+            fi
+            continue
+        fi
+        # `git branch -d` re-checks merged-into-HEAD (and refuses a
+        # branch checked out in a sibling worktree) — the delete
+        # safety, never -D.
+        if err=$(_gitd "$d" branch -d "$b" 2>&1); then
+            deleted+="${deleted:+,}$(_js "$b")"
+        else
+            skipped+="${skipped:+,}$(_skip_frag \
+                "$(_tail "$err" 200)" "$b")"
+        fi
+    done
+    printf '"default":%s,"store_ref":%s,"before_branch":%s,"after_branch":%s,"default_head":%s,"deleted":[%s],"skipped":[%s]' \
+        "$(_js "$name")" "$(_js "$store_ref")" "$(_jo "$before")" \
+        "$(_jo "$(_current_branch "$d")")" "$(_jo "$dhead")" \
+        "$deleted" "$skipped"
+}
+
+_refs_json() { # space-separated refnames -> JSON array
+    local j="" r first=1
+    for r in $1; do
+        [ "$first" = 1 ] || j+=","
+        first=0
+        j+="$(_js "$r")"
+    done
+    printf '[%s]' "$j"
+}
+
+usage() {
+    cat <<EOF
+$PROG — director-side repo administration for managed worker volumes.
+
+prepare  --root DIR --project P --repo URL
+         [--checkout NAME|--worktree auto] [--source-ref R]
+         [--no-fetch] [--pull] [--agent-user U]
+         Clone/fetch the managed checkout and resolve the dispatch
+         checkout. --pull additionally fast-forwards its branch (the
+         managed source_to_agent). --checkout pins an existing
+         <project>-N worktree; --worktree auto picks or creates the
+         first non-busy one.
+publish  --root DIR --project P --repo URL [--checkout NAME]
+         [--ref R] [--target-ref R] [--agent-user U]
+         Push the checkout's ref to the core-net gitserver (the
+         managed agent_to_source). --target-ref defaults to
+         <agent-user>/<ref> namespacing.
+pull     --root DIR --project P --repo URL [--checkout NAME]
+         [--source-ref R] [--agent-user U]
+         Alias for prepare --pull on an existing checkout.
+commit   --root DIR --project P [--checkout NAME] [--message MSG]
+         Commit the checkout's pending work via git branch-commit.
+status   --root DIR --project P
+         Current branch, local branches and linked worktrees.
+unmerged --root DIR --project P
+         Local branches whose tip is not an ancestor of the default
+         ref family (read-only probe).
+archive  --root DIR --project P [--branch B | --all-unmerged]
+         Rename unmerged branches into the archive/ namespace —
+         parked, never deleted.
+cleanup  --root DIR --project P --repo URL [--checkout NAME]
+         [--branch B]... [--keep-branch]
+         Post-merge housekeeping on one checkout — LOCAL only, the
+         store is never touched: land on the default branch
+         fast-forwarded to the fetched source tip, then drop each
+         --branch candidate already merged into it. --keep-branch
+         skips the switch entirely (the drained-queue path): the
+         checkout keeps its current branch and only the merged-candidate
+         deletes run.
+delete-merged --repo URL --branch B
+         The gitserver-side delete-merged ssh verb
+         ($DELETE_MERGED_VERB) — no checkout needed.
+
+Common env: BLUE_GITSERVER_KEY, BLUE_REPO_PYTHON, GIT. Output is one
+JSON object on stdout; failures print a JSON error on stderr and
+exit non-zero.
+EOF
+}
+
+# -- subcommands ---------------------------------------------------------
+
+cmd_prepare() {
+    local ROOT="" PROJECT="" REPO="" CHECKOUT="" WORKTREE="" \
+        SOURCE_REF="" FETCH=1 PULL=0 AGENT_USER=""
+    while [ $# -gt 0 ]; do case $1 in
+        --root) ROOT=$2; shift 2;;
+        --project) PROJECT=$2; shift 2;;
+        --repo) REPO=$2; shift 2;;
+        --checkout) CHECKOUT=$2; shift 2;;
+        --worktree) WORKTREE=$2; shift 2;;
+        --source-ref) SOURCE_REF=$2; shift 2;;
+        --agent-user) AGENT_USER=$2; shift 2;;
+        --no-fetch) FETCH=0; shift;;
+        --pull) PULL=1; shift;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$ROOT" ] && [ -n "$PROJECT" ] && [ -n "$REPO" ] \
+        || die_plain "prepare requires --root, --project and --repo"
+    [ -z "$WORKTREE" ] || [ "$WORKTREE" = auto ] \
+        || die_plain "invalid worktree mode '$WORKTREE' (expected 'auto')"
+    [ -d "$ROOT" ] || die volume_missing \
+        "managed projects root $ROOT is not mounted in the director" \
+        400
+    _set_owner "$ROOT"
+    local pdir=$ROOT/$PROJECT src err
+    src=$(_remote "$REPO" "$PROJECT") || exit 1
+    local warnings="" fetched=0
+    if [ ! -e "$pdir/.git" ]; then
+        if [ -d "$pdir" ] && [ -n "$(ls -A "$pdir" 2>/dev/null)" ]; then
+            die not_a_checkout \
+                "$pdir exists but is not a git checkout" 400 \
+                "$(_kvs project "$PROJECT")"
+        fi
+        if ! err=$(_as_owner "$GIT" clone "$src" "$pdir" 2>&1); then
+            die clone_failed \
+                "git clone $src -> $pdir failed: $(_tail "$err" 300)" \
+                400 "$(_kvs project "$PROJECT")"
+        fi
+        _inject_rules "$pdir"
+    fi
+    if [ "$FETCH" = 1 ] || [ "$PULL" = 1 ]; then
+        # Fetch the VALIDATED remote — never the checkout's own
+        # origin URL: a worker could repoint it. The explicit
+        # refspec keeps refs/remotes/origin/* fresh all the same.
+        if err=$(_gitd "$pdir" fetch --quiet "$src" \
+            "+refs/heads/*:refs/remotes/origin/*" 2>&1); then
+            fetched=1
+        else
+            warnings="fetch source failed: $(_tail "$err" 200)"
+        fi
+    fi
+    local d name created
+    _pick_checkout
+    local pulled="null"
+    if [ "$PULL" = 1 ]; then
+        if _busy "$d"; then
+            die checkout_busy \
+                "checkout ${d##*/} has a live agent session" 409
+        fi
+        pulled=$(_do_pull)
+    fi
+    local head branch default is_wt=0
+    head=$(_ref_sha "$d" HEAD)
+    branch=$(_current_branch "$d")
+    default=$(_default_ref "$pdir")
+    [ "$(_realpath "$d")" != "$(_realpath "$pdir")" ] && is_wt=1
+    printf '{%s,%s,%s,%s,%s,%s,%s,%s,%s,"pulled":%s,"source":{"repo":%s,"location":%s,"default_ref":%s},"warnings":[%s]}\n' \
+        "$(_kvo agent_user "$AGENT_USER")" "$(_kvs project "$PROJECT")" \
+        "$(_kvs cwd "$d")" "$(_kvs checkout "$name")" \
+        "$(_kvb worktree "$is_wt")" "$(_kvb created "$created")" \
+        "$(_kvo branch "$branch")" "$(_kvo head "$head")" \
+        "$(_kvb fetched "$fetched")" "$pulled" \
+        "$(_js "$REPO")" "$(_js "$src")" "$(_jo "$default")" \
+        "${warnings:+$(_js "$warnings")}"
+}
+
+# Shared with cmd_prepare — sets globals d/name/created, reads
+# ROOT/PROJECT/CHECKOUT/WORKTREE/SOURCE_REF/pdir.
+_pick_checkout() {
+    created=0
+    if [ -n "$CHECKOUT" ] && [ "$CHECKOUT" != main ] \
+        && [ "$CHECKOUT" != "$PROJECT" ]; then
+        d=$(_checkout_dir "$ROOT" "$PROJECT" "$CHECKOUT") || exit 1
+        if ! _in_worktree_list "$pdir" "$(_realpath "$d")"; then
+            die_plain "${d##*/} is not a verified worktree of project '$PROJECT'"
+        fi
+        if _busy "$d"; then
+            die checkout_busy \
+                "checkout ${d##*/} has a live agent session" 409
+        fi
+        name=${d##*/}
+        return 0
+    fi
+    if [ "$WORKTREE" = auto ] && _busy "$pdir"; then
+        local n=1 cand base
+        while :; do
+            cand=$ROOT/$PROJECT-$n
+            if [ ! -e "$cand" ]; then
+                base=${SOURCE_REF:-$(_default_ref "$pdir")}
+                if ! err=$(_gitd "$pdir" worktree add --detach \
+                    "$cand" "$base" 2>&1); then
+                    die worktree_failed \
+                        "git worktree add $cand @ $base failed: $(_tail "$err" 300)" \
+                        400
+                fi
+                _inject_rules "$cand"
+                d=$cand name=${cand##*/} created=1
+                return 0
+            fi
+            if _in_worktree_list "$pdir" "$(_realpath "$cand")" \
+                && ! _busy "$cand"; then
+                d=$cand name=${cand##*/}
+                return 0
+            fi
+            n=$((n + 1))
+        done
+    fi
+    d=$pdir name=main
+}
+
+# Shared with cmd_prepare — fetch + ff the checkout's branch.
+# Reads d/src/SOURCE_REF; prints {"ref","branch","head"}.
+_do_pull() {
+    local ref=${SOURCE_REF:-} branch new_sha err
+    if [ -z "$ref" ]; then
+        ref=$(_default_ref "$d")
+        ref=${ref#origin/}
+    fi
+    [ -n "$ref" ] || die missing_source_ref \
+        "cannot resolve a source ref to pull — pass source_ref explicitly" 400
+    if ! err=$(_gitd "$d" fetch --quiet "$src" "$ref" 2>&1); then
+        die source_fetch_failed \
+            "cannot fetch '$ref' from $src: $(_tail "$err" 300)" 400
+    fi
+    branch=$(_current_branch "$d")
+    [ -n "$branch" ] || die detached_head \
+        "$d is on a detached HEAD — nothing to fast-forward" 409
+    new_sha=$(_ref_sha "$d" FETCH_HEAD)
+    if ! err=$(_gitd "$d" merge --ff-only "$new_sha" 2>&1); then
+        die non_fast_forward \
+            "cannot fast-forward '$branch' on $d to ${new_sha:0:12}: $(_tail "$err" 300)" \
+            400
+    fi
+    printf '{"ref":%s,"branch":%s,"head":%s}' \
+        "$(_js "$ref")" "$(_js "$branch")" "$(_jo "$new_sha")"
+}
+
+cmd_pull() {
+    cmd_prepare --pull "$@"
+}
+
+cmd_publish() {
+    local ROOT="" PROJECT="" REPO="" CHECKOUT=main REF="" \
+        TARGET_REF="" AGENT_USER=""
+    while [ $# -gt 0 ]; do case $1 in
+        --root) ROOT=$2; shift 2;;
+        --project) PROJECT=$2; shift 2;;
+        --repo) REPO=$2; shift 2;;
+        --checkout) CHECKOUT=$2; shift 2;;
+        --ref) REF=$2; shift 2;;
+        --target-ref) TARGET_REF=$2; shift 2;;
+        --agent-user) AGENT_USER=$2; shift 2;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$ROOT" ] && [ -n "$PROJECT" ] && [ -n "$REPO" ] \
+        || die_plain "publish requires --root, --project and --repo"
+    local d pdir provisioned=0
+    d=$(_checkout_dir "$ROOT" "$PROJECT" "$CHECKOUT") || exit 1
+    pdir=$ROOT/$PROJECT
+    if [ "$(_realpath "$d")" = "$(_realpath "$pdir")" ]; then
+        [ -e "$d/.git" ] && provisioned=1
+    else
+        if _in_worktree_list "$pdir" "$(_realpath "$d")"; then
+            provisioned=1
+        else
+            die_plain "${d##*/} is not a verified worktree of project '$PROJECT'"
+        fi
+    fi
+    [ "$provisioned" = 1 ] || die not_a_checkout \
+        "checkout $d is not provisioned — nothing to publish" 400 \
+        "$(_kvs project "$PROJECT")"
+    local src
+    src=$(_remote "$REPO" "$PROJECT") || exit 1
+    _set_owner "$d"
+    if _busy "$d"; then
+        die checkout_busy \
+            "checkout ${d##*/} has a live agent session — wait for it to finish or interrupt it" 409
+    fi
+    local src_ref=${REF#refs/heads/} push_src
+    if [ -z "$src_ref" ]; then
+        src_ref=$(_current_branch "$d")
+    fi
+    [ -n "$src_ref" ] || die missing_source_ref \
+        "$d is on a detached HEAD — pass ref explicitly" 400
+    if [[ $src_ref =~ ^[0-9a-fA-F]{7,64}$ ]]; then
+        push_src=$src_ref
+    else
+        _check_ref_name "$d" "$src_ref" || die invalid_source_ref \
+            "'$src_ref' is not a valid branch name" 400
+        push_src=refs/heads/$src_ref
+        _ref_exists "$d" "$push_src" || die missing_source_ref \
+            "unknown ref '$src_ref' on $d" 400
+    fi
+    local src_sha tgt before_sha err out after_sha=""
+    src_sha=$(_ref_sha "$d" "$push_src")
+    [ -n "$src_sha" ] || die missing_source_ref \
+        "cannot resolve '$src_ref' on $d" 400
+    tgt=${TARGET_REF#refs/heads/}
+    if [ -z "$tgt" ]; then
+        # Namespaced default — the managed worker never writes the
+        # source's own branch names unasked.
+        tgt=${AGENT_USER:-managed}/$src_ref
+    fi
+    _check_ref_name "$d" "$tgt" || die invalid_target_ref \
+        "'$tgt' is not a valid branch name" 400
+    if ! out=$(_gitd "$d" ls-remote "$src" "refs/heads/$tgt" 2>&1); then
+        die push_failed "cannot reach $src: $(_tail "$out" 300)" 400
+    fi
+    before_sha=${out%%$'\t'*}
+    before_sha=${before_sha%%$'\n'*}
+    local extra
+    extra="$(_kvs project "$PROJECT"),$(_kvs source_ref "$src_ref"),$(_kvs target_ref "$tgt")"
+    if [ -n "$before_sha" ]; then
+        if ! _gitd "$d" merge-base --is-ancestor \
+            "$before_sha" "$push_src" >/dev/null 2>&1; then
+            die non_fast_forward \
+                "pushing '$src_ref' onto remote ref '$tgt' would rewrite history — the remote tip is not an ancestor. Source repos only accept fast-forward updates." 400 "$extra"
+        fi
+    fi
+    if ! err=$(_gitd "$d" push --quiet "$src" \
+        "$push_src:refs/heads/$tgt" 2>&1); then
+        die push_failed \
+            "push $push_src -> $src:refs/heads/$tgt failed: $(_tail "$err" 300)" \
+            400 "$extra"
+    fi
+    out=$(_gitd "$d" ls-remote "$src" "refs/heads/$tgt" 2>/dev/null) \
+        || out=""
+    after_sha=${out%%$'\t'*}
+    after_sha=${after_sha%%$'\n'*}
+    local post_merge=""
+    # A push that lands on the source's default branch (a merge to
+    # main) leaves the checkout on the pushed plan branch — land it
+    # back on the synced default and drop the merged local branch.
+    # LOCAL only; every skip carries a reason.
+    local dname
+    dname=$(_default_refs "$d"); dname=${dname%%$'\t'*}
+    if [ -n "$dname" ] && [ "$tgt" = "$dname" ]; then
+        post_merge=",\"post_merge\":{$(_checkout_cleanup \
+            "$d" "$src" 0 "$src_ref")}"
+    fi
+    printf '{%s,%s,%s,%s,"source":{"repo":%s,"location":%s,"ref":%s,"sha":%s},"target":{"ref":%s,"exists_before":%s,"sha":%s},"pushed_ref":"refs/heads/%s"%s}\n' \
+        "$(_kvs project "$PROJECT")" "$(_kvo agent_user "$AGENT_USER")" \
+        "$(_kvs checkout "$d")" "$(_kvs direction agent_to_source)" \
+        "$(_js "$REPO")" "$(_js "$src")" "$(_js "$src_ref")" \
+        "$(_jo "$src_sha")" "$(_js "$tgt")" \
+        "$(_jb "$([ -n "$before_sha" ] && echo 1 || echo 0)")" \
+        "$(_jo "$after_sha")" "$(_j "$tgt")" "$post_merge"
+}
+
+cmd_commit() {
+    local ROOT="" PROJECT="" CHECKOUT=main MESSAGE=""
+    while [ $# -gt 0 ]; do case $1 in
+        --root) ROOT=$2; shift 2;;
+        --project) PROJECT=$2; shift 2;;
+        --checkout) CHECKOUT=$2; shift 2;;
+        --message) MESSAGE=$2; shift 2;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$ROOT" ] && [ -n "$PROJECT" ] \
+        || die_plain "commit requires --root and --project"
+    local d
+    d=$(_checkout_dir "$ROOT" "$PROJECT" "$CHECKOUT") || exit 1
+    [ -e "$d/.git" ] || die not_provisioned \
+        "$d is not a provisioned checkout" 400 \
+        "$(_kvs project "$PROJECT")"
+    if _busy "$d"; then
+        die checkout_busy \
+            "$d has an active agent session — refusing repo operation on a checkout in use" 409 \
+            "$(_kvs project "$PROJECT"),$(_kvs checkout "$d")"
+    fi
+    command -v git-branch-commit >/dev/null 2>&1 || die \
+        commit_tool_missing \
+        "git-branch-commit not found — install blue-utils scripts (scripts/install) or put it on PATH" 400 \
+        "$(_kvs project "$PROJECT")"
+    _set_owner "$d"
+    local before after out committed=0 dirty=0 branch
+    before=$(_ref_sha "$d" HEAD)
+    if ! out=$(cd "$d" && _as_owner git-branch-commit \
+        "${MESSAGE:-plan work}" 2>&1); then
+        die commit_failed \
+            "git branch-commit on $d failed: $(_tail "$out" 300)" \
+            400 "$(_kvs project "$PROJECT"),$(_kvs checkout "$d")"
+    fi
+    after=$(_ref_sha "$d" HEAD)
+    [ -n "$after" ] && [ "$after" != "$before" ] && committed=1
+    [ -n "$(_gitd "$d" status --porcelain 2>/dev/null)" ] && dirty=1
+    branch=$(_current_branch "$d")
+    printf '{%s,%s,%s,%s,%s,%s,%s,%s}\n' \
+        "$(_kvs project "$PROJECT")" "$(_kvs checkout "$d")" \
+        "$(_kvo branch "$branch")" "$(_kvb committed "$committed")" \
+        "$(_kvo before_sha "$before")" "$(_kvo head "$after")" \
+        "$(_kvb dirty "$dirty")" "$(_kvs output "$(_tail "$out" 400)")"
+}
+
+cmd_status() {
+    local ROOT="" PROJECT=""
+    while [ $# -gt 0 ]; do case $1 in
+        --root) ROOT=$2; shift 2;;
+        --project) PROJECT=$2; shift 2;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$ROOT" ] && [ -n "$PROJECT" ] \
+        || die_plain "status requires --root and --project"
+    local d=$ROOT/$PROJECT cur branches wts="" wt line first=1
+    [ -e "$d/.git" ] || die not_provisioned \
+        "$d is not a provisioned checkout" 400 \
+        "$(_kvs project "$PROJECT")"
+    _set_owner "$d"
+    cur=$(_current_branch "$d")
+    branches=$(_branch_list "$d")
+    while IFS= read -r line; do
+        case $line in
+            "worktree "*)
+                wt=${line#worktree }
+                [ "$first" = 1 ] || wts+=","
+                first=0
+                wts+="$(_js "$wt")" ;;
+        esac
+    done < <(_gitd "$d" worktree list --porcelain 2>/dev/null)
+    local busy_flag=0
+    _busy "$d" && busy_flag=1 || true
+    printf '{%s,%s,%s,"current":%s,"branches":%s,"worktrees":[%s]}\n' \
+        "$(_kvs project "$PROJECT")" "$(_kvs checkout "$d")" \
+        "$(_kvb busy "$busy_flag")" "$(_jo "$cur")" "$branches" "$wts"
+}
+
+cmd_unmerged() {
+    local ROOT="" PROJECT=""
+    while [ $# -gt 0 ]; do case $1 in
+        --root) ROOT=$2; shift 2;;
+        --project) PROJECT=$2; shift 2;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$ROOT" ] && [ -n "$PROJECT" ] \
+        || die_plain "unmerged requires --root and --project"
+    local d=$ROOT/$PROJECT
+    [ -e "$d/.git" ] || die not_provisioned \
+        "$d is not a provisioned checkout" 400 \
+        "$(_kvs project "$PROJECT")"
+    _set_owner "$d"
+    local triple name rest refs names unmerged="null" item items="" first=1
+    triple=$(_default_refs "$d")
+    name=${triple%%$'\t'*}
+    rest=${triple#*$'\t'}
+    refs=${rest%%$'\t'*}
+    names=${rest#*$'\t'}
+    if [ -n "$refs" ]; then
+        while IFS= read -r item; do
+            [ -n "$item" ] || continue
+            [ "$first" = 1 ] || items+=","
+            first=0
+            items+="$(_js "$item")"
+        done < <(_unmerged "$d" "$refs" "$names")
+        unmerged="[$items]"
+    fi
+    printf '{%s,%s,"action":"unmerged","default":%s,"refs":%s,"unmerged":%s}\n' \
+        "$(_kvs project "$PROJECT")" "$(_kvs checkout "$d")" \
+        "$(_jo "$name")" "$(_refs_json "$refs")" "$unmerged"
+}
+
+cmd_archive() {
+    local ROOT="" PROJECT="" BRANCH="" ALL_UNMERGED=0
+    while [ $# -gt 0 ]; do case $1 in
+        --root) ROOT=$2; shift 2;;
+        --project) PROJECT=$2; shift 2;;
+        --branch) BRANCH=$2; shift 2;;
+        --all-unmerged) ALL_UNMERGED=1; shift;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$ROOT" ] && [ -n "$PROJECT" ] \
+        || die_plain "archive requires --root and --project"
+    local d=$ROOT/$PROJECT
+    [ -e "$d/.git" ] || die not_provisioned \
+        "$d is not a provisioned checkout" 400 \
+        "$(_kvs project "$PROJECT")"
+    if _busy "$d"; then
+        die checkout_busy \
+            "$d has an active agent session — refusing repo operation on a checkout in use" 409 \
+            "$(_kvs project "$PROJECT"),$(_kvs checkout "$d")"
+    fi
+    _set_owner "$d"
+    local triple name rest refs names targets="" unmerged_field="" item first=1
+    triple=$(_default_refs "$d")
+    name=${triple%%$'\t'*}
+    rest=${triple#*$'\t'}
+    refs=${rest%%$'\t'*}
+    names=${rest#*$'\t'}
+    if [ "$ALL_UNMERGED" = 1 ]; then
+        local ujson="" ufirst=1
+        while IFS= read -r item; do
+            [ -n "$item" ] || continue
+            targets+="$item "
+            [ "$ufirst" = 1 ] || ujson+=","
+            ufirst=0
+            ujson+="$(_js "$item")"
+        done < <(
+            [ -n "$refs" ] && _unmerged "$d" "$refs" "$names" || true
+        )
+        unmerged_field=",\"unmerged\":[$ujson]"
+    else
+        BRANCH=${BRANCH#refs/heads/}
+        [ -n "$BRANCH" ] \
+            || die_plain "archive requires --branch or --all-unmerged"
+        targets="$BRANCH "
+    fi
+    local archived="" skipped="" first_a=1 first_s=1 n dest err
+    for n in $targets; do
+        case " $names " in
+            *" $n "*) die default_branch \
+                "refusing to archive the default branch '$n'" 400 \
+                "$(_kvs project "$PROJECT"),$(_kvs branch "$n")" ;;
+        esac
+        case $n in
+            "$ARCHIVE_PREFIX"* | "$DELETEME_PREFIX"*)
+                [ "$ALL_UNMERGED" = 1 ] && continue
+                die already_archived \
+                    "branch '$n' is already archived" 409 \
+                    "$(_kvs project "$PROJECT"),$(_kvs branch "$n")" ;;
+        esac
+        if ! _ref_exists "$d" "refs/heads/$n"; then
+            die unknown_branch "unknown branch '$n' on $d" 404 \
+                "$(_kvs project "$PROJECT"),$(_kvs branch "$n")"
+        fi
+        dest=$ARCHIVE_PREFIX$n
+        if _ref_exists "$d" "refs/heads/$dest"; then
+            if [ "$ALL_UNMERGED" = 1 ]; then
+                [ "$first_s" = 1 ] || skipped+=","
+                first_s=0
+                skipped+="{\"branch\":$(_js "$n"),\"reason\":$(_js "$dest exists")}"
+                continue
+            fi
+            die archive_exists \
+                "branch '$dest' already exists on $d" 409 \
+                "$(_kvs project "$PROJECT"),$(_kvs branch "$n")"
+        fi
+        if ! err=$(_gitd "$d" branch -m "$n" "$dest" 2>&1); then
+            die archive_failed \
+                "git branch -m $n $dest on $d failed: $(_tail "$err" 300)" \
+                400 "$(_kvs project "$PROJECT"),$(_kvs branch "$n")"
+        fi
+        [ "$first_a" = 1 ] || archived+=","
+        first_a=0
+        archived+="{\"from\":$(_js "$n"),\"to\":$(_js "$dest")}"
+    done
+    local cur branches refs_field=""
+    cur=$(_current_branch "$d")
+    branches=$(_branch_list "$d")
+    [ -n "$refs" ] && refs_field=",\"refs\":$(_refs_json "$refs")"
+    printf '{%s,%s,"action":"archive","default":%s%s%s,"archived":[%s]%s,"current":%s,"branches":%s}\n' \
+        "$(_kvs project "$PROJECT")" "$(_kvs checkout "$d")" \
+        "$(_jo "$name")" "$refs_field" "$unmerged_field" \
+        "$archived" \
+        "${skipped:+,\"skipped\":[${skipped}]}" \
+        "$(_jo "$cur")" "$branches"
+}
+
+cmd_cleanup() {
+    local ROOT="" PROJECT="" REPO="" CHECKOUT=main KEEP=0
+    local BRANCHES=()
+    while [ $# -gt 0 ]; do case $1 in
+        --root) ROOT=$2; shift 2;;
+        --project) PROJECT=$2; shift 2;;
+        --repo) REPO=$2; shift 2;;
+        --checkout) CHECKOUT=$2; shift 2;;
+        --branch) BRANCHES+=("$2"); shift 2;;
+        --keep-branch) KEEP=1; shift;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$ROOT" ] && [ -n "$PROJECT" ] && [ -n "$REPO" ] \
+        || die_plain "cleanup requires --root, --project and --repo"
+    local d pdir provisioned=0
+    d=$(_checkout_dir "$ROOT" "$PROJECT" "$CHECKOUT") || exit 1
+    pdir=$ROOT/$PROJECT
+    if [ "$(_realpath "$d")" = "$(_realpath "$pdir")" ]; then
+        [ -e "$d/.git" ] && provisioned=1
+    else
+        if _in_worktree_list "$pdir" "$(_realpath "$d")"; then
+            provisioned=1
+        else
+            die_plain "${d##*/} is not a verified worktree of project '$PROJECT'"
+        fi
+    fi
+    [ "$provisioned" = 1 ] || die not_provisioned \
+        "$d is not a provisioned checkout" 400 \
+        "$(_kvs project "$PROJECT")"
+    if _busy "$d"; then
+        die checkout_busy \
+            "$d has an active agent session — refusing repo operation on a checkout in use" 409 \
+            "$(_kvs project "$PROJECT"),$(_kvs checkout "$d")"
+    fi
+    local src
+    src=$(_remote "$REPO" "$PROJECT") || exit 1
+    _set_owner "$d"
+    local report branches
+    report=$(_checkout_cleanup "$d" "$src" "$KEEP" \
+        ${BRANCHES[@]+"${BRANCHES[@]}"})
+    branches=$(_branch_list "$d")
+    printf '{%s,%s,"action":"cleanup",%s,"branches":%s}\n' \
+        "$(_kvs project "$PROJECT")" "$(_kvs checkout "$d")" \
+        "$report" "$branches"
+}
+
+cmd_delete_merged() {
+    local REPO="" BRANCH=""
+    while [ $# -gt 0 ]; do case $1 in
+        --repo) REPO=$2; shift 2;;
+        --branch) BRANCH=$2; shift 2;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$REPO" ] && [ -n "$BRANCH" ] \
+        || die_plain "delete-merged requires --repo and --branch"
+    # The verb lives on the gitserver — no checkout needed. The
+    # caller's ssh setup (entrypoint-installed Host gitserver +
+    # ~/.ssh/gitserver) provides the identity; the bare repo name is
+    # extracted from the configured URL.
+    local m host port path name
+    if [[ ! $REPO =~ ^(ssh://)?[^/@[:space:]]+@([A-Za-z0-9.-]+)(:([0-9]+))?[:/]([^[:space:]]+)$ ]] \
+        || { [ "${BASH_REMATCH[2]}" != "$GITSERVER_HOST" ] \
+            && [ "${BASH_REMATCH[2]}" != "$GITSERVER_HOST_LEGACY" ]; }; then
+        die invalid_remote \
+            "delete-merged needs an ssh://git@$GITSERVER_HOST[:port]/ source inside the container: '$REPO'" 400
+    fi
+    host=${BASH_REMATCH[2]}; port=${BASH_REMATCH[4]}; path=${BASH_REMATCH[5]}
+    name=${path##*/}
+    case $name in *.git) ;; *) die invalid_remote \
+        "repo URL path is not a bare repo: '$REPO'" 400 ;; esac
+    local out port_arg=()
+    [ -n "$port" ] && port_arg=(-p "$port")
+    if ! out=$(ssh -o BatchMode=yes "${port_arg[@]}" \
+        "git@$host" \
+        "$DELETE_MERGED_VERB $name $BRANCH" 2>&1); then
+        die delete_failed \
+            "delete-merged refused: $(_tail "$out" 300)" 400
+    fi
+    printf '{"repo":%s,"deleted":%s,"via":"ssh://git@%s","output":%s}\n' \
+        "$(_js "$name")" "$(_js "$BRANCH")" \
+        "$(_j "$host")" "$(_js "$out")"
+}
+
+cmd_merge() {
+    local REPO="" BRANCH="" TARGET=""
+    while [ $# -gt 0 ]; do case $1 in
+        --repo) REPO=$2; shift 2;;
+        --branch) BRANCH=$2; shift 2;;
+        --target) TARGET=$2; shift 2;;
+        --help|-h) usage; exit 0;;
+        *) die_plain "unknown option: $1";;
+    esac; done
+    [ -n "$REPO" ] && [ -n "$BRANCH" ] \
+        || die_plain "merge requires --repo and --branch"
+    # The verb lives on the gitserver — no checkout needed: it moves
+    # refs/heads/<target> (the repo default when --target is omitted)
+    # onto refs/heads/<branch>'s tip via a compare-and-swap
+    # update-ref, fast-forward only. Same ssh-argv shape as
+    # delete-merged.
+    local m host port path name
+    if [[ ! $REPO =~ ^(ssh://)?[^/@[:space:]]+@([A-Za-z0-9.-]+)(:([0-9]+))?[:/]([^[:space:]]+)$ ]] \
+        || { [ "${BASH_REMATCH[2]}" != "$GITSERVER_HOST" ] \
+            && [ "${BASH_REMATCH[2]}" != "$GITSERVER_HOST_LEGACY" ]; }; then
+        die invalid_remote \
+            "merge needs an ssh://git@$GITSERVER_HOST[:port]/ source inside the container: '$REPO'" 400
+    fi
+    host=${BASH_REMATCH[2]}; port=${BASH_REMATCH[4]}; path=${BASH_REMATCH[5]}
+    name=${path##*/}
+    case $name in *.git) ;; *) die invalid_remote \
+        "repo URL path is not a bare repo: '$REPO'" 400 ;; esac
+    local out rc port_arg=() verb
+    verb="$MERGE_VERB $name $BRANCH${TARGET:+ $TARGET}"
+    [ -n "$port" ] && port_arg=(-p "$port")
+    out=$(ssh -o BatchMode=yes ${port_arg+"${port_arg[@]}"} \
+        "git@$host" "$verb" 2>&1) && rc=0 || rc=$?
+    # The verb's first stdout word is the refusal/ok code.
+    local state=${out%% *}
+    if [ "$rc" -ne 0 ]; then
+        local code=$state status=400
+        case $code in
+            non_fast_forward|target_moved) status=409 ;;
+            *) code=merge_refused ;;
+        esac
+        die "$code" "merge refused: $(_tail "$out" 300)" "$status"
+    fi
+    printf '{"repo":%s,"branch":%s,"target":%s,"state":%s,"sha":%s,"via":"ssh://git@%s","output":%s}\n' \
+        "$(_js "$name")" "$(_js "$BRANCH")" "$(_jo "$TARGET")" \
+        "$(_js "$state")" "$(_js "${out##* }")" \
+        "$(_j "$host")" "$(_js "$out")"
+}
+
+main() {
+    local op=${1:-}
+    [ $# -gt 0 ] && shift
+    case $op in
+        prepare) cmd_prepare "$@" ;;
+        publish) cmd_publish "$@" ;;
+        pull) cmd_pull "$@" ;;
+        commit) cmd_commit "$@" ;;
+        status) cmd_status "$@" ;;
+        unmerged) cmd_unmerged "$@" ;;
+        archive) cmd_archive "$@" ;;
+        cleanup) cmd_cleanup "$@" ;;
+        delete-merged) cmd_delete_merged "$@" ;;
+        merge) cmd_merge "$@" ;;
+        --help|-h|"") usage ;;
+        *) die_plain "unknown operation '$op' — see $PROG --help" ;;
+    esac
+}
+
+main "$@"

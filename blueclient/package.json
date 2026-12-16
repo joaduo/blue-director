@@ -1,0 +1,36 @@
+{
+  "name": "blueclient",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc -b && vite build",
+    "preview": "vite preview",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:fast": "playwright test --grep @fast"
+  },
+  "dependencies": {
+    "dompurify": "3.5.0",
+    "highlight.js": "11.12.0",
+    "lucide-vue-next": "^1.0.0",
+    "marked": "18.3.0",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.44",
+    "wasm-media-encoders": "^0.7.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-vue": "^6.0.10",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.5",
+    "vitest": "5.1.2",
+    "vue-tsc": "^3.3.14",
+    "ws": "^8.23.0"
+  }
+}

@@ -1,0 +1,23 @@
+# Agent workspace — created by the blue-agent lifecycle inside
+# checkouts; never committed anywhere.
+.blue_agent/
+.blue-utils.manifest
+.plans-history/
+# .plans/ stays unignored on purpose: git branch-close commits it as the archive.
+
+# Local env and secrets
+.env
+.env.*
+!.env.example
+local.env
+
+# OS / editor noise
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Node
+node_modules/

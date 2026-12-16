@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Blue Smart Recorder</string>
+    <string name="channel_name">Voice recorder</string>
+
+    <!-- Notification control panel: icon content descriptions (defaults — the service rebinds them per state). -->
+    <string name="panel_retry_desc">Resend take - Retry the take that failed to send</string>
+    <string name="panel_repeat_desc">Repeat - Read the last reply again</string>
+    <string name="panel_slot_desc">Cancel take - Discard the recording; nothing is transcribed or sent</string>
+    <string name="panel_record_desc">Record a take</string>
+    <string name="panel_media_keys_desc">Media keys - Off; tap to intercept watch and headset keys again</string>
+    <string name="panel_hands_free_desc">Hands-free conversation</string>
+    <string name="panel_mute_desc">Mute</string>
+
+    <!-- blue screen: shown under the record button and spoken by TTS. -->
+    <string name="blue_sent">Sent</string>
+    <string name="blue_error_prefix">Error, %1$s</string>
+    <string name="blue_error_not_configured">set the server in settings</string>
+    <string name="blue_error_server_not_found">server not found</string>
+    <string name="blue_error_no_connection">no connection</string>
+    <string name="blue_error_agent_unavailable">agent unavailable</string>
+    <string name="blue_error_audio_rejected">audio rejected</string>
+    <string name="blue_error_stt_off">speech recognition is off</string>
+    <string name="blue_error_server">server error</string>
+    <string name="blue_error_mic_blocked">microphone blocked</string>
+    <string name="blue_error_too_short">take too short</string>
+    <string name="blue_error_recording_failed">recording failed</string>
+    <string name="blue_error_web_client">web client not found</string>
+    <string name="blue_limit_sent">Limit reached, sent</string>
+    <string name="blue_no_reply">No reply</string>
+    <string name="blue_not_understood">Couldn\'t understand</string>
+    <string name="blue_agent_error">The agent failed</string>
+    <string name="blue_nothing_to_repeat">Nothing to repeat</string>
+    <string name="blue_watch_sent">Sent…</string>
+    <string name="blue_watch_thinking">Thinking…</string>
+    <string name="blue_no_speech">Nothing heard</string>
+    <string name="blue_hands_free_stopped">Hands-free stopped</string>
+    <string name="blue_focus_deleted">Conversation deleted — now on %1$s</string>
+    <string name="blue_focus_refused">Conversation not found — now on %1$s</string>
+</resources>

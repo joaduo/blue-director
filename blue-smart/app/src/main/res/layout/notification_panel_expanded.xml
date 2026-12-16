@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Notification control panel, expanded: the collapsed row on top, then the
+  Hands Free bar's left toggles — media keys, the hands-free loop and the
+  global mute.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    tools:ignore="UseAppTint">
+
+    <include layout="@layout/notification_panel" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/panel_media_buttons"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/panel_media_keys_desc"
+            android:src="@drawable/ic_media_buttons"
+            android:tint="@color/panel_icon" />
+
+        <ImageButton
+            android:id="@+id/panel_hands_free"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/panel_hands_free_desc"
+            android:src="@drawable/ic_hand"
+            android:tint="@color/panel_icon" />
+
+        <ImageButton
+            android:id="@+id/panel_mute"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/panel_mute_desc"
+            android:src="@drawable/ic_volume_off"
+            android:tint="@color/panel_icon" />
+    </LinearLayout>
+</LinearLayout>

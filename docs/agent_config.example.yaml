@@ -1,0 +1,413 @@
+# Secretary agent config — merged over config.yaml.
+# The secretary runs on a coding agent (Devin / Claude) hosted by the
+# secagent sidecar — see agent.secretary below. Its persona is the
+# secretary home's AGENTS.md + .devin/rules/ (seeded from home-skel/ by
+# scripts/setup/create_secretary_home_repo.sh), not a config key.
+# Example only — `bsec init` copies it to
+# ~/.config/blue-secretary/agent_config.yaml for you (`--env dev|beta`
+# seeds the <env>.-prefixed variant instead); adjust after that.
+
+# Authentication: no `auth:` block exists any more. Human clients
+# (web browser, Android) send user:H1 verified by PortKeeper's
+# /clients/verify — provision them with
+#   echo "$PASS" | pkeeper client hash <user> | pkeeper client set <user>
+# Services and local tools use Bearer tokens (.service-token /
+# .voice-token in the secretary home). BLUEDIRECTOR_NO_AUTH=1 is the
+# explicit open-gate escape for tests — without a keeper identity or
+# that flag the server refuses to boot.
+
+agent:
+  port: 8766
+  plans_dir: plans            # home-relative
+  config_poll_s: 1.0          # config file watch interval; 0 disables
+                            # hot-reload (POST /config/reload still works)
+  # env_mode — the env's deployment shape. Absent = auto-detection
+  # (runtimes + home decide: host-single / host-multi / docker-multi).
+  # docker-single = the WHOLE env is one disposable fat container
+  # (blue-ds-<env>) owned by `bdocker -e <env>` — a self-contained
+  # sandbox (echo ACP secretary, no secrets) for deployment testing,
+  # not a real env. The host launchers (blauncher/bdirector) refuse
+  # such envs outright. See docs/operations/docker-single-testbed.md.
+  # env_mode: docker-single
+  # docker_single:             # required when env_mode: docker-single
+  #   inner_users: single      # single | multi — the inner account
+  #                            # model (multi = real `bsec user add`
+  #                            # accounts inside the container)
+  #   git: gitserver           # gitserver | local | shared — the inner
+  #                            # canonical store: an in-container sshd +
+  #                            # git-serve on :8011 | plain repos under
+  #                            # /root/src | the host's shared store
+  #   publish: 127.0.0.1:18022 # web client publication; absent = the
+  #                            # env's keeper blue-web-client record
+  #   git_port: 0              # git: shared — the shared store's port
+  #                            # (0 = its keeper record)
+  #   ssh_identity: ""         # git: shared — private key enrolled on
+  #                            # the shared store (bsec gitserver grant)
+  #   secretary:               # inner_users=multi seed — the secagent
+  #     name: "{env}-secretary"# account ({env} expands to the env name;
+  #     path: "~/projects/{env}"# falls back to
+  #     repo: /root/src/secretary-home  # docker/docker-single/users.yaml)
+  #     branch: "{env}"
+  #   users: []                # inner agent users — same shape as
+  #                            # docker/docker-single/users.yaml;
+  #                            # every runtime: key is stripped (no DinD)
+  sessions:
+    # home-relative; per-day JSONL dirs + index.json MRU (every stored
+    # conversation, unbounded). Conversations
+    # hold the bus's stored events (docs/reference/event-bus.md); the older
+    # ".storage/conversations" store predates them and is not read.
+    dir: .storage/conversations-v2
+    resume_latest: true       # reopen most recently used session on boot
+    title_reminder_user_msgs: 1  # once a conversation has this many user
+                              # messages and still its default title, append
+                              # a one-shot [System note: …] to that turn's
+                              # prompt asking the agent to rename it via
+                              # rename_conversation (0 disables); the
+                              # default 1 rides the first user turn
+    write_delay_s: 0          # >0 batches JsonlList appends via TimedFlusher
+    index_delay_s: 2.0        # index.json batched-write window
+  # secrets — the writable-secrets allowlist behind the director's
+  # /secrets endpoints (Blue Client's Credentials settings section).
+  # Any verified human client may write the listed secrets — nothing
+  # else. `target` picks the vault slot: a bare role resolves inside
+  # this env, `shared/<role>` the shared mirror, `g/e/r` a full
+  # identity; absent = the director's own role. Whether a write lands
+  # is still the keeper's call — the director's write grant covers the
+  # env's own roles (`<group>/<env>/*:*`, seeded at env create /
+  # seed_grants); the shared mirror stays owner-side unless the keeper
+  # owner grants it. Writes are write-only for humans (status = set/
+  # unset names) and audited to <home>/secrets-audit.jsonl.
+  # secrets:
+  #   - name: GROQ_API_KEY
+  #     target: voice-server
+  #   - name: DEVIN_API_KEY
+  #     target: blue-agent
+  #   - name: GITHUB_TOKEN        # → <group>/<env>/blue-director
+  speech:
+    # Who speaks automated turns (a dispatched agent finished) when no
+    # connected client shows their conversation and it is the
+    # server-current one: none | voice-server.
+    automation_fallback: none
+  secretary:
+    # runtime: docker          # the director itself runs in a
+    #                        # blue-director-<env> container on both
+    #                        # networks (docs/operations/docker-director.md) —
+    #                        # `bsec docker up` renders it into the
+    #                        # env's compose project, the launcher
+    #                        # skips the host agent window; credentials
+    #                        # freeze into the seed at `up` (no live
+    #                        # keeper calls inside)
+    backend: blue-agent        # blue-agent (auto/unset = blue-agent) —
+                             # restart-only (BLUEDIRECTOR_BACKEND env
+                             # wins); echo-style testing runs through the
+                             # echo ACP agent below, not a backend
+    url: http://127.0.0.1:8771  # blue-agent backend: the dedicated
+                              # secagent sidecar hosting the secretary's
+                              # own sessions (secagent window;
+                              # BLUEBUTTON_SECAGENT_URL env wins)
+    agent: devin               # devin | claude | echo — default agent of new
+                             # conversations; each conversation picks its
+                             # own at creation (web header picker,
+                             # POST /conversations/new {agent, model},
+                             # new_conversation tool) and keeps it.
+                             # Hot-reloaded: affects new conversations only.
+                             # `echo` is the testing ACP agent (echo-acp):
+                             # verbatim replies, `!sleep N` holds a turn —
+                             # what the e2e stack binds conversations to
+    # model: swe-1             # default model of new conversations on the
+    #                        # default agent (unset = the agent's own
+    #                        # default; the sidecar's GET /models lists
+    #                        # the valid values). Hot-reloaded like agent
+    permission:
+      mode: bypass             # unattended — no permission prompts
+    user:                      # secagent isolation — one dedicated OS user
+                             # per env (`bsec user add <name>
+                             # --is-secretary` provisions it, fail closed).
+                             # `bsec config --for secagent` resolves this
+                             # block into the JSON the secagent (window or
+                             # container) passes to `blue-agent serve --config`.
+      name: secretary          # OS user (beta env: secretary-beta)
+      path: "~/projects/dev"   # project dir under that user's home
+                             # — for `runtime: docker` use an
+                             # ABSOLUTE path inside the invoking
+                             # user's home (the VM share boundary);
+                             # it becomes the servers' --home and the
+                             # container bind mount, auto-cloned from
+                             # `repo` when absent/empty
+      repo: "/Users/myuser/src/secretary-home"  # origin repo cloned into
+                             # the project dir by setup_project
+      branch: "dev"            # home branch for this env (beta: "beta")
+      # runtime: docker        # the secagent sidecar runs inside a
+      #                        # blue-secagent-<env> container on the
+      #                        # private secretary network
+      #                        # (docs/operations/docker-director.md) — `bsec
+      #                        # docker up` brings it up, the launcher
+      #                        # skips the host secagent window; the
+      #                        # secretary home is bind-mounted
+      #                        # same-path so sessions edit plans/,
+      #                        # memory/, .storage/ in place
+      # setup_scripts:         # optional lifecycle overrides for this
+      #   setup_project: "scripts/setup_secretary_project.sh"  # project
+      #   setup_plan: null     # (flattened into the exported project —
+      #   teardown_plan: null  #  no per-plan lifecycle for the home)
+    # poll_s: 0.5              # journal poll interval while awaiting a turn
+    # timeout_s: 600           # max wait for a Devin turn
+  projects:
+    # project_create (secretary tool) / `bsec project add` mint,
+    # import or adopt the CANONICAL git remote on the shared
+    # blue-gitserver store — the canonical repo lives at
+    # /srv/git/<name>.git there and `repo:` is registered as the ssh
+    # URL the agent user's runtime speaks. repos_root below is the
+    # legacy host-canonical root: only `canonical=host` projects
+    # land under it.
+    repos_root: "~/src"           # ~ = the server (secretary) user's
+                                  # home, e.g. /Users/secretary/src
+                                  # (canonical=host escape hatch only)
+    # skeleton: "skeleton"        # seed dir copied into new repos —
+                                  # repo-relative or absolute
+                                  # (default: skeleton/ in the
+                                  # blue-secretary repo). A skeleton
+                                  # root may hold per-template subdirs
+                                  # (pages-vue/, python-cli/, …):
+                                  # `template: <name>` seeds from that
+                                  # subdir; no template = the root's
+                                  # own files are the seed.
+    # Canonical location (per create, not a config key): project_create
+    # canonical=gitserver (default) mints in a temp dir, pushes to the
+    # shared blue-gitserver store (/srv/git/<name>.git, hardened) and
+    # registers repo: as ssh://git@host.docker.internal:<port>/<name>.git
+    # (runtime: docker users) or ssh://git@127.0.0.1:<port>/<name>.git
+    # (host users). With github, the remote is created and recorded in
+    # the store's remotes.yaml — `bsec gitserver mirror` / the
+    # gitserver_mirror tool publish it (GitHub is a downstream mirror,
+    # never canonical). canonical=host mints repos_root/<name> —
+    # the local-only escape hatch for tests/fixtures. adopt=true
+    # (--adopt) instead registers a repo already on the store —
+    # pushed by hand or by another env — without minting or pushing;
+    # it must exist and have a main branch.
+    github:
+      # Dedicated GitHub identity for project_create: creates remotes,
+      # clones repo_url imports and pushes — agent checkouts never see
+      # it. Either credential works: ssh_key (dedicated account's key
+      # pair) covers git transport; token_file (a fine-grained PAT)
+      # covers repo creation via the REST API and https clones.
+      # PAT resolution: token_file > $GITHUB_TOKEN > an authed `gh`
+      # CLI. $GITHUB_TOKEN is the Port Keeper named secret on the
+      # director role (frozen into the docker director's seed, exported
+      # at boot) — no file needed in dockerized envs:
+      #   port-keeper secret set blue-secretary/<env>/blue-director GITHUB_TOKEN
+      # The secretary's push identity is a separate keeper secret,
+      # GH_TOKEN on blue-agent-secretary (secagent only; workers never
+      # get it):
+      #   port-keeper secret set blue-secretary/<env>/blue-agent-secretary GH_TOKEN
+      user: "blue-secretary-bot"  # the dedicated account's login
+      # owner: "my-org"           # org/owner new remotes land under
+                                  # (default: user)
+      # ssh_key: "~/.ssh/id_ed25519_github"   # git transport key
+      # token_file: "~/.config/blue-secretary/github.token"  # PAT
+      # host: "github.com"        # GHE: its api is <host>/api/v3
+  runner:
+    docker_network: legacy
+    # docker_git: worker           # who talks to gitserver for docker
+                                 # agent_users: `worker` (default) —
+                                 # each worker clones/pushes with its
+                                 # own key + egress rule; `secagent`
+                                 # (isolated mode only) — workers lose
+                                 # the key, DNS route and firewall
+                                 # hole; the DIRECTOR is the sole repo
+                                 # actor (scripts/repo/blue-repo via
+                                 # bluedirector.repo_manager) over each
+                                 # worker's projects volume, mounted rw
+                                 # into the director container at the
+                                 # same absolute path — the secagent
+                                 # mounts it read-only and holds no
+                                 # gitserver credential.
+    docker_subnet_pool: "172.16.0.0/12"
+    docker_protected_cidrs: []
+    kind: blue                 # blue-agent sidecar (`blue-agent serve`)
+    url: http://127.0.0.1:8767  # sidecar port (8765 voice, 8766 agent,
+                              # 8771 secretary sidecar)
+    agents: [devin, claude]    # allowed backends; claude needs its
+                             # shared binary + per-user auth (bsec
+                             # user doctor reports readiness)
+    default_agent: devin       # backend for dispatches with no
+                             # explicit agent= override — the
+                             # secretary's agent_backend tool can
+                             # change it at runtime (not persisted)
+    # devin_path: /opt/devin/bin/devin   # devin CLI for agent users;
+                                       # default <agent-home>/.local/bin/devin
+    # claude_path: /usr/local/libexec/blue-agent/claude
+                                       # shared claude binary for agent
+                                       # users (the SDK bundles one; bsec
+                                       # installs/uses it system-wide)
+    permission:
+      mode: bypass             # unattended — no permission prompts
+    max_sessions: 4            # concurrent turns in flight (idle ok)
+    poll_s: 5.0                # reaper status-poll interval (seconds)
+    worktree_auto: false       # busy dispatch -> auto parallel <project>-N
+                             # git worktree (opt-in; dispatch_plan can
+                             # still pass worktree="auto" explicitly)
+    # loop_guard_enabled: true # runaway no-op shell-call guard (sidecar
+                             # level — every dispatched agent gets it):
+                             # N consecutive no-op `exec` calls (`true`,
+                             # `:`, `exit 0`, `true;`) inside the window
+                             # interrupt the turn and record a
+                             # `loop_guard` journal event, re-emitted on
+                             # the bus as `agent_loop_guard`
+    # loop_guard_max_noops: 5  # consecutive no-op calls that trip it
+    # loop_guard_window_s: 60  # streak window in seconds
+    # acp_idle_timeout_s: 1800 # pooled `devin acp`/`echo-acp` procs idle
+                             # longer than this are shut down by the
+                             # sidecar's reaper (next use respawns
+                             # lazily); 0 disables the reaper
+    # process_sweep_enabled: true # post-turn leftover-process sweep:
+                             # after every terminal frame the sidecar
+                             # scans the session's backend proc tree
+                             # for dev-server-shaped strays (npm/vite/
+                             # uvicorn/... holding a LISTEN port) and
+                             # journals a `leftover_processes` event —
+                             # the client notifications drawer shows it
+                             # with a per-report kill button; nothing
+                             # is killed automatically
+    # process_sweep_settle_s: 3  # seconds after turn end before the
+                             # tree scan (the backend's own cleanup
+                             # gets a moment first)
+    # process_sweep_user_delay_s: 12 # last-agent-out follow-up: when
+                             # the ending session was the agent_user's
+                             # last live one, a uid-wide `ps` scan
+                             # catches leftovers that escaped the tree
+                             # (setsid/double-fork) — agent-user mode
+                             # only, so your own dev servers are never
+                             # flagged
+    # process_sweep_ignore: []   # extra cmdline regexes that veto a
+                             # hit (known-good leftovers)
+
+    agent_user_setup_scripts:
+      # Supports 3 path types
+      # /Users/myuser/src/blue-agent/scripts/create_user.sh # full
+      # ~/src/blue-agent/scripts/create_user.sh # home relative
+      # scripts/create_user.sh # blue-agent repo relative
+      #
+      # Any entry may carry a `setup_scripts` map overriding these
+      # defaults — precedence is project > user > config (this block).
+      # Set a key to null to skip that lifecycle step for the entry.
+
+      setup_user: "scripts/setup_user.sh"
+      setup_project: "scripts/setup_project.sh"
+      setup_plan: "scripts/setup_plan.sh"
+      teardown_plan: "scripts/teardown_plan.sh"
+      # setup_new_project: "scripts/setup_new_project.sh"
+      # Out-of-band step — consumed by `bsec project add` to mint the
+      # canonical repo (env: REPO_PATH/PROJECT_NAME/SEED_BRANCH/
+      # SEED_FILES), never run by the broker dispatch lifecycle.
+      # Override it to customize seeding (LICENSE, .gitignore, …).
+    agent_users:
+      worker: # path inferred as "/Users/worker"
+        path: "~/projects" # projects are saved under /Users/worker/projects
+        projects:
+          # We define projects here — `repo:` is the canonical git
+          # remote the agent clones and repo_sync pushes to: normally
+          # a shared-gitserver ssh:// URL (see `bsec gitserver url`).
+          # The checkout's `origin` IS this URL — clone sets it and
+          # setup_project pins it; there is no second canonical remote.
+          myproject:
+            # SSH git URL on the shared store — the canonical remote.
+            # Project final path /Users/worker/projects/myproject
+            # `repo:` is also what the privileged repo-admin tools
+            # (repo_status / repo_sync / repo_branch /
+            # project_provision) fetch/push — they address this URL
+            # directly and resolve projects by name only.
+            repo: "ssh://git@127.0.0.1:8011/myproject.git"
+
+          myproject-beta:
+            # Project final path /Users/worker/projects/myproject-beta
+            repo: "ssh://git@127.0.0.1:8011/myproject-beta.git"
+
+          bluebutton:
+            # Local path — legacy host-canonical entry; `bsec
+            # gitserver migrate` seeds it onto the store and rewrites
+            # this line to the ssh:// form.
+            repo: "/Users/myuser/src/bluebutton"
+
+      worker2:
+        path: "~/projects"
+        projects:
+          blue-agent:
+            # Host user -> the published loopback form of the store URL
+            repo: "ssh://git@127.0.0.1:8011/blue-agent.git"
+
+      myuser: # same as main user -> breaks glass (we want to run Headed software for example)
+        path: "~/src/libs"
+        projects:
+          blue-agent:
+            repo: "blue-agent" # or "./blue-agent" (means relative to the user's path)
+
+      # dockerized:            # runtime: docker — the user's whole agent
+      #   runtime: docker      # stack (sidecar + agent CLIs + checkouts)
+      #   path: "~/projects"   # runs inside ONE container:
+      #   projects:            # `bsec docker build && bsec docker up`.
+      #     blue-secretary:    # `path` resolves under /home/<user> INSIDE
+      #       repo: "ssh://git@host.docker.internal:8011/blue-secretary.git"
+      #                        # the container; the secretary routes all
+      #                        # session/repo calls to the user's sidecar —
+      #                        # via BLUEDIRECTOR_DOCKER_SIDECARS when launched
+      #                        # through `bdirector` (keeper-resolved), else
+      #                        # an explicit sidecar_url: "http://127.0.0.1:P".
+      #                        # `repo:` is the host-gateway store URL —
+      #                        # host.docker.internal reaches the shared
+      #                        # blue-gitserver from ANY docker daemon (its
+      #                        # sshd publishes 0.0.0.0:<keeper port>;
+      #                        # `bsec gitserver up` once — see
+      #                        # docs/operations/gitserver.md; `bsec gitserver
+      #                        # migrate` seeds every local-path or
+      #                        # remote-URL repo: onto it and rewrites these
+      #                        # lines; `bsec docker seed <project>` does one
+      #                        # by hand). Host-mode users use the
+      #                        # ssh://git@127.0.0.1:<port>/ form instead.
+
+      # secretary:             # the secretary home user — do NOT hand-
+      #   path: "~/projects"   # write this; `bsec config --for secagent`
+      #   projects:            # exports it from agent.secretary.user:
+      #     dev:
+      #       repo: "/Users/myuser/src/secretary-home"
+      #       kind: secretary-home   # continuously-edited workspace —
+      #       branch: "dev"          # skips the dirty-checkout gate;
+      #                              # branch → $BRANCH in lifecycle env
+      #       setup_scripts:
+      #         setup_project: "scripts/setup_secretary_project.sh"
+      #         setup_plan: null     # no per-plan lifecycle for the home
+      #         teardown_plan: null
+
+# Reply language detection lives in config.yaml's `tts:` section —
+# `tts.language_detection.{enabled,languages}` (see
+# docs/config.example.yaml). The director reads it from the merged
+# config to stamp `lang` (ISO 639-1) on agent_message/message_end
+# bus events; an uncommented `tts:` block here would override that
+# section in the merge.
+# tts:
+#   language_detection:
+#     enabled: true        # false = no `lang` on reply events
+#     languages: [en, es]  # allowlist; unset = lingua's full set
+
+# bdocker (scripts/bdocker — docs/operations/bdocker.md): Docker-first launcher
+# options per env. Ignored by the director and the host launchers.
+bdocker:
+  voice: auto        # host voice server: auto (macOS + reachable shared
+                     # STT) | true | false
+  web: true          # host vite web client
+  hud: false         # host BlueHUD (opt-in)
+  sms: false         # start the env's Blue SMS Client container on up
+  telegram: false    # start the env's Blue Telegram Client container on up
+
+# env_services — the env's own service set: it REPLACES what the `env`
+# group token means for a bare launch and `-s|-k|-r|-S env` in BOTH
+# launchers (bdocker and blauncher). Values are service keys,
+# aliases or keeper roles — the same tokens the -s lists take — plus the
+# `shared`/`all` group tokens (`env` itself is rejected as
+# self-referential). Shared members (stt, git, and) ride UP with the
+# env; env teardown is shared-safe and never stops them. Explicit CLI
+# tokens still resolve on top. A selected service that fails a hard
+# prerequisite (e.g. `dr` without agent.secretary.runtime: docker, `and`
+# without adb on PATH) aborts with a clear reason — never silently
+# dropped. Absent = the built-in env set.
+# env_services: [sec, dr, dk, vo, web, hud, tail, sms, tg, stt, and]

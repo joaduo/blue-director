@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# install: thin wrapper — the unified repo installer (scripts/install at
+# the repo root) owns the git-* glob now, along with the venv, the
+# ~/.local/bin symlinks and the config seeding. Kept so old paths keep
+# working; forwards all args (e.g. --check).
+#
+# Installed git-* files are copies, not links: re-run after editing a
+# tool. New tools are picked up automatically if they follow the git-*
+# naming.
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$here/../../scripts/install" "$@"

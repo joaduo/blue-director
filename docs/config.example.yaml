@@ -1,0 +1,187 @@
+# Voice server + shared client config (config.yaml).
+# The voice server reads ONLY this file; the director merges
+# agent_config.yaml on top (see docs/agent_config.example.yaml).
+# Example only — copy to ~/.config/blue-secretary/config.yaml by hand
+# (per-env variant: <env>.config.yaml) and adjust.
+
+# Authentication: no `auth:` block exists any more. Human clients
+# (web browser, Android) send user:H1 verified by PortKeeper's
+# /clients/verify — provision them with
+#   echo "$PASS" | pkeeper client hash <user> | pkeeper client set <user>
+# Services and local tools use Bearer tokens (.service-token /
+# .voice-token in the secretary home). BLUEDIRECTOR_NO_AUTH=1 is the
+# explicit open-gate escape for tests — without a keeper identity or
+# that flag the server refuses to boot.
+
+# Audio devices — names as reported by the OS; run with none set to
+# list candidates, or pick them from the voice server's logs.
+# device: "MacBook Pro Microphone"     # input (BLUEBUTTON_DEVICE wins)
+# output_device: "MacBook Pro Speakers" # output (BLUEBUTTON_OUTPUT_DEVICE)
+
+recordings_dir: .storage/recordings # where <ts>.wav + <ts>.txt land;
+                           # relative to the secretary home, or absolute.
+                           # BLUEBUTTON_RECORDINGS_DIR overrides.
+# save_recordings: false   # true = keep takes in recordings_dir: mic
+                           # takes (<ts>.wav + .txt) and every uploaded
+                           # /transcribe take stored AS-IS (raw
+                           # .upload.<ext> blob + .json sidecar with the
+                           # gate report + STT trace) — corpus capture,
+                           # see docs/reference/stt-corpus.md. false = nothing kept.
+
+# Whisper models: larger = better, slower. Useful picks:
+#   mlx-community/whisper-large-v3-mlx       full large-v3 (~3 GB)
+#   mlx-community/whisper-large-v3-fp16      fp16 (~3 GB)
+#   mlx-community/whisper-large-v3-8bit      quantized (~1.6 GB)
+#   mlx-community/distil-whisper-large-v3    distilled, faster, less precise
+stt:
+  enabled: true            # false = record only, no transcription
+  engine: mlx-whisper
+  model: mlx-community/whisper-large-v3-turbo
+  language: null           # null = auto-detect; or a code like "es", "en"
+  fallback: groq           # DIRECTOR takes only: service down or
+                           # service_url unset -> Groq cloud (needs
+                           # GROQ_API_KEY); "none" = takes fail. The
+                           # voice satellite is service-only — it never
+                           # falls back. stt.model: groq = cloud-only
+                           # takes (no local whisper needed at all).
+  # initial_prompt: null    # free prose merged into the whisper prompt
+  # vocabulary: null        # term list biasing transcription — unset/null
+                           # keeps the built-ins (Devin, Claude, Blue
+                           # Secretary); any list, even [], replaces them
+                           # outright, so [] + initial_prompt = full
+                           # control of the prompt
+  # Local-mic VAD only — the Mac microphone's recorder segmenter
+  # (VadSegmenter); uploaded takes are gated service-side by the
+  # vad_filter_* keys below, not by these.
+  local_mic_vad_enabled: false
+  local_mic_vad_silence_gap_ms: 500
+  #                          # silence that closes a segment -> transcribe
+  #                          # it while still recording; 0 = batch mode
+  # local_mic_vad_silence_stop_ms: 900
+  #                          # longer silence ends the turn (auto-stop);
+  #                          # null = only the button stops
+  # service_url: http://127.0.0.1:8773  # shared STT service
+  #                          # (BLUEBUTTON_STT_URL wins): the director's
+  #                          # uploaded-take intake and the voice satellite
+  #                          # both carry no in-process whisper — without
+  #                          # it takes route to Groq per `fallback`/`model`
+  #                          # and the satellite can't transcribe at all.
+  #                          # Server-to-server auth is the PortKeeper
+  #                          # grant, not `auth:`.
+  # detect_timeout_s: 15     # DIRECTOR side: cap on the /detect-speech
+  #                          # silence preflight a forwarded take runs
+  #                          # before transcription — deliberately small
+  #                          # (stt.timeout_s covers the full call).
+  # idle_timeout_s: 300      # SERVICE side: drop the models from RAM after
+  #                          # this many idle seconds; the next take
+  #                          # reloads them (slower). Read by the shared
+  #                          # service (`bluedirector voice stt`), not the
+  #                          # voice servers. unset/0 = never unload
+  #                          # (BLUEBUTTON_STT_IDLE_TIMEOUT_S wins)
+  # vad_filter: true         # SERVICE side: silero-VAD silence gate on
+  #                          # /transcribe audio before whisper — a take
+  #                          # with no speech never reaches the model and
+  #                          # the report (speech_detected, speech_ms,
+  #                          # total_ms, segments) rides the response.
+  #                          # Read by the shared service, not the voice
+  #                          # servers (BLUEBUTTON_VAD_FILTER wins)
+  # vad_filter_threshold: 0.5      # speech-probability cutoff
+  # vad_filter_min_speech_ms: 250  # drop detections shorter than this
+  # vad_filter_min_silence_ms: 300 # pause budget — pauses up to this
+  #                          # stay in the audio; a longer silence is
+  #                          # dropped and ~2×pad_ms of breath remains
+  # vad_filter_pad_ms: 150         # silence kept at each segment
+  #                          # edge; default = min_silence_ms ÷ 2, so
+  #                          # a dropped pause leaves ~min_silence of
+  #                          # breath (e.g. budget 200 → 100 per side)
+  # vad_filter_join_fade_ms: 30    # crossfade at each splice —
+  #                          # default = pad_ms ÷ 5; blends the two
+  #                          # kept silence edges, 0 = hard cut
+  # WS /stream (continuous transcription — clients connect DIRECTLY
+  # to the shared service, e.g. blue-hud on ?codec=opus) — SERVICE
+  # side, read by the shared service like the vad_filter_* keys.
+  # UI-MANAGED: the stream_* and speaker_* keys below are live-editable
+  # from blue-hud's settings panel (GET/PATCH /settings on the STT
+  # service directly — global across envs); its Save rewrites this
+  # file via yaml.safe_dump, touching only these keys but dropping
+  # comments.
+  # stream_threshold: 0.5        # silero speech-probability cutoff
+  # stream_min_silence_ms: 500   # an utterance closes after this much
+  #                          # continuous silence (+ stream_pad_ms)
+  # stream_pad_ms: 200           # audio kept before each detected
+  #                          # utterance start (context)
+  # stream_min_speech_ms: 250    # shorter utterances are dropped
+  # stream_max_utterance_s: 30   # force-close over-long utterances
+  # stream_partial_min_s: 0.5    # first partial needs this much speech
+  # stream_partial_interval_s: 1.0 # re-transcription cadence while an
+  #                          # utterance is open
+  # stream_word_timestamps: true # whisper word-level timings (a DTW
+  #                          # pass per transcription) — the stream
+  #                          # events' annotations.words[]/wps need
+  #                          # them; false drops both but keeps the
+  #                          # rest of the annotations
+  # speaker_ref: .storage/speaker/me.wav
+  #                          # SERVICE side: a reference recording of
+  #                          # the user's voice (a few seconds of clean
+  #                          # speech). /stream embeds it once (ECAPA-TDNN
+  #                          # speaker encoder via speechbrain, lazy like
+  #                          # the other models) and scores every
+  #                          # utterance against it — annotations carry
+  #                          # speaker "me"/"other" + speaker_score
+  #                          # (cosine similarity) + speaker_threshold.
+  #                          # Home-relative or absolute; unset/missing
+  #                          # file = speaker annotations off (null).
+  # speaker_threshold: 0.7   # "me" cutoff on the cosine similarity —
+  #                          # tune per mic/channel; the raw score is
+  #                          # always in the annotation for tuning
+  # speaker_enabled: true    # off = no speaker annotations while
+  #                          # keeping speaker_ref (the HUD panel's
+  #                          # Speaker toggle)
+
+tts:
+  enabled: true            # false = never speak
+  language: es             # default lang when the caller doesn't say
+  echo: true               # speak the transcript on /recording/stop
+  # say_voice: "Paulina"   # optional explicit `say` voice
+  # language_detection:    # reply language detection (lingua-py) —
+  #   enabled: true        # the DIRECTOR detects each agent reply once
+  #   languages: [en, es]  # and stamps `lang` (ISO 639-1, or "und")
+                           # on its agent_message/message_end bus
+                           # events so every client picks the right
+                           # TTS voice/locale. languages = allowlist;
+                           # keep it to the languages replies can
+                           # really be in — over lingua's full set
+                           # very short replies get unreliable.
+                           # Hot-reloaded (POST /config/reload or the
+                           # config watcher); the voice satellite reads
+                           # the same block for its own rendering.
+
+button:
+  mode: mac_mic_browser_tts # browser_mic = the web client records+speaks;
+                           # mac_mic_browser_tts = Mac mic, browser TTS;
+                           # auto = browser when a client is connected,
+                           # else the macOS pipeline (distinct beep)
+
+beeps:                     # confirmation tones; per-event overrides of
+                           # the built-in defaults. freq=Hz, ms=pulse
+                           # length, count=pulses, gap_ms=silence between
+                           # pulses, vol=0-1. POST /button reload_config
+                           # applies changes without a restart.
+  start:     {freq: 880, ms: 90, vol: 0.5}            # recording start (toggle)
+  stop:      {freq: 660, ms: 90, vol: 0.5}            # recording stop (toggle)
+  auto_stop: {freq: 880, ms: 70, count: 2, gap_ms: 90}  # VAD end
+  press:     {freq: 980, ms: 60}            # hold-to-talk down
+  release:   {freq: 560, ms: 60}            # hold-to-talk up
+  no_client: {freq: 440, ms: 160, count: 2, gap_ms: 120, vol: 0.35}
+  repeat:    {freq: 520, ms: 80}            # re-speaking last reply
+  stop_speaking: {freq: 330, ms: 120}       # barge-in ack
+  stt_failed:    {freq: 240, ms: 160, count: 2, gap_ms: 90, vol: 0.30}
+  agent_down:    {freq: 300, ms: 200, vol: 0.30}
+  reload:    {freq: 700, ms: 50, count: 3, gap_ms: 60, vol: 0.20}
+
+agent:
+  enabled: true            # send the transcript to the bluedirector
+                           # secretary (POST {url}/chat/stream);
+                           # false = speak the transcript (tts.echo)
+  url: http://127.0.0.1:8766
+  # timeout_s: 120         # SSE read timeout

@@ -1,0 +1,137 @@
+#!/bin/sh
+# blue-gitserve — authorized_keys forced command. Translates the
+# ssh URL path forms clients use (`<p>.git`, `/<p>.git`, absolute
+# `/srv/git/<p>.git`) onto the bare store, then hands the sanitized
+# command to git-shell (which only ever runs git-{upload,receive}
+# -{pack,archive}). argv selects the key class: `git-serve
+# --read-only` is what `bsec gitserver grant --read-only` pins —
+# pull-only keys (upload-pack/upload-archive), no pushes, no
+# delete-merged, no tag. The `blue-gitserver-delete-merged <repo>.git
+# <branch>` verb is the ONE destructive-shaped wire op — it deletes a
+# branch only when fully merged into the repo's default branch; the
+# check runs inside blue-gitserver-delete-merged. The
+# `blue-gitserver-init <repo>.git <branch>` verb provisions a bare
+# repo server-side so dockerized callers need no docker exec. The
+# `blue-gitserver-tag <repo>.git session/<id> <target> [msg]` verb
+# writes an annotated session tag on an already-pushed commit —
+# immutable metadata, refused on conflict. The `blue-gitserver-merge
+# <repo>.git <branch> [target]` verb fast-forwards the target onto
+# the branch tip via a compare-and-swap update-ref — the one
+# write-shaped wire op that mutates a shared ref; non-fast-forward
+# is refused outright.
+set -eu
+set -f  # no glob expansion when word-splitting the verb's args
+
+ro=0
+if [ "${1:-}" = "--read-only" ]; then
+    ro=1
+fi
+
+cmd=${SSH_ORIGINAL_COMMAND:-}
+case "$cmd" in
+    "blue-gitserver-delete-merged "*)
+        [ "$ro" = 1 ] && {
+            echo "git-serve: read-only key" >&2
+            exit 1
+        }
+        case "$cmd" in
+            *".."*)
+                echo "git-serve: path escape refused" >&2
+                exit 1
+                ;;
+        esac
+        # verb + two bare args (repo.git, branch) — charset is
+        # checked inside the script, so word-splitting is safe.
+        set -- $cmd
+        [ $# -eq 3 ] || {
+            echo "git-serve: bad delete-merged invocation" >&2
+            exit 1
+        }
+        exec /usr/local/bin/blue-gitserver-delete-merged "$2" "$3"
+        ;;
+    "blue-gitserver-init "*)
+        [ "$ro" = 1 ] && {
+            echo "git-serve: read-only key" >&2
+            exit 1
+        }
+        case "$cmd" in
+            *".."*)
+                echo "git-serve: path escape refused" >&2
+                exit 1
+                ;;
+        esac
+        # verb + two bare args (repo.git, branch) — charset is
+        # checked inside the script, so word-splitting is safe.
+        set -- $cmd
+        [ $# -eq 3 ] || {
+            echo "git-serve: bad init invocation" >&2
+            exit 1
+        }
+        exec /usr/local/bin/blue-gitserver-init "$2" "$3"
+        ;;
+    "blue-gitserver-tag "*)
+        [ "$ro" = 1 ] && {
+            echo "git-serve: read-only key" >&2
+            exit 1
+        }
+        case "$cmd" in
+            *".."*)
+                echo "git-serve: path escape refused" >&2
+                exit 1
+                ;;
+        esac
+        # verb + repo.git + tag + target + optional message words —
+        # word-splitting is safe (the script validates the charset of
+        # every structured arg and rejoins the message).
+        set -- $cmd
+        [ $# -ge 4 ] || {
+            echo "git-serve: bad tag invocation" >&2
+            exit 1
+        }
+        repo=$2 tagname=$3 target=$4
+        shift 4
+        exec /usr/local/bin/blue-gitserver-tag "$repo" "$tagname" "$target" "$*"
+        ;;
+    "blue-gitserver-merge "*)
+        [ "$ro" = 1 ] && {
+            echo "git-serve: read-only key" >&2
+            exit 1
+        }
+        case "$cmd" in
+            *".."*)
+                echo "git-serve: path escape refused" >&2
+                exit 1
+                ;;
+        esac
+        # verb + repo.git + branch + optional target — word-splitting
+        # is safe (the script validates the charset of every arg).
+        set -- $cmd
+        [ $# -ge 3 ] && [ $# -le 4 ] || {
+            echo "git-serve: bad merge invocation" >&2
+            exit 1
+        }
+        exec /usr/local/bin/blue-gitserver-merge "$2" "$3" "${4:-}"
+        ;;
+    "git-receive-pack "*)
+        [ "$ro" = 1 ] && {
+            echo "git-serve: read-only key cannot push" >&2
+            exit 1
+        }
+        ;;
+    "git-upload-pack "*|"git-upload-archive "*) ;;
+    *)
+        echo "git-serve: forbidden command: $cmd" >&2
+        exit 1
+        ;;
+esac
+# No path escape — `..` segments are refused outright.
+case "$cmd" in
+    *".."*)
+        echo "git-serve: path escape refused" >&2
+        exit 1
+        ;;
+esac
+# Rewrite a leading absolute/'/' path onto /srv/git; scp-style
+# relative names already resolve inside the git home (/srv/git).
+cmd=$(printf '%s' "$cmd" | sed "s|'/\(srv/git/\)\?|'/srv/git/|")
+exec /usr/bin/git-shell -c "$cmd"

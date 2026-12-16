@@ -1,0 +1,134 @@
+#!/bin/sh
+# blue-gitserver-merge <repo>.git <branch> [target-ref]
+#
+# The fast-forward-only merge verb: move refs/heads/<target> (the
+# repo's default branch when target is omitted) forward to
+# refs/heads/<branch>'s tip — a compare-and-swap update-ref inside
+# the store container. No worktree, no merge commit: the branch tip
+# must descend from the target tip. A target that already contains
+# the branch reports `already_merged` (still success — the outcome
+# the caller wanted is true); a diverged target refuses
+# `non_fast_forward` for the client to retry after re-publishing.
+#
+# Refusals: branch == target, missing branch/target ref, unborn or
+# detached default HEAD, target moved under the CAS retry (one
+# full retry: a concurrent writer between the check and the swap
+# gets a second shot; a moved target on the retry is the caller's
+# problem).
+#
+# Output contract — the FIRST word of stdout is the stable signal:
+#   merged <branch> -> <target> at <sha>   (rc 0)
+#   already_merged <detail>                (rc 0)
+#   non_fast_forward <detail>              (rc 3 — retryable class)
+#   target_moved <detail>                  (rc 5)
+# Errors are named on stderr too; exit 2 is a bad invocation.
+set -u
+
+[ $# -ge 2 ] && [ $# -le 3 ] || {
+    echo "usage: blue-gitserver-merge <repo>.git <branch> [target-ref]" >&2
+    exit 2
+}
+repo=$1
+branch=$2
+target=${3:-}
+
+case "$repo" in
+    ""|*..*|*/*|*[!A-Za-z0-9._-]*)
+        echo "git-serve: bad repo name" >&2
+        exit 1
+        ;;
+esac
+case "$repo" in
+    *.git) ;;
+    *)
+        echo "git-serve: repo must be <name>.git" >&2
+        exit 1
+        ;;
+esac
+store=${BLUE_GITSERVER_STORE:-/srv/git}
+dir=$store/$repo
+[ -d "$dir" ] || {
+    echo "git-serve: no such repo: $repo" >&2
+    exit 4
+}
+case "$branch" in
+    ""|*..*|*:*|*' '*|*'	'*)
+        echo "git-serve: bad branch name" >&2
+        exit 1
+        ;;
+esac
+git -C "$dir" check-ref-format "refs/heads/$branch" \
+        >/dev/null 2>&1 || {
+    echo "git-serve: bad branch name" >&2
+    exit 1
+}
+if [ -n "$target" ]; then
+    case "$target" in
+        *..*|*:*|*' '*|*'	'*|*'?'*|*'*'*|*'['*)
+            echo "git-serve: bad target name" >&2
+            exit 1
+            ;;
+    esac
+    git -C "$dir" check-ref-format "refs/heads/$target" \
+            >/dev/null 2>&1 || {
+        echo "git-serve: bad target name" >&2
+        exit 1
+    }
+else
+    # Default target: the repo's own HEAD symref.
+    target=$(git -C "$dir" symbolic-ref --quiet --short HEAD \
+        2>/dev/null || true)
+    [ -n "$target" ] || {
+        echo "git-serve: $repo has no default branch" >&2
+        exit 4
+    }
+fi
+# A ref merged "into itself" is always already_merged-by-vacuity —
+# refuse instead, so callers notice a routing bug instead of
+# reading a silent no-op as a merge.
+[ "$branch" != "$target" ] || {
+    echo "git-serve: branch equals target ($branch)" >&2
+    exit 1
+}
+
+branch_sha=$(git -C "$dir" rev-parse --verify --quiet \
+    "refs/heads/$branch" || true)
+[ -n "$branch_sha" ] || {
+    echo "git-serve: no such branch: $branch" >&2
+    exit 4
+}
+target_ref="refs/heads/$target"
+
+attempt=1
+while [ "$attempt" -le 2 ]; do
+    target_sha=$(git -C "$dir" rev-parse --verify --quiet \
+        "$target_ref" || true)
+    if [ -z "$target_sha" ]; then
+        if [ "$attempt" -eq 1 ]; then
+            echo "git-serve: no such ref: $target_ref" >&2
+            exit 4
+        fi
+        echo "target_moved $target vanished mid-merge"
+        exit 5
+    fi
+    if git -C "$dir" merge-base --is-ancestor \
+            "$branch_sha" "$target_sha"; then
+        echo "already_merged $target contains $branch at $target_sha"
+        exit 0
+    fi
+    if ! git -C "$dir" merge-base --is-ancestor \
+            "$target_sha" "$branch_sha"; then
+        echo "non_fast_forward $branch does not descend from $target"
+        exit 3
+    fi
+    if git -C "$dir" update-ref "$target_ref" \
+            "$branch_sha" "$target_sha"; then
+        echo "merged $branch -> $target at $branch_sha"
+        exit 0
+    fi
+    # CAS lost — the target moved between the check and the swap.
+    attempt=$((attempt + 1))
+done
+
+echo "target_moved $target changed during merge"
+exit 5

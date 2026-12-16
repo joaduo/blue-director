@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notification control panel (media buttons off): idle / active / paused / destructive tones. -->
+    <color name="panel_icon">#FF49454F</color>
+    <color name="panel_text">#FF1D1B20</color>
+    <color name="panel_active">#FF1E88E5</color>
+    <color name="panel_paused">#FFF9A825</color>
+    <color name="panel_error">#FFE53935</color>
+</resources>

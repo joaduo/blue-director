@@ -1,0 +1,52 @@
+#!/bin/sh
+# blue-gitserver-init <repo>.git <branch> — mint a bare store repo
+# once and assert the append-only receive matrix
+# (receive.denyNonFastForwards, receive.denyDeletes — kept in sync
+# with STORE_DENY_CONFIG in bsec/gitserver.py). Idempotent: existing
+# repos get the matrix re-asserted and report "exists" instead of
+# "created". Runs inside the container as the `git` user, so store
+# ownership is right without a host-side docker exec — that's what
+# lets a dockerized director provision store repos over ssh.
+set -eu
+
+[ $# -eq 2 ] || {
+    echo "usage: blue-gitserver-init <repo>.git <branch>" >&2
+    exit 2
+}
+repo=$1
+branch=$2
+
+case "$repo" in
+    ""|*..*|*/*|*[!A-Za-z0-9._-]*)
+        echo "git-serve: bad repo name" >&2
+        exit 1
+        ;;
+esac
+case "$repo" in
+    *.git) ;;
+    *)
+        echo "git-serve: repo must be <name>.git" >&2
+        exit 1
+        ;;
+esac
+case "$branch" in
+    ""|*..*|*/*)
+        echo "git-serve: bad branch name" >&2
+        exit 1
+        ;;
+esac
+git check-ref-format "refs/heads/$branch" >/dev/null 2>&1 || {
+    echo "git-serve: bad branch name" >&2
+    exit 1
+}
+store=${BLUE_GITSERVER_STORE:-/srv/git}
+dir=$store/$repo
+if [ -d "$dir" ]; then
+    status=exists
+else
+    git init --bare -b "$branch" "$dir" >/dev/null
+    status=created
+fi
+git -C "$dir" config receive.denyNonFastForwards true
+git -C "$dir" config receive.denyDeletes true
+echo "$status $dir"

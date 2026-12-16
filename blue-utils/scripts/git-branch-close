@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# git branch-close
+#
+# Closes the current plan branch:
+#   1. Commits every plan file in .plans/ (archive commit)
+#   2. Copies the plans into .plans-history/ (gitignored local stash)
+#   3. Deletes the .plans/*.md files and commits the deletion
+#
+# Pending work should already be committed (use git branch-commit). Plans stay
+# documented in the branch's git history and in .plans-history/, but never
+# remain in the tree.
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+branch="$(git symbolic-ref --short HEAD)"
+default="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)"
+default="${default:-main}"
+if [ "$branch" = "$default" ]; then
+    echo "error: on default branch '$branch'; git branch-close only runs on a plan branch" >&2
+    exit 1
+fi
+
+# Warn about uncommitted work outside the plan directories
+if [ -n "$(git status --porcelain -- . ':(exclude).plans' ':(exclude).plans-history')" ]; then
+    echo "warning: uncommitted changes outside .plans/ will be left behind:" >&2
+    git status --porcelain -- . ':(exclude).plans' ':(exclude).plans-history' >&2
+fi
+
+# Make sure .plans-history/ is ignored. agent-skel already hides it via
+# .git/info/exclude on lifecycle checkouts — only touch .gitignore when
+# nothing ignores it yet.
+if ! git check-ignore -q .plans-history/; then
+    echo '.plans-history/' >> .gitignore
+    echo ">> added .plans-history/ to .gitignore"
+fi
+
+shopt -s nullglob
+plans=( .plans/*.md )
+if ((${#plans[@]} == 0)); then
+    echo ">> no plan files in .plans/; branch '$branch' is closed"
+    exit 0
+fi
+
+# 1. Archive commit: every plan file in .plans/
+touch .plans/.gitkeep
+git add -f .plans
+if ! git diff --cached --quiet; then
+    git commit -m "docs: archive plans"
+    echo ">> committed .plans/ archive"
+else
+    echo ">> plans already committed; skipping archive commit"
+fi
+
+# 2. Stash plans into gitignored .plans-history/
+mkdir -p .plans-history
+cp .plans/*.md .plans-history/
+echo ">> stashed ${#plans[@]} plan(s) into .plans-history/"
+
+# 3. Deletion commit: remove every .plans/*.md
+git rm -q "${plans[@]}"
+git commit -m "chore: remove archived plans"
+echo ">> removed plans from tree; branch '$branch' is ready for merge/PR"

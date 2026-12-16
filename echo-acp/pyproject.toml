@@ -1,0 +1,23 @@
+[project]
+name = "echo-acp"
+version = "0.1.0"
+description = "Deterministic ACP (Agent Client Protocol) echo agent for tests — verbatim replies, !sleep hooks, file-driven script"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+dependencies = []
+
+[project.scripts]
+echo-acp = "echo_acp.agent:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["echo_acp"]

@@ -1,0 +1,69 @@
+# ---------- Gradle ----------
+.gradle/
+build/
+**/build/
+gradle-app.setting
+.gradletasknamecache
+
+# ---------- Android ----------
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+.cxx/
+captures/
+*.hprof
+*.keystore
+!debug.keystore
+signing.properties
+output-metadata.json
+release/
+intermediates/
+generated/
+out/
+
+# ---------- IntelliJ / Android Studio ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.idea_modules/
+atlassian-ide-plugin.xml
+.navigation/
+.project
+.classpath
+.settings/
+.factorypath
+
+# ---------- Kotlin ----------
+.kotlin/
+
+# ---------- macOS ----------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+Icon?
+Network Trash Folder
+Temporary Items
+.apdisk
+.fseventsd
+
+# ---------- Editors / misc ----------
+*.swp
+*.swo
+*~
+.env
+.env.*
+!.env.example
+*.log
+
+# ---------- Dev environment artifacts ----------
+.blue-sms-dev-env
+
+# ---------- Remote ADB deploy target (host:port, per machine) ----------
+scripts/.adb-target

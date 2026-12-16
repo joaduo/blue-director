@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Notification control panel, collapsed row (media buttons off, bus
+  connected): status marquee, repeat, the cancel/queue slot and
+  record/interrupt — the Hands Free bottom bar's right half.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    tools:ignore="UseAppTint">
+
+    <TextView
+        android:id="@+id/panel_status"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginEnd="8dp"
+        android:ellipsize="marquee"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
+        android:marqueeRepeatLimit="marquee_forever"
+        android:singleLine="true"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification"
+        android:textColor="@color/panel_text">
+        <requestFocus />
+    </TextView>
+
+    <!-- Shown only while a failed take waits for its resend. -->
+    <ImageButton
+        android:id="@+id/panel_retry"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/panel_retry_desc"
+        android:src="@drawable/ic_refresh"
+        android:tint="@color/panel_paused"
+        android:visibility="gone" />
+
+    <ImageButton
+        android:id="@+id/panel_repeat"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/panel_repeat_desc"
+        android:src="@drawable/ic_replay"
+        android:tint="@color/panel_icon" />
+
+    <!-- Keeps its slot while empty so record never shifts. -->
+    <ImageButton
+        android:id="@+id/panel_slot"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/panel_slot_desc"
+        android:src="@drawable/ic_close"
+        android:tint="@color/panel_icon"
+        android:visibility="invisible" />
+
+    <ImageButton
+        android:id="@+id/panel_record"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/panel_record_desc"
+        android:src="@drawable/ic_record" />
+</LinearLayout>

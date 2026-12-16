@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# agent-skel — inject/eject the blue-utils agent rules into a project
+# checkout, leaving zero repo-level footprint.
+#
+#   agent-skel inject <project_path>
+#   agent-skel eject  <project_path>
+#
+# inject:
+#   - renders prompts/rules/*.md once per supported backend: each rule
+#     is a content-only file concatenated under the backend's header
+#     template (prompts/headers/<backend>/<name>.md; @NAME@ expands to
+#     the rule stem), written to the backend's target path inside the
+#     checkout — see BACKENDS/target_path below. SKIPS target paths
+#     that already exist — project rules always win, injected files
+#     are never overwritten.
+#   - records the paths it actually injected in
+#     <project>/.blue-utils.manifest (one repo-relative path per line;
+#     the manifest is the source of truth for eject).
+#   - hides the injected files + manifest behind a managed block in
+#     .git/info/exclude so `git status` stays clean — invisible to the
+#     broker's dirty-checkout gate, the teardown dirty report, and the
+#     agent's own commits.
+#   - creates .plans/ (with an excluded .gitkeep) when absent, and
+#     .plans-history/ (the gitignored close-time stash, hidden via the
+#     same exclude block — never a .gitignore edit).
+#   - migrates a legacy root-level plans/ (the pre-.plans lifecycle
+#     drop dir) into .plans/ — only when git tracks nothing under it;
+#     a name already in .plans/ is never overwritten (identical copies
+#     are dropped, differing ones stay in plans/ for a human to merge).
+#   Idempotent: re-running tops up missing files and keeps the manifest.
+#
+# eject:
+#   - removes exactly the manifest-listed files — a pre-existing project
+#     file is never in the manifest and therefore never touched.
+#   - removes the manifest and the managed exclude block.
+#   - removes .plans/ and .plans-history/ only when left empty, plus
+#     the injected backend dirs (.devin/rules, .devin,
+#     .claude/skills/<name>, .claude/skills, .claude) when they end up
+#     empty.
+#
+# Not a git-* tool on purpose: the repo-root scripts/install copies the
+# git-* glob into ~/.local/bin; this one stays repo-side and is invoked
+# by the blue-agent lifecycle scripts. bash 3.2 compatible (macOS).
+#
+# Env (optional):
+#   BLUE_UTILS_DIR  blue-utils root holding prompts/rules/ +
+#                   prompts/headers/ (default: this script's parent dir).
+#   AGENT_GROUP     group-share everything this run creates (the
+#                   blue-agent lifecycle model); skipped when unset.
+#   AGENT_USER      when == caller (self-user checkout) the group-share
+#                   is skipped — nothing to re-group.
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BLUE_UTILS_DIR="${BLUE_UTILS_DIR:-$(dirname "$here")}"
+RULES_SRC="$BLUE_UTILS_DIR/prompts/rules"
+HEADERS_SRC="$BLUE_UTILS_DIR/prompts/headers"
+
+# Supported agent backends: each renders every rule (header template +
+# shared content) into its own target path inside the checkout. All
+# backends are injected unconditionally — a checkout can serve sessions
+# of either backend across dispatches, and each backend ignores the
+# other's dir. Adding a backend = a headers/<backend>/ dir + a
+# target_path case + a BACKENDS entry.
+BACKENDS="devin claude"
+
+# target_path <backend> <rule-stem> -> repo-relative injected file path.
+target_path() {
+    case "$1" in
+        devin)  printf '.devin/rules/%s.md\n' "$2" ;;
+        claude) printf '.claude/skills/%s/SKILL.md\n' "$2" ;;
+        *)      return 1 ;;
+    esac
+}
+
+MANIFEST=".blue-utils.manifest"
+EX_BEGIN="# >>> blue-utils agent-skel"
+EX_END="# <<< blue-utils agent-skel"
+
+die() { echo "agent-skel: $*" >&2; exit 1; }
+log() { echo "agent-skel: $*"; }
+
+# -- .git/info/exclude managed block ----------------------------------------------
+# Rewrites the block between the markers: strips any existing block,
+# appends a fresh one for the given repo-relative paths (or leaves the
+# file clean when called with none). No-op on non-git projects.
+EXCLUDE_FILE=""
+
+probe_exclude() {
+    EXCLUDE_FILE="$(git rev-parse --git-path info/exclude 2>/dev/null || true)"
+    [ -n "$EXCLUDE_FILE" ] \
+        || log "WARN: not a git checkout — .git/info/exclude untouched"
+}
+
+sync_exclude() {
+    [ -n "$EXCLUDE_FILE" ] || return 0
+    mkdir -p "$(dirname "$EXCLUDE_FILE")"
+    [ -f "$EXCLUDE_FILE" ] || : > "$EXCLUDE_FILE"
+    local tmp="$EXCLUDE_FILE.tmp.$$"
+    awk -v begin="$EX_BEGIN" -v end="$EX_END" '
+        $0 == begin { inblock = 1; next }
+        $0 == end   { inblock = 0; next }
+        !inblock    { print }
+    ' "$EXCLUDE_FILE" > "$tmp"
+    if [ $# -gt 0 ]; then
+        {
+            echo "$EX_BEGIN"
+            printf '/%s\n' "$@"
+            echo "$EX_END"
+        } >> "$tmp"
+    fi
+    mv "$tmp" "$EXCLUDE_FILE"
+}
+
+# -- group-share --------------------------------------------------------------------
+# Newly-created paths are born with the caller's umask — re-assert the
+# group-shared model so the agent can read the rules and write .plans/.
+# Only ever touches paths this run created (all caller-owned).
+
+created=()
+
+share_created() {
+    [ ${#created[@]} -gt 0 ] || return 0
+    [ -n "${AGENT_GROUP:-}" ] || return 0
+    [ "${AGENT_USER:-}" != "$(id -un)" ] || return 0
+    chgrp "$AGENT_GROUP" "${created[@]}"
+    chmod g+rwX "${created[@]}"
+    local p
+    for p in "${created[@]}"; do
+        [ -d "$p" ] && chmod g+s "$p"
+    done
+    return 0
+}
+
+# ensure_dir <dir>: mkdir -p, recording every new dir along the chain.
+ensure_dir() {
+    local d="$1" missing=() p
+    [ -d "$d" ] && return 0
+    p="$d"
+    while [ ! -d "$p" ]; do
+        missing+=("$p")
+        p="$(dirname "$p")"
+    done
+    mkdir -p "$d"
+    for p in "${missing[@]}"; do
+        created+=("$p")
+    done
+    return 0
+}
+
+# -- manifest ------------------------------------------------------------------------
+# Working copy of the manifest: the source of truth for "this file is
+# ours". Pre-loaded from an existing manifest so re-inject stays
+# idempotent — a same-named file NOT listed here is the project's and
+# is left untouched (and kept out of the manifest).
+OURS=""
+
+load_manifest() {
+    OURS="$(mktemp "${TMPDIR:-/tmp}/agent-skel.XXXXXX")"
+    [ -f "$MANIFEST" ] && cat "$MANIFEST" > "$OURS" || true
+}
+
+is_ours() { grep -qxF -- "$1" "$OURS"; }
+add_ours() { printf '%s\n' "$1" >> "$OURS"; }
+
+# -- legacy plans/ migration ---------------------------------------------------------
+# Before the contract dir was `.plans/`, the lifecycle dropped plan
+# copies into a root-level `plans/`. Move those into `.plans/` so one
+# convention remains. A project that TRACKS anything under plans/ owns
+# that dir — it is left alone. Non-destructive: an existing .plans/
+# entry wins; identical duplicates are removed, differing ones kept.
+migrate_legacy_plans() {
+    [ -d plans ] && [ ! -L plans ] || return 0
+    if [ -n "$EXCLUDE_FILE" ] \
+        && [ -n "$(git ls-files -- plans 2>/dev/null | head -1)" ]; then
+        return 0
+    fi
+    local f name moved=0 kept=0
+    for f in plans/* plans/.[!.]*; do
+        [ -f "$f" ] && [ ! -L "$f" ] || continue
+        name="$(basename "$f")"
+        if [ ! -e ".plans/$name" ]; then
+            mv -- "$f" ".plans/$name"
+            moved=$((moved + 1))
+        elif cmp -s -- "$f" ".plans/$name"; then
+            rm -f -- "$f"
+        else
+            kept=$((kept + 1))
+        fi
+    done
+    rmdir plans 2>/dev/null || true
+    [ "$moved" -eq 0 ] || log "migrated $moved legacy plans/ file(s) into .plans/"
+    [ "$kept" -eq 0 ] \
+        || log "WARN: $kept legacy plans/ file(s) differ from .plans/ — left in plans/"
+    return 0
+}
+
+# -- inject ----------------------------------------------------------------------------
+
+do_inject() {
+    local proj="$1"
+    [ -d "$proj" ] || die "not a directory: $proj"
+    [ -d "$RULES_SRC" ] || die "rules dir missing: $RULES_SRC"
+    [ -d "$HEADERS_SRC" ] || die "headers dir missing: $HEADERS_SRC"
+    cd "$proj"
+    probe_exclude
+    load_manifest
+
+    shopt -s nullglob
+    local src stem backend header dest
+    for src in "$RULES_SRC"/*.md; do
+        stem="$(basename "$src" .md)"
+        for backend in $BACKENDS; do
+            header="$HEADERS_SRC/$backend/$stem.md"
+            if [ ! -f "$header" ]; then
+                log "WARN: no $backend header for rule '$stem' ($header) — skipped"
+                continue
+            fi
+            dest="$(target_path "$backend" "$stem")" \
+                || die "no target path for backend '$backend'"
+            if [ -e "$dest" ]; then
+                is_ours "$dest" \
+                    || log "skip $dest (exists — project file wins)"
+                continue
+            fi
+            ensure_dir "$(dirname "$dest")"
+            {
+                sed "s/@NAME@/$stem/g" "$header"
+                cat "$src"
+            } > "$dest"
+            add_ours "$dest"
+            created+=("$dest")
+            log "injected $dest"
+        done
+    done
+
+    if [ ! -d .plans ]; then
+        ensure_dir .plans
+        : > .plans/.gitkeep
+        add_ours ".plans/.gitkeep"
+        created+=(".plans/.gitkeep")
+        log "created .plans/"
+    fi
+    if [ ! -d .plans-history ]; then
+        ensure_dir .plans-history
+        log "created .plans-history/"
+    fi
+
+    migrate_legacy_plans
+
+    if [ -s "$OURS" ]; then
+        sort -u "$OURS" > "$MANIFEST"
+    else
+        rm -f "$MANIFEST"
+    fi
+
+    share_created
+
+    local entries=() line
+    if [ -f "$MANIFEST" ]; then
+        entries+=("$MANIFEST")
+        while IFS= read -r line; do
+            [ -n "$line" ] && entries+=("$line")
+        done < "$MANIFEST"
+    fi
+    # .plans-history/ is a dir (not a manifest file — eject must not
+    # rm it): excluded on its own so close-time stashes stay untracked.
+    entries+=(".plans-history/")
+    sync_exclude "${entries[@]}"
+}
+
+# -- eject -----------------------------------------------------------------------------
+
+do_eject() {
+    local proj="$1"
+    [ -d "$proj" ] || die "not a directory: $proj"
+    cd "$proj"
+    probe_exclude
+
+    local f
+    if [ -f "$MANIFEST" ]; then
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+                /*|*..*) log "WARN: refusing manifest path '$f'"; continue ;;
+            esac
+            rm -f -- "$f" && log "removed $f"
+        done < "$MANIFEST"
+        rm -f "$MANIFEST"
+    fi
+
+    sync_exclude
+
+    # Dirs go away only when empty — a pre-existing or agent-populated
+    # dir is never touched (rmdir failing on non-empty IS the guard).
+    shopt -s nullglob
+    local d
+    for d in .claude/skills/*/; do
+        [ -d "$d" ] && rmdir "$d" 2>/dev/null || true
+    done
+    rmdir .claude/skills .claude .devin/rules .devin .plans .plans-history 2>/dev/null || true
+}
+
+cleanup() { [ -z "$OURS" ] || rm -f "$OURS"; return 0; }
+trap cleanup EXIT
+
+case "${1:-}" in
+    inject) [ $# -eq 2 ] || die "usage: agent-skel inject <project_path>"
+            do_inject "$2" ;;
+    eject)  [ $# -eq 2 ] || die "usage: agent-skel eject <project_path>"
+            do_eject "$2" ;;
+    *)      echo "usage: agent-skel {inject|eject} <project_path>" >&2
+            exit 1 ;;
+esac

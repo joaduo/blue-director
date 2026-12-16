@@ -1,0 +1,476 @@
+#!/usr/bin/env bash
+# install — unified bootstrap: fresh clone → working `bdirector -dev`.
+#
+# Every step is non-sudo and idempotent; safe to re-run (links/copies and
+# the port-keeper tool install are refreshed, `bsec init` never
+# overwrites). Steps that need config edits or interactive sudo are not
+# automated — they are printed as a checklist at the end.
+#
+#   scripts/install          install / refresh everything
+#   scripts/install --check  verify every link/copy resolves; exit 1 on
+#                            any breakage
+
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN_DIR="$HOME/.local/bin"
+LIB_DIR="$HOME/.local/lib"
+CONFIG_DIR="$HOME/.config/blue-secretary"
+
+# name:repo-relative-target — symlinked into ~/.local/bin. All of them
+# resolve their own real path (readlink -f on BASH_SOURCE), so links are
+# safe: they always point back into this checkout.
+links=(
+    pkeeper:port-keeper/scripts/pkeeper
+    bsec:scripts/bsec
+    bagent:blue-agent/scripts/bagent
+    bdocker:scripts/bdocker/bdocker
+    blauncher:scripts/blauncher/blauncher
+    bdirector:scripts/bdirector
+    bdev:scripts/bdev
+    devservers:port-keeper/scripts/devservers.py
+)
+
+# Client installs — a `server_url:` in port_keeper.yaml (e.g. the
+# secretary user's dev env) make this user a Port Keeper *client*: the
+# daemon on :3000 owns the registry, so `pkeeper` links straight to the
+# stdlib HTTP client and the owner-only `port-keeper`/`port-keeper-serve`
+# entry points are not installed (a local registry.yaml is never
+# authoritative on a client — the full CLI would allocate fresh ports
+# into it).
+PK_YAML="${PORT_KEEPER_CONFIG:-$HOME/.config/port-keeper/port_keeper.yaml}"
+PK_CLIENT=0
+if [ -f "$PK_YAML" ] \
+    && grep -qE '^server_url:[[:space:]]*[^[:space:]#]' "$PK_YAML"; then
+    PK_CLIENT=1
+fi
+
+npm_skipped=0
+IS_LINUX=0
+[ "$(uname -s)" != Linux ] || IS_LINUX=1
+ORIGINAL_PATH="$PATH"
+export PATH="$BIN_DIR:$PATH"
+
+check_prerequisites() {
+    local cmd rc=0 needed=uv
+    [ "$IS_LINUX" = 0 ] || needed="uv git curl screen lsof node npm"
+    for cmd in $needed; do
+        if ! command -v "$cmd" >/dev/null 2>&1; then
+            echo "FAIL missing required command: $cmd" >&2
+            rc=1
+        fi
+    done
+    if command -v node >/dev/null 2>&1; then
+        node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (!((a===20&&b>=19)||(a===22&&b>=12)||a>22)) {console.error("Node 20.19+ or 22.12+ required");process.exit(1)}' || rc=1
+    fi
+    # Docker runtimes are opt-in (runtime: docker in agent_config.yaml)
+    # — report, don't fail. `bsec docker up` errors clearly when the
+    # daemon or compose is actually needed and absent.
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "note: docker not found — needed only for runtime: docker agent/secretary containers" >&2
+        echo "      (macOS: brew install colima docker docker-compose; Linux: docker.io + docker-compose-v2)" >&2
+    elif ! docker compose version >/dev/null 2>&1 \
+        && ! docker-compose version >/dev/null 2>&1; then
+        echo "note: docker found without compose — needed only for runtime: docker" >&2
+        echo "      (macOS: brew install docker-compose; Linux: docker-compose-v2 or docker-compose-plugin)" >&2
+    fi
+    if [ "$rc" != 0 ]; then
+        echo "Install prerequisites first: scripts/setup/setup_linux_dev_env.sh (Ubuntu), or your macOS package manager." >&2
+    fi
+    return "$rc"
+}
+
+step_venv() {
+    echo ">> uv sync (repo .venv)"
+    (cd "$REPO" && uv sync)
+}
+
+step_port_keeper_tool() {
+    if [ "$PK_CLIENT" = 1 ]; then
+        # Owner tooling only writes a parallel local registry — drop it
+        # if a previous install left it on PATH.
+        if command -v uv >/dev/null 2>&1; then
+            uv tool uninstall port-keeper >/dev/null 2>&1 || true
+        fi
+        echo ">> client install — port-keeper tool not installed (the :3000 daemon is authoritative)"
+        return
+    fi
+    echo ">> uv tool install --force ./port-keeper (entry points on PATH)"
+    uv tool install --force "$REPO/port-keeper"
+}
+
+step_dirs() {
+    mkdir -p "$BIN_DIR" "$LIB_DIR"
+    echo ">> ensured $BIN_DIR + $LIB_DIR"
+}
+
+step_links() {
+    local entry name target
+    for entry in "${links[@]}"; do
+        name="${entry%%:*}"
+        target="$REPO/${entry#*:}"
+        if [ "$name" = pkeeper ] && [ "$PK_CLIENT" = 1 ]; then
+            target="$REPO/port-keeper/src/port_keeper/client.py"
+        fi
+        if [ ! -x "$target" ]; then
+            echo "!! missing or not executable: $target" >&2
+            exit 1
+        fi
+        ln -sfn "$target" "$BIN_DIR/$name"
+        echo ">> linked $name -> $BIN_DIR/$name"
+    done
+}
+
+step_git_tools() {
+    # Copies, not links (blue-utils convention): each executable
+    # blue-utils/scripts/git-* lands in ~/.local/bin and becomes a git
+    # subcommand. Re-running this installer refreshes them.
+    shopt -s nullglob
+    local tools=() f name
+    for f in "$REPO"/blue-utils/scripts/git-*; do
+        [ -f "$f" ] && [ -x "$f" ] && tools+=("$f")
+    done
+    if ((${#tools[@]} == 0)); then
+        echo "!! no executable git-* tools found in $REPO/blue-utils/scripts" >&2
+        exit 1
+    fi
+    for f in "${tools[@]}"; do
+        name="$(basename "$f")"
+        install -m 755 "$f" "$BIN_DIR/$name"
+        echo ">> installed $name -> $BIN_DIR/$name"
+    done
+}
+
+step_screen_stack() {
+    # bagent, run_blue_director.sh and run_port_keeper_server.sh hard-fail
+    # without this shared screen-session lifecycle lib.
+    ln -sfn "$REPO/port-keeper/scripts/screen_stack.sh" \
+        "$LIB_DIR/screen_stack.sh"
+    echo ">> linked screen_stack.sh -> $LIB_DIR/screen_stack.sh"
+}
+
+step_config() {
+    # Seeds ~/.config/blue-secretary/{config,agent_config}.yaml — never
+    # overwrites existing files.
+    if [ "$IS_LINUX" = 1 ]; then
+        local env home
+        "$BIN_DIR/bsec" init --single-user
+        for env in dev beta; do
+            "$BIN_DIR/bsec" init --env "$env" --single-user
+            home="${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/$env"
+            mkdir -p "$home"
+            "$REPO/.venv/bin/python" - "$REPO/home-skel" "$home" <<'PY'
+import shutil
+import sys
+from pathlib import Path
+
+source, destination = map(Path, sys.argv[1:])
+for entry in source.rglob("*"):
+    target = destination / entry.relative_to(source)
+    if entry.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+    elif not target.exists() and not target.is_symlink():
+        shutil.copy2(entry, target)
+PY
+            if [ ! -e "$home/.git" ]; then
+                git -C "$home" init -q
+            fi
+        done
+    else
+        "$BIN_DIR/bsec" init
+    fi
+}
+
+step_client() {
+    # run_blue_director.sh also does this lazily on first launch; doing it
+    # here just makes first boot faster.
+    if ! command -v npm >/dev/null 2>&1; then
+        echo ">> warning: npm not on PATH — skipping blueclient deps" >&2
+        echo "   (install Node.js 20.19+ or 22.12+, then: cd blueclient && npm install)" >&2
+        npm_skipped=1
+        return
+    fi
+    echo ">> npm ci (blueclient deps)"
+    (cd "$REPO/blueclient" && npm ci)
+}
+
+warn_path() {
+    case ":$ORIGINAL_PATH:" in
+        *":$BIN_DIR:"*) ;;
+        *) echo ">> warning: $BIN_DIR is not on PATH — add it for the installed commands" >&2 ;;
+    esac
+}
+
+check_local_bin() {
+    local shell rc=0
+    for shell in bash zsh fish; do
+        if ! command -v "$shell" >/dev/null 2>&1; then
+            echo "FAIL $shell is not installed; cannot check its PATH" >&2
+            rc=1
+        elif (
+            export PATH="$ORIGINAL_PATH"
+            if [ "$shell" = fish ]; then
+                fish -ic 'contains -- "$HOME/.local/bin" $PATH' </dev/null
+            else
+                "$shell" -ic 'case ":$PATH:" in *":$HOME/.local/bin:"*) exit 0 ;; *) exit 1 ;; esac' </dev/null
+            fi
+        ); then
+            echo "ok   $shell: $BIN_DIR is on PATH"
+        else
+            echo "FAIL $shell: $BIN_DIR is not on PATH" >&2
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
+install_local_bin() {
+    local file line profile="$HOME/.profile"
+    local sh_line='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
+    local fish_line='contains -- "$HOME/.local/bin" $PATH; or set -gx PATH "$HOME/.local/bin" $PATH'
+    if [ -f "$HOME/.bash_profile" ]; then
+        profile="$HOME/.bash_profile"
+    elif [ -f "$HOME/.bash_login" ]; then
+        profile="$HOME/.bash_login"
+    fi
+    mkdir -p "$BIN_DIR"
+    for file in "$HOME/.bashrc" "$profile" "${ZDOTDIR:-$HOME}/.zshrc" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/local-bin.fish"; do
+        line="$sh_line"
+        case "$file" in */fish/conf.d/local-bin.fish) line="$fish_line" ;; esac
+        mkdir -p "$(dirname "$file")"
+        if ! grep -qxF -- "$line" "$file" 2>/dev/null; then
+            printf '\n%s\n' "$line" >> "$file"
+        fi
+        echo ">> configured $file"
+    done
+    echo "Open a new shell to apply PATH changes; verify with: scripts/install --check-local-bin"
+}
+
+check_install() {
+    local rc=0 entry name target f
+    check_prerequisites || rc=1
+
+    echo "== symlinks in $BIN_DIR =="
+    for entry in "${links[@]}"; do
+        name="${entry%%:*}"
+        target="$BIN_DIR/$name"
+        if [ -e "$target" ]; then
+            echo "ok   $name -> $(readlink "$target" 2>/dev/null || echo "$target")"
+        else
+            echo "FAIL $name missing or broken: $target" >&2
+            rc=1
+        fi
+    done
+
+    echo "== git-* copies in $BIN_DIR =="
+    shopt -s nullglob
+    for f in "$REPO"/blue-utils/scripts/git-*; do
+        [ -f "$f" ] && [ -x "$f" ] || continue
+        name="$(basename "$f")"
+        if [ ! -x "$BIN_DIR/$name" ]; then
+            echo "FAIL $name missing: $BIN_DIR/$name" >&2
+            rc=1
+        elif ! cmp -s "$f" "$BIN_DIR/$name"; then
+            echo "FAIL $name copy is stale — re-run scripts/install" >&2
+            rc=1
+        else
+            echo "ok   $name (copy up to date)"
+        fi
+    done
+
+    echo "== lib + entry points =="
+    if [ -e "$LIB_DIR/screen_stack.sh" ]; then
+        echo "ok   screen_stack.sh -> $(readlink "$LIB_DIR/screen_stack.sh" 2>/dev/null || echo "$LIB_DIR/screen_stack.sh")"
+    else
+        echo "FAIL screen_stack.sh missing or broken: $LIB_DIR/screen_stack.sh" >&2
+        rc=1
+    fi
+    if [ "$PK_CLIENT" = 1 ]; then
+        echo "ok   client install — no port-keeper entry points (by design)"
+    else
+        for name in port-keeper port-keeper-serve; do
+            if [ -x "$BIN_DIR/$name" ]; then
+                echo "ok   $name (uv tool entry point)"
+            else
+                echo "FAIL $name missing from $BIN_DIR — run: uv tool install $REPO/port-keeper" >&2
+                rc=1
+            fi
+        done
+    fi
+
+    echo "== repo state =="
+    if [ -x "$REPO/.venv/bin/python" ]; then
+        echo "ok   .venv present ($REPO/.venv)"
+    else
+        echo "FAIL .venv missing — run: uv sync" >&2
+        rc=1
+    fi
+    for f in config.yaml agent_config.yaml; do
+        if [ -f "$CONFIG_DIR/$f" ]; then
+            echo "ok   $CONFIG_DIR/$f"
+        else
+            echo "FAIL $CONFIG_DIR/$f missing — run: bsec init" >&2
+            rc=1
+        fi
+    done
+    if [ ! -x "$REPO/blueclient/node_modules/.bin/vite" ]; then
+        echo "FAIL blueclient dependencies missing — run npm ci in blueclient" >&2
+        rc=1
+    fi
+    if [ "$IS_LINUX" = 1 ]; then
+        for f in dev beta; do
+            if [ ! -f "$CONFIG_DIR/$f.agent_config.yaml" ] || [ ! -f "$CONFIG_DIR/$f.config.yaml" ]; then
+                echo "FAIL missing $f configuration — rerun scripts/install" >&2
+                rc=1
+            fi
+            if [ -x "$BIN_DIR/bsec" ]; then
+                if ! "$BIN_DIR/bsec" config --single-user --env "$f" >/dev/null; then
+                    echo "FAIL $f configuration is not ready for host-single (--single-user) launch" >&2
+                    rc=1
+                fi
+            fi
+            if [ ! -d "${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/$f" ]; then
+                echo "FAIL missing $f host-single workspace — rerun scripts/install" >&2
+                rc=1
+            fi
+        done
+    fi
+
+    warn_path
+    return "$rc"
+}
+
+print_next_steps() {
+    if [ "$IS_LINUX" = 1 ]; then
+        cat <<EOF
+
+Done. Ubuntu host-single setup (no dedicated OS accounts, no local voice server).
+  1. Install/authenticate Devin or Claude — the secretary itself runs on
+     one (agent.secretary.agent/model) as well as coding-agent dispatch.
+     Optional keys (GROQ_API_KEY, ...) go in $CONFIG_DIR/local.env (chmod 600).
+  2. Edit dev.agent_config.yaml / beta.agent_config.yaml in $CONFIG_DIR.
+     Set agent.runner.projects_paths to the project roots you want to expose.
+  3. Launch: bdirector -dev (or --echo for an agent-free smoke test).
+     Status: bdirector -dev -S; stop: bdirector -dev -k env.
+     Workspace: ${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/dev
+  4. Android is optional: scripts/install --with-android
+     Then: bash blue-smart/scripts/setup_linux_dev_env.sh --accept-licenses
+
+Text chat and browser speech synthesis do not require local MLX.
+Browser/Android microphone uploads still need a separately configured voice service.
+Tailscale is not installed or published automatically on Linux.
+EOF
+        return
+    fi
+    cat <<EOF
+
+Done. Remaining steps need config edits or interactive sudo — run them
+yourself:
+
+  1. Edit $CONFIG_DIR/config.yaml and agent_config.yaml —
+     set agent.runner.agent_users (names + project repos) and
+     agent.secretary.user (name + secretary-home repo + branch).
+  2. Add API keys to $CONFIG_DIR/local.env
+     (optional GROQ_API_KEY fallback; the secretary runs on the
+     Devin/Claude agent set in agent.secretary.agent/model).
+  3. Create the OS users:
+       bsec user add secretary --is-secretary
+         (also clones the secretary home into its project dir)
+       bsec user add worker      # + myuser — per agent_users above
+  4. Verify with: bsec user list / bsec user doctor <name>
+  5. Launch the stack: bdirector -dev
+     (starts the screen stack; -br opens the browser)
+
+Optional: the host_sleep tool's wake alarm needs a one-time sudo
+grant per stack user (pmset schedule is root-only):
+      sudo scripts/setup/setup_wake_schedule.sh            # this user
+      sudo scripts/setup/setup_wake_schedule.sh secretary  # dev-as-secretary
+EOF
+    if [ "$npm_skipped" = 1 ]; then
+        echo
+        echo "  * blueclient deps were skipped — install Node.js 20.19+ or 22.12+, then:"
+        echo "      cd blueclient && npm install"
+    fi
+}
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [--check | --check-local-bin | --install-local-bin | --setup-linux [--with-android] [--yes]]
+
+  (no args)       Install/refresh application (idempotent, no sudo)
+  --check         Verify prerequisites and installed layout; exit 1 on breakage
+  --check-local-bin    Check ~/.local/bin on interactive Bash, Zsh and Fish PATHs
+  --install-local-bin  Configure ~/.local/bin for all three shells (not shell installation)
+  --setup-linux   Run Ubuntu prerequisite setup first (explicit sudo consent)
+  --with-android  Include Ubuntu prerequisites and optional Android tooling
+  --yes           Approve OS packages; never accepts Android licenses
+EOF
+}
+
+main() {
+    local setup=0 android=0 yes=0 arg mode=""
+    for arg in "$@"; do
+        case "$arg" in
+            --setup-linux) setup=1 ;;
+            --with-android) setup=1; android=1 ;;
+            --yes) yes=1 ;;
+            --check|-c|--check-local-bin|--install-local-bin)
+                [ -z "$mode" ] || { echo "Choose only one operation" >&2; return 1; }
+                mode="$arg" ;;
+            -h|--help) usage; return ;;
+            *) echo "Unknown option: $arg" >&2; usage >&2; return 1 ;;
+        esac
+    done
+    case "$mode" in
+        --check-local-bin|--install-local-bin)
+            if [ "$setup" = 1 ] || [ "$yes" = 1 ]; then
+                echo "$mode cannot be combined with prerequisite setup" >&2
+                return 1
+            fi
+            if [ "$mode" = --check-local-bin ]; then
+                check_local_bin
+            else
+                install_local_bin
+            fi
+            return
+            ;;
+    esac
+    if [ "$setup" = 1 ]; then
+        [ -z "$mode" ] || { echo "--check cannot install prerequisites" >&2; return 1; }
+        local opts=()
+        [ "$android" = 0 ] || opts+=(--android)
+        [ "$yes" = 0 ] || opts+=(--yes)
+        bash "$REPO/scripts/setup/setup_linux_dev_env.sh" "${opts[@]}"
+    elif [ "$yes" = 1 ]; then
+        echo "--yes requires --setup-linux or --with-android" >&2; return 1
+    fi
+
+    case "$mode" in
+        --check|-c)
+            check_install
+            ;;
+        -h|--help)
+            usage
+            ;;
+        "")
+            check_prerequisites
+            step_venv
+            step_port_keeper_tool
+            step_dirs
+            step_links
+            step_git_tools
+            step_screen_stack
+            step_config
+            step_client
+            warn_path
+            print_next_steps
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+main "$@"

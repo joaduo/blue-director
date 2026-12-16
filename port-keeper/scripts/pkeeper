@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# pkeeper — thin shim for the port-keeper CLI. Safe to symlink onto PATH
+# (e.g. ~/.local/bin/pkeeper): resolves the link to find the repo, then
+# runs `port-keeper` on PATH if installed, else `uv run --project <repo>`.
+#
+# NOTE: `readlink -f` is required on purpose — it exists on modern macOS
+# and Linux. Old macOS userlands lack it and we do NOT support them;
+# do not "portabilize" this back to a readlink loop.
+set -euo pipefail
+
+REAL_FILE="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO="$(cd "$(dirname "$REAL_FILE")/.." && pwd)"
+
+# Client installs — port_keeper.yaml names a daemon via `server_url:` —
+# must never touch a local registry.yaml: the stdlib client talks HTTP
+# to the keeper on :3000 only. This also covers users that DO have the
+# full `port-keeper` CLI on PATH (scripts/install links this shim for
+# them too).
+PK_YAML="${PORT_KEEPER_CONFIG:-$HOME/.config/port-keeper/port_keeper.yaml}"
+CLIENT_PY="$REPO/src/port_keeper/client.py"
+if [ -f "$CLIENT_PY" ] && [ -f "$PK_YAML" ] \
+    && grep -qE '^server_url:[[:space:]]*[^[:space:]#]' "$PK_YAML"; then
+  exec python3 "$CLIENT_PY" "$@"
+fi
+
+if command -v port-keeper >/dev/null 2>&1; then
+  exec port-keeper "$@"
+fi
+exec uv run --project "$REPO" port-keeper "$@"

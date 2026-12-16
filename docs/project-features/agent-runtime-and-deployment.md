@@ -1,0 +1,149 @@
+# Agent runtime and deployment
+
+How Blue Secretary is installed, launched and operated: installers,
+stack launchers, environments, remote access and agent-user management.
+The deployment-mode vocabulary (`host-single`, `host-multi`,
+`docker-multi`, `docker-single`) is canonical in
+`docs/operations/deployment-modes.md`; operational detail lives in
+`docs/operations/`; Docker pieces are
+summarized in `docs/project-features/docker-runtime.md`.
+
+## Install
+
+- `scripts/install` — non-sudo, idempotent bootstrap: `uv sync`,
+  `uv tool install ./port-keeper`, `~/.local/bin` symlinks (`pkeeper`,
+  `bsec`, `bagent`, `bdocker`, `blauncher`, `bdirector`, `bdev`,
+  `devservers`) + `git-*` copies,
+  `~/.local/lib/screen_stack.sh`, `bsec init` (seeds
+  `~/.config/blue-secretary/` configs), `blueclient` `npm ci`.
+  `--check` verifies; `--check-local-bin`/`--install-local-bin` manage
+  shell PATHs; `--setup-linux`/`--with-android` invoke consented
+  prerequisite setup.
+- `scripts/setup/setup_linux_dev_env.sh` — Ubuntu 26.04 prerequisites
+  (x86_64 + aarch64): package consent, upfront sudo auth, distro
+  uv/pnpm with user-level fallbacks; `--android` adds JDK/archive tools
+  (x86_64 only).
+- Host-single Linux workflow: `bsec init --single-user` seeds
+  current-user configs and dev/beta homes under XDG data storage; no
+  account/sudoers provisioning; Linux defaults to dev, no local voice,
+  no automatic Tailscale; refuses configs declaring isolated agent
+  accounts.
+- `blue-smart/scripts/setup_linux_dev_env.sh` — checksum-verified
+  Android cmdline-tools, existing SDK/JDK reuse, interactive
+  `--accept-licenses`, optional `--write-bashrc`.
+- Docker-first alternative: `scripts/bdocker/install` + `bdocker` —
+  `docs/operations/bdocker.md`.
+
+## Stack launcher
+
+- `bdocker -e <env>` (`scripts/bdocker/`) is the single env surface —
+  `bdockerlib/modes.py` routes the env's config to a mode
+  (host-single / host-multi / docker-multi / docker-single) once; see
+  `docs/operations/bdocker.md` for the routing table. `bdirector`
+  (`scripts/bdirector`) is a thin alias mapping its legacy spellings
+  (`-dev`/`-beta`/`-e`, `-S/-k/-r/-s/-b`, `-ls`, `-pull`) onto `bdocker`.
+- `scripts/blauncher` (Python port of the frozen
+  `scripts/run_blue_director.sh` fallback) is the host window engine
+  `bdocker` delegates to — the whole env for host modes, the host-window
+  subset for docker-multi. It runs
+  one `screen` (or daemon-supervisor) session per env, one window per service:
+  voice `vo`, director `dr`, worker sidecar `wk`, secagent `sec`, web
+  `web`, opt-in `hud`, docker `dk`, plus shared `stt`, `pk`, `git`,
+  `sms`. The service vocabulary derives from the canonical
+  `bdockerlib.services` table — one `SVC_TABLE` view drives
+  `-s/-b/-r/-k/-S` ops, group expansion (`env`/`shared`/`all`) and
+  dispatch order.
+- Ports come from Port Keeper (`blue-secretary/<env>/<role>`) —
+  mandatory, no fallback table. For host envs `bdocker` resolves them
+  itself and passes `-p vo=…,dr=…,wk=…,sec=…,web=…,stt=…,hud=…,sms=…`
+  plus `--home` + the launch-profile dirs (the keeper `groups:` launch
+  metadata `bdirector` eval'd) to the launcher.
+- `-k env` is whole-session teardown; single-service stops leave the
+  window shell alive; shared services warn and ignore `-e`; another
+  user's shared service is refused. Restarts rebuild the command fresh
+  (`.pgid` marker + `.hist` command seeding per window).
+- `-x [SVC]` attaches to the session; with a service token it targets
+  that service — `screen -x -p <window>` when it has a screen window,
+  `docker logs -f` for container-backed services (a dockerized
+  secagent/director, `git` → `blue-gitserver`), `tail -f` for file
+  logs (`and` → `~/.config/blue-secretary/android-reverse.log`) and
+  daemon-backend window logs. Ctrl-C exits the follow. A bare `-x` on
+  the daemon backend tails `$SESSION-*.log`. `-S` lists `git`/`and`
+  among the shared probes (report-only; `-S and`/`-S git` echo the
+  `bsec` reports).
+- Supervisor backend `--supervisor auto|screen|daemon`
+  (`SCREEN_STACK_BACKEND`): `auto` probes screen, else detached `setsid`
+  processes + pidfiles + `~/.cache/blue-secretary/logs/`.
+- Per-env wiring rides env vars exported per window:
+  `BLUEBUTTON_AGENT_URL`, `BLUEBUTTON_RUNNER_URL`,
+  `BLUEBUTTON_SECAGENT_URL`, `BLUEBUTTON_STT_URL`,
+  `BLUEBUTTON_VOICE_PORT`/`BLUEBUTTON_AGENT_PORT`, `BLUEDIRECTOR_ENV`,
+  `PKEEPER_GROUP`/`PKEEPER_ENV`, `BLUE_REPO_{SHA,BRANCH,DATE,DIRTY}`.
+- Shared `blue-agent` sidecar session when both envs use the same
+  sidecar repo (`--sidecar shared`); shared `blue-stt` session every
+  env's voice server points at via `BLUEBUTTON_STT_URL`.
+- `scripts/bdev` — ephemeral per-worktree stacks allocated from Port
+  Keeper `envs` (keeper-generated `dev-<hex>` names, fresh port chunks,
+  env-scoped minters, TTL + reap); canonical doc
+  `docs/operations/ephemeral-dev-envs.md`.
+- `dev_e2e` — resettable live-e2e twin of `dev`
+  (`scripts/e2e/e2e-env-reset.sh`); canonical doc
+  `docs/operations/dev-as-secretary.md` (also covers the dev stack under
+  the `secretary` user and the daemon supervisor backend).
+
+## `bsec` — agent-user CLI
+
+- `bsec/` (`~/.local/bin/bsec` → `uv run python -m bsec`).
+- `bsec user add` creates dedicated agent OS users (hidden, nologin,
+  `blueagents` primary group, `/usr/local/libexec/blue-agent/` libexec,
+  args-pinned sudoers); `--is-secretary` marks secretary users;
+  `user setup`/`user list`/`user doctor` (`--fix` repairs libexec,
+  sudoers, `safe.directory`, group perms); `user runas <name> CMD...`
+  runs a command as the agent via interactive sudo.
+- `bsec project add|rm|list` — mint (`agent.projects.skeleton` or
+  packaged `skeleton/`), import, or adopt (`--adopt`: register a repo
+  already on the store — pushed by hand or by another env — without
+  minting/cloning/pushing; requires `<name>.git` with a `main`
+  branch) the canonical repo onto the shared gitserver store,
+  optional GitHub mirror via `agent.projects.github`,
+  `--canonical gitserver|host` (`host` = legacy `repos_root` escape
+  hatch), `--template`.
+- `bsec init`, `bsec config` (`--for secagent` exports the secagent's
+  one-user `agent_users` JSON for `blue-agent serve --config`),
+  `bsec docker|gitserver|smsclient|android` (see docker-runtime +
+  `docs/operations/gitserver.md`; `android`/`and` is the SMS phone's
+  adb-reverse supervisor — `docs/project-features/blue-sms.md`).
+- Config resolution: `--config` > `BSEC_AGENT_CONFIG` >
+  `~/.config/blue-secretary/[<env>.]agent_config.yaml`.
+- Isolation design: `docs/reference/devin-acp-second-user.md`; macOS
+  node/pnpm provisioning for agent users is shared machine-level
+  (Homebrew + group pnpm store).
+
+## Remote access and network gates
+
+- Both launchers publish each env through Tailscale Serve on its own
+  HTTPS port as part of bring-up — `bdirector` and `bdocker` both
+  default `beta` to :443 and `dev` to :8443 (`/` → vite, `/agent` →
+  secretary, `/voice` → voice server — the paths the vite proxy already
+  uses, and `/agent` is mounted whenever the director answers, even
+  dockerized). `--no-tailscale` skips; `--ts-port` overrides the port;
+  `-k env` removes the mounts; the `tail` service republishes
+  (`-s tail`/`-r tail`) and inspects (`-S tail`). Custom and ephemeral
+  envs publish only on explicit `--ts-port`; Linux never publishes.
+  Every server listens on loopback only.
+- Host allow-lists (one env var per service, comma-separated,
+  `.suffix`/`*` wildcards, loopback always allowed):
+  `BLUE_WEB_CLIENT_ALLOW_HOST` → vite `server.allowedHosts`;
+  `BLUE_DIRECTOR_ALLOW_ORIGIN`/`VOICE_SERVER_ALLOW_ORIGIN` →
+  `bluedirector/net_access.py` `OriginGate` (ASGI, HTTP + WS);
+  `PKEEPER_SERVER_ALLOW_ORIGIN` → Port Keeper. Requests without `Origin`
+  (phone app, bus clients, curl) pass.
+- `host_sleep` secretary tool — `bluedirector/host_sleep.py`
+  (`POST /tools/host_sleep`): optional `wake_at` registers a
+  `wakeorpoweron` pmset alarm via `sudo -n pmset schedule` before
+  sleeping; the detached sleep is logged to
+  `<home>/.storage/host-sleep.log`.
+  `sudo scripts/setup/setup_wake_schedule.sh` installs the args-pinned
+  sudoers fragment (once per stack user).
+- Service authentication (Bearer tokens, `user:H1`, grants, seeds):
+  `docs/project-features/port-keeper.md`.

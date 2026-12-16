@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- dev flavor: launcher name distinct from the stable app. -->
+<resources>
+    <string name="app_name">Blue Smart Dev</string>
+</resources>

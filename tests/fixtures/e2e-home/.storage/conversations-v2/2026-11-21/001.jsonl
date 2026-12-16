@@ -1,0 +1,3 @@
+{"kind": "meta", "id": "cc22dd", "created_at": "2026-11-21T09:30:00", "title": "Fixture: Saturday errands", "title_source": "explicit"}
+{"kind": "msg", "role": "user", "source": "cli", "text": "What errands did we plan for Saturday?", "ts": "2026-11-21T09:30:05"}
+{"kind": "msg", "role": "agent", "source": "agent", "text": "Groceries in the morning, then the post office before it closes.", "ts": "2026-11-21T09:30:14"}

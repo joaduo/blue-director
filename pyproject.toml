@@ -1,0 +1,43 @@
+[project]
+name = "bluedirector"
+version = "0.1.0"
+requires-python = ">=3.15"
+dependencies = [
+    "blue-agent",
+    "fastapi>=0.162.0",
+    "groq>=1.7.0",
+    "httpx>=0.28.1",
+    "lingua-language-detector>=1.4.2",
+    "mlx-whisper>=0.4.3; sys_platform == 'darwin'",
+    "opuslib>=3.0.1",
+    "python-telegram-bot>=21.6,<23",
+    "pyyaml>=6.0.3",
+    "silero-vad>=6.2.3; sys_platform == 'darwin'",
+    "sounddevice>=0.5.6",
+    "soundfile>=0.14.0",
+    "speechbrain>=1.1.2; sys_platform == 'darwin'",
+    "typer>=0.27.3",
+    "uvicorn>=0.54.0",
+    "websocket-client>=1.9.2",
+    # uvicorn's WebSocket protocol (/events); was transitive via google-genai.
+    "websockets>=17.3",
+]
+
+[tool.uv.sources]
+blue-agent = { path = "./blue-agent", editable = true }
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+# The Python trees under test: the director package, the bsec CLI
+# and the repo-root suite. The other top-level packages
+# (blue-agent, *-acp, blauncher…) carry their own hygiene.
+include = ["bluedirector/**/*.py", "bsec/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+# Green-gate minimum — unused imports only. Widen deliberately;
+# do not fix unrelated noise to satisfy a new rule.
+select = ["F401"]

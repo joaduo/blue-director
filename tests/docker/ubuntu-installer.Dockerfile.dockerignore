@@ -1,0 +1,13 @@
+# The build context is a staging directory assembled by
+# scripts/e2e/test_install_docker.sh; its allowlist already excludes
+# secrets and native artifacts. Belt-and-suspenders exclusions:
+**/.git
+**/.venv
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/local.env
+**/local.properties
+**/*.log
+**/temp

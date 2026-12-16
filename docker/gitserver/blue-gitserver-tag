@@ -1,0 +1,78 @@
+#!/bin/sh
+# blue-gitserver-tag — the metadata wire verb: create an ANNOTATED
+# `session/<id>` tag on a commit already present in the store. The
+# director issues it after publishing a finished worker branch so a
+# pushed head carries its session/dispatch marker (session ->
+# branch -> commits traceability). Tags are immutable: an existing
+# tag pointing at the same commit reports "exists" (idempotent), a
+# conflicting one is refused — retagging is a manual owner action.
+# $1 = <repo>.git (basename under /srv/git), $2 = session/<id>,
+# $3 = target (sha or ref), $4+ = optional annotation message.
+set -eu
+
+[ $# -ge 3 ] || {
+    echo "usage: blue-gitserver-tag <repo>.git session/<id> <target> [message...]" >&2
+    exit 2
+}
+repo=$1
+tag=$2
+target=$3
+shift 3
+message=$*
+[ -n "$message" ] || message="session tag $tag"
+
+case "$repo" in
+    ""|*..*|*/*|*[!A-Za-z0-9._-]*)
+        echo "git-serve: bad repo name" >&2
+        exit 1
+        ;;
+esac
+case "$repo" in
+    *.git) ;;
+    *)
+        echo "git-serve: repo must be <name>.git" >&2
+        exit 1
+        ;;
+esac
+store=${BLUE_GITSERVER_STORE:-/srv/git}
+dir=$store/$repo
+[ -d "$dir" ] || {
+    echo "git-serve: no such repo: $repo" >&2
+    exit 1
+}
+# The verb exists for session traceability only — keep it in its
+# namespace instead of offering a general tag-writing surface.
+case "$tag" in
+    session/*) ;;
+    *)
+        echo "git-serve: tag must be session/<id>" >&2
+        exit 1
+        ;;
+esac
+git -C "$dir" check-ref-format "refs/tags/$tag" >/dev/null 2>&1 || {
+    echo "git-serve: bad tag name" >&2
+    exit 1
+}
+sha=$(git -C "$dir" rev-parse --verify --quiet "$target^{commit}") || {
+    echo "git-serve: target is not a commit in $repo: $target" >&2
+    exit 1
+}
+[ -n "$sha" ] || {
+    echo "git-serve: target is not a commit in $repo: $target" >&2
+    exit 1
+}
+existing=$(git -C "$dir" rev-parse --verify --quiet \
+    "refs/tags/$tag^{commit}" 2>/dev/null || true)
+if [ -n "$existing" ]; then
+    if [ "$existing" = "$sha" ]; then
+        echo "exists $tag $sha"
+        exit 0
+    fi
+    echo "git-serve: tag $tag already exists on $existing — refusing (tags are immutable)" >&2
+    exit 1
+fi
+git -C "$dir" \
+    -c user.name="blue-secretary" \
+    -c user.email="blue-secretary@localhost" \
+    tag -a -m "$message" "$tag" "$sha"
+echo "tagged $tag $sha"

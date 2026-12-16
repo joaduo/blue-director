@@ -1,0 +1,64 @@
+#!/bin/sh
+# blue-gitserver-delete-merged — the ONLY destructive-shaped wire op:
+# delete a branch whose tip is already an ancestor of the repo's
+# default branch. The commits live on in the default branch — only
+# the ref label dies. Unmerged branches are refused outright (their
+# deletes stay a manual owner action on the store). $1 = <repo>.git
+# (basename under /srv/git), $2 = branch.
+set -eu
+
+[ $# -eq 2 ] || {
+    echo "usage: blue-gitserver-delete-merged <repo>.git <branch>" >&2
+    exit 2
+}
+repo=$1
+branch=$2
+
+case "$repo" in
+    ""|*..*|*/*|*[!A-Za-z0-9._-]*)
+        echo "git-serve: bad repo name" >&2
+        exit 1
+        ;;
+esac
+case "$repo" in
+    *.git) ;;
+    *)
+        echo "git-serve: repo must be <name>.git" >&2
+        exit 1
+        ;;
+esac
+dir=/srv/git/$repo
+[ -d "$dir" ] || {
+    echo "git-serve: no such repo: $repo" >&2
+    exit 1
+}
+case "$branch" in
+    ""|*..*)
+        echo "git-serve: bad branch name" >&2
+        exit 1
+        ;;
+esac
+git -C "$dir" check-ref-format "refs/heads/$branch" >/dev/null 2>&1 || {
+    echo "git-serve: bad branch name" >&2
+    exit 1
+}
+default=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+[ -n "$default" ] || {
+    echo "git-serve: $repo has no default branch" >&2
+    exit 1
+}
+[ "$branch" != "$default" ] || {
+    echo "git-serve: refusing to delete the default branch ($default)" >&2
+    exit 1
+}
+git -C "$dir" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null || {
+    echo "git-serve: no such branch: $branch" >&2
+    exit 1
+}
+if ! git -C "$dir" merge-base --is-ancestor \
+        "refs/heads/$branch" "refs/heads/$default"; then
+    echo "git-serve: $branch is not merged into $default — refusing (unmerged branch deletes are a manual owner action)" >&2
+    exit 1
+fi
+git -C "$dir" update-ref -d "refs/heads/$branch"
+echo "deleted $branch (merged into $default) in $repo"

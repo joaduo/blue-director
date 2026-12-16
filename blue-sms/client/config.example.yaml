@@ -1,0 +1,85 @@
+# Blue SMS Client — example configuration.
+#
+# Copy to config.yaml and mount into the container at
+# /etc/blue-sms/config.yaml (or pass --config PATH when running locally).
+# The file is watched for changes: edits are reloaded live, the app
+# allowlist (the union of both sender lists) is re-pushed to every
+# connected app and a `director:` change reconnects the bus.
+
+# TCP port the Blue SMS Android gateway app connects to. The container
+# publishes it on 127.0.0.1 only — the phone reaches it through
+# `adb reverse` (the `bsec android` supervisor), never the LAN.
+# Overridden by the `--port` CLI flag (the bdirector host-window
+# launch injects the keeper-allocated port that way, with
+# `--bind 127.0.0.1`); `bsec smsclient up` publishes the keeper
+# record's port instead.
+listen_port: 8791
+
+# Director event-bus endpoint — the director this client mirrors onto
+# the SMS channel. `url` is the HTTP base; the client appends `/events`
+# and upgrades to WebSocket (ws(s):// accepted too). Examples:
+#   director on the host:     http://host.docker.internal:<keeper port>
+#   director in docker:       http://blue-director-<env>:8766
+#   local dev (no container): http://127.0.0.1:8766
+# Empty url = no bus leg — echo mode (log + echo, the bootstrap
+# behaviour).
+#
+# Auth: `token` is the director's service Bearer token; or `user` +
+# `password` client credentials (Port Keeper clients). Dev servers
+# started with --no-auth / --echo need neither.
+#
+# Env wiring: `bsec smsclient up` injects `BLUE_SMS_DIRECTOR_URL` and
+# `PKEEPER_TOKEN_BLUE_DIRECTOR` (resolved from Port Keeper); both
+# override `url`/`token` below at load time — nothing is written back.
+director:
+  url: ""
+  token: ""
+  user: ""
+  password: ""
+  # Bus identity — the `client` is always "sms-client"; this is the
+  # `client_id` its prompts' `source` stamps as.
+  client_id: "sms-client"
+
+# The observe list — glob patterns (filename syntax, `*` wildcards)
+# matched against the raw sender string as delivered by SMS_RECEIVED.
+# Matching senders get their SMS forwarded by the app and LOGGED here —
+# nothing else: no prompt, no `__hdr` handling, no replies.
+#
+# The allowlist pushed to the app as `config {allowlist}` is the union
+# of this list and outbound_senders, so a client number always reaches
+# us even when not listed here. Non-matching SMS still land in the app
+# inbox but never go upstream (the app logs them locally). Default
+# ["*"]: observe everything while we learn the real sender-number
+# format on the target handset/carrier.
+inbound_senders:
+  - "*"
+
+# THE CLIENT ALLOWLIST — the only auth gate. Glob patterns for the
+# numbers that are real clients: their SMS may apply `__hdr` control
+# fields, hold the SMS session, become prompts for the secretary and
+# receive sms_out (replies and `__IMPORTANT__`/control-header
+# notifications). Empty = serve nobody: every inbound SMS is observed
+# and logged, none is answered. Set to e.g. ["+54911*"] for your numbers.
+outbound_senders: []
+
+# SMS session idle timeout in seconds. Outbound traffic is bound to a
+# mono-session — one phone holds it at a time (see README "Session
+# lifecycle"): the session ends silently after this long with no inbound
+# SMS from the holder. 0 disables the timeout.
+session_idle_s: 7200
+
+# SIM → env routing map, keyed by the `sim` field the app reports in
+# sms_in (subscription id on API 22+, slot index on some ROMs). Empty =
+# annotate only: the sim tag is logged with each message but everything
+# goes to the single `director:` above. Multi-env routing — each route
+# its own bus connection — is still future work.
+sim_routes: {}
+# sim_routes:
+#   "1": dev
+#   "2": beta
+
+# Payload translator between on-air bytes and cleartext. `identity` is a
+# pass-through (v1 is plaintext end to end while the channel is tested);
+# compression/crypto stages plug in here later.
+codec:
+  type: identity

@@ -1,0 +1,3 @@
+{"kind": "meta", "id": "aa11bb", "created_at": "2026-11-20T10:00:00", "title": "Fixture: weekly groceries", "title_source": "explicit"}
+{"kind": "msg", "role": "user", "source": "cli", "text": "Remind me to buy eggs, milk and coffee on Saturday.", "ts": "2026-11-20T10:00:05"}
+{"kind": "msg", "role": "agent", "source": "agent", "text": "Noted — eggs, milk and coffee on Saturday.", "ts": "2026-11-20T10:00:12"}
