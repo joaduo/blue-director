@@ -25,7 +25,7 @@ Every message in a turn may be read aloud by TTS.
   ```
   __WAIT_ON__
   condition: plan_queue_empty   # or dispatch_finished
-  project: blue-secretary       # plan_queue_empty: required
+  project: blue-director        # plan_queue_empty: required
   checkout: main                # optional, default main
   blue_id: devin-abc            # dispatch_finished: optional (any)
   description: queue drained — report to the user

@@ -1,6 +1,6 @@
 # blue-sms — SMS transport
 
-`blue-sms/` — SMS path for Blue Secretary: an old phone next to the
+`blue-sms/` — SMS path for Blue Director: an old phone next to the
 server does the actual texting; the network side lives in a dedicated
 client container that bridges it to the director's event bus. Canonical
 detail (wire protocol, `__hdr` header grammar, config, quick start):

@@ -1,7 +1,7 @@
 """Project discovery — ``agent_users`` config is the source of truth.
 
 ``AgentProjectsRegistry`` lists the projects declared under
-``agent.runner.agent_users`` (blue-secretary config): each entry knows
+``agent.runner.agent_users`` (blue-director config): each entry knows
 its agent user and resolves to ``<agent home>/<user.path>/<project>``.
 Projects are dispatchable before their checkout exists — the
 blue-agent broker provisions them lazily via ``setup_project``.

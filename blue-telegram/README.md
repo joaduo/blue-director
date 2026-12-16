@@ -1,6 +1,6 @@
 # Blue Telegram
 
-Telegram transport for Blue Secretary: a single-user Telegram client —
+Telegram transport for Blue Director: a single-user Telegram client —
 the high-bandwidth sibling of [Blue SMS](../blue-sms/README.md). One
 `client/` component: a Python bot service that long-polls the Telegram
 Bot API (no inbound port to publish) and bridges every allowed chat to

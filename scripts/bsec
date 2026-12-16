@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bsec — short alias for the blue-secretary CLI, run from this repo.
+# bsec — short alias for the blue-director CLI, run from this repo.
 # Resolves its own location (works when symlinked into ~/.local/bin or
 # similar), then execs the repo's venv python directly, or `uv run` as
 # fallback. The bsec package lives at the repo root, so it needs cwd or

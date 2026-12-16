@@ -302,7 +302,7 @@ class RemoteTranscriberTest(unittest.TestCase):
             {"enabled": True, "service_url": "http://stt:8773"}
         )
         self.assertEqual(
-            t.base_prompt, "Devin, Claude, Blue Secretary"
+            t.base_prompt, "Devin, Claude, Blue Director"
         )
 
     def test_vocabulary_empty_replaces_defaults(self):

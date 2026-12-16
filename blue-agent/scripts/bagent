@@ -10,7 +10,7 @@
 #                       ../blue-secretary-beta/blue-agent, port 8770
 #   bagent -p PORT -d DIR   override port / repo dir
 #   bagent --config FILE    pass --config to `serve` (JSON runner
-#                           config; normally blue-secretary pushes
+#                           config; normally blue-director pushes
 #                           it via PUT /config, so this is optional)
 #
 # Interop: the dev session is named 'blue-agent' and its port is
@@ -69,7 +69,7 @@ EOF
 
 # Screen-session lifecycle (probes, window plumbing, TERM→grace→KILL
 # teardown) comes from screen_stack.sh — sourced in main.
-# Canonical: blue-secretary/port-keeper/scripts/screen_stack.sh.
+# Canonical: blue-director/port-keeper/scripts/screen_stack.sh.
 
 ports_file() { printf '%s/%s' "$SHARED_PORTS_DIR" "$SESSION"; }
 
@@ -217,10 +217,10 @@ main() {
   fi
 
   # Shared screen-session lifecycle — sourced lazily so -h works
-  # without it. Canonical: blue-secretary/port-keeper/scripts/
+  # without it. Canonical: blue-director/port-keeper/scripts/
   # screen_stack.sh.
   . "$HOME/.local/lib/screen_stack.sh" || {
-    echo "missing ~/.local/lib/screen_stack.sh — symlink it from blue-secretary/port-keeper/scripts/screen_stack.sh (or run scripts/install)" >&2
+    echo "missing ~/.local/lib/screen_stack.sh — symlink it from blue-director/port-keeper/scripts/screen_stack.sh (or run scripts/install)" >&2
     exit 1
   }
 

@@ -8,7 +8,7 @@
 > (`docs/operations/ephemeral-dev-envs.md`), feature summaries
 > (`docs/project-features/agent-runtime-and-deployment.md`).
 
-The `dev` env of Blue Secretary runs entirely as the `secretary` unix
+The `dev` env of Blue Director runs entirely as the `secretary` unix
 user — the same user whose home hosts beta's secretary home. Secretary
 can start, restart and stop it without sudo and without touching the
 infra owner's processes.

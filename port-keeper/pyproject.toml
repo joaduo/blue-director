@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Local port & token registry for development services"
 readme = "README.md"
 authors = [
-    { name = "Blue Secretary", email = "secretary@blue.local" }
+    { name = "Blue Director", email = "secretary@blue.local" }
 ]
 requires-python = ">=3.12"
 dependencies = [

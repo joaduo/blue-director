@@ -1,6 +1,6 @@
 # Blue SMS
 
-SMS transport for Blue Secretary: an old phone next to the server does
+SMS transport for Blue Director: an old phone next to the server does
 the actual texting, the network side lives in a dedicated client
 container that bridges that phone to the director's event bus.
 

@@ -39,7 +39,7 @@ REPORT_SILENCE = {
 TRACE = {
     "engine": "stt-service",
     "model": "mlx-community/whisper-large-v3-turbo",
-    "prompt": "Devin, Claude, Blue Secretary",
+    "prompt": "Devin, Claude, Blue Director",
     "language_hint": "es",
     "timing_ms": {"vad": 3, "whisper": 120, "roundtrip": 130},
 }

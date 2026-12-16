@@ -559,9 +559,9 @@ print_version() {
   local v; v="$(repo_version_env "$ROOT" 2>/dev/null || true)"
   if [ -n "$v" ]; then
     eval "$v"
-    echo "blue-secretary ${BLUE_REPO_BRANCH:-unknown} ${BLUE_REPO_SHA:-unknown} (${BLUE_REPO_DATE:-unknown}) dirty=${BLUE_REPO_DIRTY:-?}"
+    echo "blue-director ${BLUE_REPO_BRANCH:-unknown} ${BLUE_REPO_SHA:-unknown} (${BLUE_REPO_DATE:-unknown}) dirty=${BLUE_REPO_DIRTY:-?}"
   else
-    echo "blue-secretary (no git checkout)"
+    echo "blue-director (no git checkout)"
   fi
 }
 

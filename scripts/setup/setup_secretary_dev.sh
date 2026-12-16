@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup_secretary_dev.sh — one-time (idempotent) provisioning for
-# running the 'dev' env of Blue Secretary as a non-orchestrator
+# running the 'dev' env of Blue Director as a non-orchestrator
 # user, typically 'secretary'. See docs/operations/dev-as-secretary.md.
 #
 #   setup_secretary_dev.sh [--source REPO] [--clone DIR] [--home DIR]
@@ -90,7 +90,7 @@ mkdir -p "$CONFIG_DIR"
 if [ ! -f "$CONFIG_DIR/local.env" ]; then
   umask 077
   cat > "$CONFIG_DIR/local.env" <<'EOF'
-# Secrets for the blue-secretary stacks run by this user (sourced with
+# Secrets for the blue-director stacks run by this user (sourced with
 # set -a by run_blue_director.sh). Fill in, keep chmod 600.
 GROQ_API_KEY=
 EOF

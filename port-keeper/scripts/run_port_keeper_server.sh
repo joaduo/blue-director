@@ -50,7 +50,7 @@ EOF
 # Screen-session lifecycle (probes, window plumbing, TERM→grace→KILL
 # teardown) comes from screen_stack.sh — sourced in main.
 # Canonical: scripts/screen_stack.sh in this repo (linked into
-# ~/.local/lib by blue-secretary's scripts/install).
+# ~/.local/lib by blue-director's scripts/install).
 
 # ----------------------------------------------------------------------
 # Commands

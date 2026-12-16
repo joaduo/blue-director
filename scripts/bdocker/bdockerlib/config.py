@@ -13,7 +13,7 @@ from pathlib import Path
 from . import paths
 
 DOCKER_FIRST_TEMPLATE = """\
-# {env} — Docker-first Blue Secretary environment (seeded by bdocker;
+# {env} — Docker-first Blue Director environment (seeded by bdocker;
 # never overwritten — edit freely). The director, the secretary's own
 # sidecar (secagent) and runtime: docker workers run in containers;
 # the voice server, STT, web client, HUD and Port Keeper stay on the

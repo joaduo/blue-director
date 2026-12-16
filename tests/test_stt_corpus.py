@@ -150,7 +150,7 @@ class ReplayParamsTest(unittest.TestCase):
             corpus._replay_params(e, {}, "auto"), ("live", "es")
         )
         prompt, _ = corpus._replay_params(e, {}, "base")
-        self.assertIn("Blue Secretary", prompt)
+        self.assertIn("Blue Director", prompt)
         self.assertEqual(
             corpus._replay_params(e, {}, "none"), (None, "es")
         )

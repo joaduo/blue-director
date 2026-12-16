@@ -1,4 +1,4 @@
-"""bsec CLI — blue-secretary agent-user management.
+"""bsec CLI — blue-director agent-user management.
 
     bsec user add <name>      create agent OS user (one-time, sudo)
     bsec user add <name> --is-secretary   create the secretary user
@@ -28,7 +28,7 @@ from . import (
     users,
 )
 
-app = typer.Typer(help="bsec — blue-secretary agent-user management")
+app = typer.Typer(help="bsec — blue-director agent-user management")
 user_app = typer.Typer(help="Agent OS users (devin acp isolation)")
 app.add_typer(user_app, name="user")
 project_app = typer.Typer(help="Dispatchable projects (repo + config registration)")

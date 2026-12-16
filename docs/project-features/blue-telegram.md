@@ -1,6 +1,6 @@
 # blue-telegram — Telegram transport
 
-`blue-telegram/` — Telegram path for Blue Secretary: one `client/`
+`blue-telegram/` — Telegram path for Blue Director: one `client/`
 service **per environment** — a `python-telegram-bot` bot that
 long-polls the Bot API (no inbound port to publish) and bridges every
 allowed chat to *its env's* director event bus. Canonical detail

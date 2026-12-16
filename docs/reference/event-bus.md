@@ -120,7 +120,7 @@ normal text.
   ```
   __WAIT_ON__
   condition: plan_queue_empty
-  project: blue-secretary
+  project: blue-director
   checkout: main
   description: queue drained — report to the user
   ```

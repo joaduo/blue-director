@@ -259,10 +259,10 @@ class CliMixin:
     def print_version(self):
         v = self.repo_version_env(self.root)
         if not v:
-            print("blue-secretary (no git checkout)")
+            print("blue-director (no git checkout)")
             return 0
         vals = dict(re.findall(r"BLUE_REPO_(\w+)='([^']*)'", v))
-        print(f"blue-secretary {vals.get('BRANCH', 'unknown')} "
+        print(f"blue-director {vals.get('BRANCH', 'unknown')} "
               f"{vals.get('SHA', 'unknown')} "
               f"({vals.get('DATE', 'unknown')}) "
               f"dirty={vals.get('DIRTY', '?')}")
@@ -367,7 +367,7 @@ def _early_meta(argv):
 
 app = typer.Typer(
     name="blauncher",
-    help="Blue Secretary env lifecycle launcher (the "
+    help="Blue Director env lifecycle launcher (the "
          "run_blue_director.sh port)",
     context_settings={"help_option_names": ["-h", "--help"],
                       "allow_extra_args": False,

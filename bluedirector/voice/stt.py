@@ -20,7 +20,7 @@ from . import config
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "mlx-community/whisper-large-v3-turbo"
-DEFAULT_VOCABULARY = ["Devin", "Claude", "Blue Secretary"]
+DEFAULT_VOCABULARY = ["Devin", "Claude", "Blue Director"]
 DEFAULT_REMOTE_TIMEOUT_S = 180.0
 DEFAULT_DETECT_TIMEOUT_S = 15.0
 

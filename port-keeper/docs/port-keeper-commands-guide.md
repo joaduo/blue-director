@@ -59,9 +59,9 @@ pkeeper release GROUP/ENV/ROLE
 All output for `get -f` is a single bare value on stdout — safe for
 command substitution: `PORT=$(pkeeper get G E R -f port)`.
 
-## Example: reaching Blue Secretary
+## Example: reaching Blue Director
 
-Blue Secretary is registered under group `blue-secretary`, envs `dev`
+Blue Director is registered under group `blue-secretary`, envs `dev`
 and `beta`, with roles `voice-server`, `blue-director`,
 `blue-web-client`, `blue-agent`.
 

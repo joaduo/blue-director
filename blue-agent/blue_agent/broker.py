@@ -757,7 +757,7 @@ class BlueBroker:
         process_sweep_user_delay_s: float | None = None,
         process_sweep_ignore: list | None = None,
     ) -> dict[str, Any]:
-        """Replace the whole agent-user config block (blue-secretary
+        """Replace the whole agent-user config block (blue-director
         pushes its resolved runner config; empty/None → legacy mode).
         In-flight sessions keep the lifecycle context they were created
         with; new sessions route on the new config immediately. The

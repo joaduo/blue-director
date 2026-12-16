@@ -1,4 +1,4 @@
-# Blue Secretary
+# Blue Director
 
 A voice/text personal secretary that turns speech into plans for coding
 agents. A local FastAPI voice server records the Mac microphone, the

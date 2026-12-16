@@ -23,7 +23,7 @@ def serve(
         None,
         "--config",
         help="JSON file with agent_users / agent_user_setup_scripts / "
-        "devin_path / claude_path (resolved by blue-secretary)",
+        "devin_path / claude_path (resolved by blue-director)",
     ),
     no_auth: bool = typer.Option(
         False,

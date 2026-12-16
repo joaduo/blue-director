@@ -28,7 +28,7 @@ don't survive URL path segments cleanly):
     PUT    /config                            replace agent-user config
                                              {agent_users, agent_user_setup_scripts,
                                              devin_path, claude_path} —
-                                             blue-secretary pushes its
+                                             blue-director pushes its
                                              resolved runner config here
     GET    /backends                          per-backend spawn/auth readiness
                                              probes (agent_backend list)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Blue SMS Client — the server-side SMS leg of Blue Secretary.
+"""Blue SMS Client — the server-side SMS leg of Blue Director.
 
 Two transports meet here:
 

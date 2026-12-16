@@ -1,6 +1,6 @@
 # Agent runtime and deployment
 
-How Blue Secretary is installed, launched and operated: installers,
+How Blue Director is installed, launched and operated: installers,
 stack launchers, environments, remote access and agent-user management.
 The deployment-mode vocabulary (`host-single`, `host-multi`,
 `docker-multi`, `docker-single`) is canonical in

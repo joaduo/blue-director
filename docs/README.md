@@ -1,11 +1,11 @@
-# Blue Secretary documentation
+# Blue Director documentation
 
 Canonical index and maintenance guide for the project's documentation.
 Audience: coding agents and maintainers deciding *where* a fact belongs.
 
 ## Hierarchy
 
-1. **`README.md** — project entry point: what Blue Secretary is, the
+1. **`README.md** — project entry point: what Blue Director is, the
    shortest quickstart, links into this index. No detail lives only there.
 2. **`docs/README.md`** (this file) — documentation index and ownership
    rules.

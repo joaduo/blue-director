@@ -1,4 +1,4 @@
-"""bsec — blue-secretary CLI: agent-user lifecycle management.
+"""bsec — blue-director CLI: agent-user lifecycle management.
 
 `bsec user add` creates the dedicated OS users that `devin acp`
 sessions run as (see docs/reference/devin-acp-second-user.md). User

@@ -1,6 +1,6 @@
 """Agent-user isolation: config model, home lookup, lifecycle scripts.
 
-blue-secretary resolves `agent_config.yaml` and passes the
+blue-director resolves `agent_config.yaml` and passes the
 `agent_users` + `agent_user_setup_scripts` subtrees to `BlueBroker`.
 This module parses them into dataclasses, maps a session `cwd` back to
 ``(agent_user, project)``, resolves agent home dirs per platform, and

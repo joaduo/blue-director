@@ -166,7 +166,7 @@ agent:
     # skeleton: "skeleton"        # seed dir copied into new repos —
                                   # repo-relative or absolute
                                   # (default: skeleton/ in the
-                                  # blue-secretary repo). A skeleton
+                                  # blue-director repo). A skeleton
                                   # root may hold per-template subdirs
                                   # (pages-vue/, python-cli/, …):
                                   # `template: <name>` seeds from that

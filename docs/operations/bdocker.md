@@ -347,7 +347,7 @@ envs are never touched.
 
 `bdocker` runs entirely as the invoking user: that user's checkout,
 configs, home, state and Docker context. No sudo is involved. On a
-host-multi host — where Blue Secretary already runs under other accounts
+host-multi host — where Blue Director already runs under other accounts
 (see `docs/operations/dev-as-secretary.md`):
 
 - Shared services are probed by port and health, never by screen session

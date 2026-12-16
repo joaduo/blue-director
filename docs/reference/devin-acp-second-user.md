@@ -17,8 +17,8 @@ never as the main user `myuser`, except via an explicit break-glass
 state, and optionally its own SSH keys. `myuser` retains access through
 POSIX group membership — no ACLs (Linux-portable).
 
-Naming note: `bluebutton` will be renamed **blue-secretary** (pending
-refactor). User-facing commands are `bsec`.
+Naming note: `bluebutton` was renamed **blue-director**. User-facing
+commands are `bsec`.
 
 ## User & filesystem model
 
@@ -289,7 +289,7 @@ hot-swappable); `serve --config` is bootstrap only.
 
 ## `bsec` CLI
 
-User management lives in blue-secretary (`bsec/` package,
+User management lives in blue-director (`bsec/` package,
 `~/.local/bin/bsec` → `uv run python -m bsec`), which imports
 blue-agent as a path dependency:
 

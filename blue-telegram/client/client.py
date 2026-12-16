@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Blue Telegram Client — the server-side Telegram leg of Blue Secretary.
+"""Blue Telegram Client — the server-side Telegram leg of Blue Director.
 
 One client **per environment** — a sibling of the env's blue-director,
 not shared infra (the SMS client stays shared: one phone). Each env's

@@ -16,7 +16,7 @@ placeholders everywhere: code, comments, docs, tests, fixtures, plans.
   suite (`/Users/me`, `/Users/user`, `worker`).
 - **Emails and handles**: no personal email addresses or GitHub handles
   in tracked files. Use project identities
-  (`Blue Secretary <secretary@blue.local>`).
+  (`Blue Director <secretary@blue.local>`).
 - **Device context**: do not name the user's real devices — phone
   models tied to captures, car/head units, personal network names — in
   comments, docs, plans, or fixtures. Describe them generically

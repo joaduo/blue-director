@@ -7,7 +7,7 @@ infrastructure: one registry serves every env and every launcher.
 Canonical integration guide: `port-keeper/docs/port-keeper-api.md`;
 command guide: `port-keeper/docs/port-keeper-commands-guide.md`.
 
-## What Blue Secretary uses it for
+## What Blue Director uses it for
 
 - Port ownership: every service port is a `blue-secretary/<env>/<role>`
   record (`dev`: voice 8765, director 8766, worker sidecar 8767, secagent

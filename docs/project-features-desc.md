@@ -1,6 +1,6 @@
-# Blue Secretary — project features
+# Blue Director — project features
 
-Blue Secretary is a voice/text personal secretary that turns speech into
+Blue Director is a voice/text personal secretary that turns speech into
 plans for coding agents. A local voice server records the microphone,
 the shared STT service transcribes it, and the secretary server runs the
 conversation on a coding-agent backend (Devin or Claude), speaking the

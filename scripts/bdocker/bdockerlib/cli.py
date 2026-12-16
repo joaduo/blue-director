@@ -1,4 +1,4 @@
-"""bdocker — Docker-first lifecycle for Blue Secretary environments.
+"""bdocker — Docker-first lifecycle for Blue Director environments.
 
 Usage: bdocker [OPTIONS] [ACTION] [ARGS]
 
@@ -97,7 +97,7 @@ def version_string(repo=paths.REPO) -> str:
         return "bdocker (no git checkout)"
     branch = git("rev-parse", "--abbrev-ref", "HEAD") or "unknown"
     dirty = "1" if git("status", "--porcelain", "--untracked-files=no") else "0"
-    return f"bdocker blue-secretary {branch} {sha} dirty={dirty}"
+    return f"bdocker blue-director {branch} {sha} dirty={dirty}"
 
 
 def parse_ports(values) -> dict:
