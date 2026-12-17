@@ -15,7 +15,7 @@ from unittest import mock
 import numpy as np
 
 from bluedirector.voice import config, stt_app
-from bluedirector.voice.whisper_engine import WhisperEngine
+from bluedirector.voice.whisper_engine import WhisperEngine, decode_params
 from bluedirector.voice.stt import Transcriber
 
 
@@ -352,6 +352,64 @@ class RemoteTranscriberTest(unittest.TestCase):
         t._transcribe_remote.assert_called_once()
 
 
+class DecodeParamsTest(unittest.TestCase):
+    """``stt.whisper_*`` config parsing — the tuned defaults and the
+    coercion rules behind ``WhisperEngine.decode_params``."""
+
+    def test_defaults_are_the_tuned_values(self):
+        self.assertEqual(
+            decode_params({}),
+            {
+                "no_speech_threshold": 0.7,
+                "logprob_threshold": -1.2,
+                "compression_ratio_threshold": 2.0,
+                "hallucination_silence_threshold": 1.5,
+                "condition_on_previous_text": True,
+            },
+        )
+
+    def test_null_falls_back_to_default(self):
+        params = decode_params(
+            {
+                "whisper_no_speech_threshold": None,
+                "whisper_temperature": None,
+            }
+        )
+        self.assertEqual(params["no_speech_threshold"], 0.7)
+        # null temperature stays OUT — mlx-whisper's own
+        # failure-fallback tuple applies.
+        self.assertNotIn("temperature", params)
+
+    def test_overrides_coerce(self):
+        params = decode_params(
+            {
+                "whisper_no_speech_threshold": 0.9,
+                "whisper_logprob_threshold": -0.8,
+                "whisper_compression_threshold": 3,
+                "whisper_hallucination_silence_threshold": 2,
+                "whisper_condition_on_previous_text": False,
+            }
+        )
+        self.assertEqual(params["no_speech_threshold"], 0.9)
+        self.assertEqual(params["logprob_threshold"], -0.8)
+        self.assertEqual(params["compression_ratio_threshold"], 3.0)
+        self.assertIsInstance(params["compression_ratio_threshold"], float)
+        self.assertEqual(params["hallucination_silence_threshold"], 2.0)
+        self.assertIs(params["condition_on_previous_text"], False)
+
+    def test_temperature_scalar_and_list(self):
+        self.assertEqual(
+            decode_params({"whisper_temperature": 0.3})["temperature"],
+            0.3,
+        )
+        self.assertEqual(
+            decode_params({"whisper_temperature": [0, 0.5]})[
+                "temperature"
+            ],
+            (0.0, 0.5),
+        )
+
+
 class WhisperEngineTest(unittest.TestCase):
     def _engine(self, idle=60.0, vad_filter=None):
         engine = WhisperEngine(
@@ -410,6 +468,63 @@ class WhisperEngineTest(unittest.TestCase):
                          ("hola", "es"))
         self.assertTrue(e.loaded)
         self.assertGreater(e._last_used, 0)
+
+    def test_batch_transcribe_arms_word_timestamps(self):
+        """The batch path turns word_timestamps on whenever the
+        hallucination-silence heuristic is armed (it is, by default) —
+        the heuristic only runs under word timestamps."""
+        e = self._engine()
+        e.transcribe(np.zeros(8, np.float32))
+        self.assertTrue(
+            e._engine_transcribe.call_args.kwargs["word_timestamps"]
+        )
+        e._engine_transcribe.reset_mock()
+        e.decode_params.pop("hallucination_silence_threshold")
+        e.transcribe(np.zeros(8, np.float32))
+        self.assertFalse(
+            e._engine_transcribe.call_args.kwargs["word_timestamps"]
+        )
+
+    def test_stt_cfg_builds_decode_params(self):
+        e = WhisperEngine(
+            model="m-test",
+            idle_timeout_s=0,
+            stt_cfg={"whisper_logprob_threshold": -0.5},
+        )
+        self.assertEqual(e.decode_params["logprob_threshold"], -0.5)
+        self.assertEqual(e.decode_params["no_speech_threshold"], 0.7)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("mlx_whisper"), "mlx_whisper required"
+    )
+    def test_engine_transcribe_passes_decode_params(self):
+        """The tuned knobs land on the real mlx_whisper.transcribe
+        call as kwargs — alongside the per-call language/prompt."""
+        e = WhisperEngine(
+            model="m-test",
+            idle_timeout_s=0,
+            stt_cfg={
+                "whisper_logprob_threshold": -0.5,
+                "whisper_temperature": 0.4,
+            },
+        )
+        fake = mock.Mock(return_value={"text": "x", "language": "es"})
+        with mock.patch("mlx_whisper.transcribe", fake):
+            e._engine_transcribe(
+                np.zeros(8, np.float32), language="es", prompt="p",
+                word_timestamps=True,
+            )
+        kwargs = fake.call_args.kwargs
+        self.assertEqual(kwargs["path_or_hf_repo"], "m-test")
+        self.assertEqual(kwargs["language"], "es")
+        self.assertEqual(kwargs["initial_prompt"], "p")
+        self.assertTrue(kwargs["word_timestamps"])
+        self.assertEqual(kwargs["logprob_threshold"], -0.5)
+        self.assertEqual(kwargs["temperature"], 0.4)
+        self.assertEqual(kwargs["no_speech_threshold"], 0.7)
+        self.assertEqual(
+            kwargs["condition_on_previous_text"], True
+        )
 
     def test_maybe_unload_before_timeout_keeps_model(self):
         e = self._engine(idle=60.0)
@@ -542,7 +657,12 @@ class SttServiceHttpTest(unittest.TestCase):
         self.assertEqual(trace["prompt"], "ctx")
         self.assertEqual(trace["language_hint"], "es")
         self.assertEqual(
-            trace["params"], {"language": "es", "initial_prompt": "ctx"}
+            trace["params"],
+            {
+                "language": "es",
+                "initial_prompt": "ctx",
+                **engine.decode_params,
+            },
         )
         self.assertFalse(trace["vad"]["ran"])
         self.assertEqual(trace["audio_ms"], 4)
@@ -551,6 +671,9 @@ class SttServiceHttpTest(unittest.TestCase):
         np.testing.assert_array_equal(args[0], audio)
         self.assertEqual(kwargs["language"], "es")
         self.assertEqual(kwargs["prompt"], "ctx")
+        # The batch path arms word timestamps so the
+        # hallucination-silence heuristic can run.
+        self.assertTrue(kwargs["word_timestamps"])
         self.assertTrue(engine.loaded)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required")

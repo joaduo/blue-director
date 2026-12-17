@@ -81,6 +81,7 @@ async def lifespan(app: FastAPI):
     engine = WhisperEngine(
         model=model, idle_timeout_s=idle_timeout_s,
         vad_filter=vad_filter, speaker_verifier=speaker_verifier,
+        stt_cfg=stt,
     )
     app.state.engine = engine
     engine.start_reaper()

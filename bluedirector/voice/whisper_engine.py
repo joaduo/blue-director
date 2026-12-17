@@ -20,6 +20,55 @@ from .speech_filter import SpeechFilter
 
 logger = logging.getLogger(__name__)
 
+#: The tunable decode knobs: ``stt.whisper_*`` config.yaml key ->
+#: (``mlx_whisper.transcribe`` kwarg, tuned default). The defaults are
+#: deliberately stricter than mlx-whisper's on the hallucination
+#: failure modes we see (repeat loops, low-confidence fragments):
+#: the silero gate already stripped real silence, so borderline
+#: no-speech/low-logprob segments are more likely hallucinations.
+DECODE_PARAM_FIELDS = {
+    # Segment skipped as silent when no_speech_prob > this AND
+    # avg_logprob < logprob_threshold (mlx-whisper 0.4.3: 0.6).
+    "whisper_no_speech_threshold": ("no_speech_threshold", 0.7),
+    # A segment stays only if avg_logprob > this — lowering makes the
+    # no-speech skip easier to trigger (mlx-whisper: -1.0).
+    "whisper_logprob_threshold": ("logprob_threshold", -1.2),
+    # Repeat loops compress badly; a ratio over this fails the decode
+    # and bumps the fallback temperature (mlx-whisper: 2.4).
+    "whisper_compression_threshold": ("compression_ratio_threshold", 2.0),
+    # OpenAI PR #1838 heuristic: seconds of silence after a probable
+    # hallucination to skip; only runs under word_timestamps
+    # (mlx-whisper: off).
+    "whisper_hallucination_silence_threshold": (
+        "hallucination_silence_threshold", 1.5,
+    ),
+    # Prior text feeds the next 30s decode window — keep on for
+    # punctuation/context quality; exposed for A/B only.
+    "whisper_condition_on_previous_text": (
+        "condition_on_previous_text", True,
+    ),
+}
+
+
+def decode_params(cfg: dict) -> dict:
+    """The ``mlx_whisper.transcribe`` kwargs for a ``stt.*`` dict.
+
+    ``whisper_temperature`` stays OUT of the dict when unset/null —
+    mlx-whisper's own ``(0.0, …, 1.0)`` failure-fallback tuple applies;
+    a number or list overrides the sampling schedule."""
+    params = {}
+    for key, (kwarg, default) in DECODE_PARAM_FIELDS.items():
+        v = cfg.get(key)
+        params[kwarg] = type(default)(default if v is None else v)
+    temp = cfg.get("whisper_temperature")
+    if temp is not None:
+        params["temperature"] = (
+            tuple(float(t) for t in temp)
+            if isinstance(temp, (list, tuple))
+            else float(temp)
+        )
+    return params
+
 
 class WhisperEngine:
     """Lazy holder for the cached mlx-whisper model.
@@ -33,6 +82,11 @@ class WhisperEngine:
 
     ``vad_filter`` and ``speaker_verifier`` ride the same idle clock:
     when the whisper model is dropped their models are released too.
+
+    ``decode_params`` holds the ``stt.whisper_*`` knobs merged onto
+    every transcribe call — batch takes and ``/stream`` passes share
+    the same dict; per-path divergence (``word_timestamps``) stays
+    with the caller.
     """
 
     def __init__(
@@ -41,9 +95,11 @@ class WhisperEngine:
         idle_timeout_s: float,
         vad_filter: Optional[SpeechFilter] = None,
         speaker_verifier: Optional[SpeakerVerifier] = None,
+        stt_cfg: Optional[dict] = None,
     ) -> None:
         self.model = model
         self.idle_timeout_s = float(idle_timeout_s)
+        self.decode_params = decode_params(stt_cfg or {})
         self._vad_filter = vad_filter
         self._speaker_verifier = speaker_verifier
         self._lock = threading.Lock()
@@ -83,7 +139,16 @@ class WhisperEngine:
         prompt: Optional[str] = None,
     ) -> "tuple[str, Optional[str]]":
         result = self.transcribe_result(
-            audio, language=language, prompt=prompt
+            audio,
+            language=language,
+            prompt=prompt,
+            # The hallucination-silence heuristic only runs under
+            # word_timestamps — takes aren't latency-critical, so the
+            # batch path pays the DTW pass whenever it is armed.
+            word_timestamps=(
+                self.decode_params.get("hallucination_silence_threshold")
+                is not None
+            ),
         )
         return result["text"].strip(), result.get("language")
 
@@ -123,6 +188,7 @@ class WhisperEngine:
             language=language or None,
             initial_prompt=prompt or None,
             word_timestamps=word_timestamps,
+            **self.decode_params,
         )
 
     def unload(self) -> None:

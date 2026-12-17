@@ -97,6 +97,39 @@ stt:
   # vad_filter_join_fade_ms: 30    # crossfade at each splice —
   #                          # default = pad_ms ÷ 5; blends the two
   #                          # kept silence edges, 0 = hard cut
+  # Whisper decode tuning — SERVICE side, applied to BOTH /transcribe
+  # takes and /stream passes (mlx-whisper kwargs; the /transcribe
+  # trace records the effective values per take). The defaults below
+  # are already the tuned values — stricter than mlx-whisper's on the
+  # hallucination failure modes (repeat loops, low-confidence
+  # fragments); the vad gate has already stripped real silence.
+  # whisper_no_speech_threshold: 0.7 # a segment is skipped as silent
+  #                          # when no_speech_prob exceeds this AND
+  #                          # avg_logprob is under the logprob floor
+  #                          # (mlx-whisper default 0.6)
+  # whisper_logprob_threshold: -1.2  # a segment survives only with
+  #                          # avg_logprob over this; lower = easier
+  #                          # no-speech skips + temperature fallback
+  #                          # (mlx-whisper default -1.0)
+  # whisper_compression_threshold: 2.0
+  #                          # repeat-loop guard: a zlib compression
+  #                          # ratio over this fails the decode and
+  #                          # bumps the fallback temperature
+  #                          # (mlx-whisper default 2.4)
+  # whisper_hallucination_silence_threshold: 1.5
+  #                          # seconds of silence around a probable
+  #                          # hallucination to skip (OpenAI PR #1838);
+  #                          # needs word_timestamps — the batch path
+  #                          # turns them on while this is set, /stream
+  #                          # uses stream_word_timestamps
+  #                          # (mlx-whisper default: off)
+  # whisper_condition_on_previous_text: true
+  #                          # prior text feeds the next 30s decode
+  #                          # window — keep ON for punctuation/context;
+  #                          # exposed for A/B experiments only
+  # whisper_temperature: null        # null = mlx-whisper's failure-
+  #                          # fallback tuple (0.0..1.0); a number or
+  #                          # list overrides the sampling schedule
   # WS /stream (continuous transcription — clients connect DIRECTLY
   # to the shared service on ?codec=opus) — SERVICE side, read by the
   # shared service like the vad_filter_* keys.

@@ -181,6 +181,7 @@ def _trace(engine, vad_filter, language, prompt, audio, report) -> dict:
         "params": {
             "language": language or None,
             "initial_prompt": prompt or None,
+            **getattr(engine, "decode_params", {}),
         },
         "vad": {
             "enabled": _scalar(vad_filter, "enabled"),

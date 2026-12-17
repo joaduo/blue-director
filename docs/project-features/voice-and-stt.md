@@ -95,6 +95,16 @@ service -> transcript -> secretary bus prompt -> reply chunks -> TTS
   gate, no whisper — the director's forwarded-take silence preflight);
   `GET /status`, `POST /unload`, `GET /health`. A reaper drops the
   cached models after `stt.idle_timeout_s` idle seconds.
+  `WhisperEngine.decode_params` carries the `stt.whisper_*` decode
+  knobs (mlx-whisper thresholds + `condition_on_previous_text`,
+  defaults tuned against hallucination failure modes — see
+  `config.example.yaml`) onto every `mlx_whisper.transcribe` call;
+  both the batch path and the `/stream` worker share the dict, and
+  `trace.params` records the effective values per take. The batch
+  path turns `word_timestamps` on whenever
+  `whisper_hallucination_silence_threshold` is set (the heuristic
+  only runs under word timestamps); `/stream` keeps using
+  `stream_word_timestamps`.
 - `speech_filter.py` `SpeechFilter` — service-side silero-VAD silence gate
   (`stt.vad_filter*`, `BLUEBUTTON_VAD_FILTER` override) runs inside
   `/transcribe` before whisper; a no-speech take short-circuits, the
@@ -232,11 +242,11 @@ set-output-device|status` (`bluedirector/voice/cli.py`, mounted as
   system default.
 - Knobs: `stt.enabled/model/language/fallback/service_url/timeout_s/
   idle_timeout_s/initial_prompt/vocabulary/local_mic_vad_*/vad_filter*/
-  stream_*/speaker_*`, `tts.enabled/language/echo/say_voice/
+  whisper_*/stream_*/speaker_*`, `tts.enabled/language/echo/say_voice/
   language_detection.{enabled,languages}`,
   `button.mode`, `beeps.<event>.{freq,ms,count,gap_ms,vol}`,
   `recordings_dir`, `save_recordings`. Canonical reference:
   `docs/config.example.yaml`.
 - `POST /button {action:"reload_config"}` hot-reloads device, VAD and
   voice-server-side keys; service-side keys (model, `idle_timeout_s`,
-  `vad_filter*`) need an STT-service restart.
+  `vad_filter*`, `whisper_*`) need an STT-service restart.
