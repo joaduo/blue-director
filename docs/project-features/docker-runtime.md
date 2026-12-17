@@ -60,6 +60,12 @@ boundary only through a shared gitserver. All of this is opt-in via
   sandbox in `docker/docker-single/` instead — the `docker-single`
   mode member) — `docs/operations/bdocker.md`,
   `docs/operations/docker-single-testbed.md`.
+- `docker/release/` — the distributable Blue Director image
+  (`ghcr.io/<owner>/blue-director`): the checkout baked at `/opt/blue`,
+  real keeper auth, `/data` state volume, in-container gitserver +
+  tailscale, `blue-setup` first-run CLI, GHCR workflow in
+  `.github/workflows/release-image.yml` —
+  `docs/operations/release-image.md`.
 
 ## Secretary-side integration
 

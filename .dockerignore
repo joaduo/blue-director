@@ -1,0 +1,27 @@
+# Build context filter for the distributable image
+# (docker/release/Dockerfile — context is the repo root). Keeps the
+# context small and, more importantly, keeps host-side state out of
+# the image: venvs, node_modules, caches, plans and any local data.
+.git/
+.venv/
+.venv*/
+**/__pycache__/
+**/.pytest_cache/
+blueclient/node_modules/
+blueclient/dist/
+blueclient/tsconfig.tsbuildinfo
+blue-hud/node_modules/
+blue-hud/dist/
+blue-hud/tsconfig.tsbuildinfo
+.plans/
+.plans-history/
+temp/
+*.log
+.local.env
+.dev-env/
+.dev-home/
+.bdocker-env/
+.bdocker-home/
+.blue_agent/
+.idea/
+docs/plans/

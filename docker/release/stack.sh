@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# stack.sh — host-side orchestrator for the release image (the
+# docker/release/ sibling of docker-single/stack.sh): build, run,
+# smoke-gate and lifecycle for the distributable Blue Director image.
+#
+#   docker/release/stack.sh [opts] <command> [args]
+#
+#   --name NAME       container name            (default blue-director)
+#   --image IMG       image ref                 (default blue-director:local)
+#   --context NAME    docker context            (default: active)
+#   --env NAME        inner env name            (default prod → BLUE_ENV)
+#   --publish H:P     publish the web client    (default 127.0.0.1:8080:5177)
+#   --volume VOL      /data volume — named vol or host dir
+#                     (default blue-director-data)
+#   --inner-users M   single | multi            (BLUE_INNER_USERS)
+#   --git MODE        gitserver | local         (BLUE_GIT; default gitserver)
+#   --git-port H:P    also publish the store sshd (e.g. 2222:8011)
+#   --seed FILE       multi-lane account seed, mounted at /seed/users.yaml
+#   --no-volume       ephemeral run (no /data mount — state dies with rm)
+#
+#   build        docker build the release image
+#   up           create + boot the container, wait for director /health
+#   smoke        gate — /health, web client answers, REAL auth round
+#                trip (vault client + Basic login + one echo turn),
+#                setup --dry-run, secret set/get/del round-trip
+#   setup        run the interactive blue-setup inside the container
+#   reload       restart the env inside the container (state persists)
+#   down         stop + rm the container (volume kept)
+#   clean        down + remove the image + the volume
+#   shell        interactive bash inside the container
+#   exec CMD...  arbitrary command inside the container
+#   status       container + inner -S report
+#   logs [SVC]   docker logs, or tail the inner window log for SVC
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DS_DIR="$ROOT/docker/release"
+
+NAME="blue-director"
+IMAGE="blue-director:local"
+CONTEXT=""
+ENV_NAME="prod"
+PUBLISH="127.0.0.1:8080:5177"
+VOLUME="blue-director-data"
+INNER="single"
+GIT_MODE="gitserver"
+GIT_PUBLISH=""
+SEED=""
+NO_VOLUME=0
+
+CMD=""
+CMDARGS=()
+
+die()  { echo "release: $*" >&2; exit 1; }
+warn() { echo "release: $*" >&2; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --name)        NAME="${2:?}"; shift ;;
+    --image)       IMAGE="${2:?}"; shift ;;
+    --context)     CONTEXT="${2:?}"; shift ;;
+    -e|--env)      ENV_NAME="${2:?}"; shift ;;
+    --publish)     PUBLISH="${2:?}"; shift ;;
+    --volume|-v)   VOLUME="${2:?}"; shift ;;
+    --inner-users) INNER="${2:?--inner-users needs single|multi}"; shift ;;
+    --multi)       INNER=multi ;;
+    --git)         GIT_MODE="${2:?--git needs gitserver|local}"; shift ;;
+    --git-port)    GIT_PUBLISH="${2:?--git-port needs HOST:PORT}"; shift ;;
+    --seed)        SEED="${2:?--seed needs a file}"; shift ;;
+    --no-volume)   NO_VOLUME=1 ;;
+    -h|--help)     sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*)            die "unknown option '$1'" ;;
+    *)             if [ -z "$CMD" ]; then CMD="$1"; else CMDARGS+=("$1"); fi ;;
+  esac
+  shift
+done
+[ -n "$CMD" ] || { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
+
+docker_cmd=(docker)
+[ -z "$CONTEXT" ] || docker_cmd=(docker --context "$CONTEXT")
+
+dexec()    { "${docker_cmd[@]}" exec    "$NAME" "$@"; }
+dexec_it() { "${docker_cmd[@]}" exec -it "$NAME" "$@"; }
+
+container_state() {
+  "${docker_cmd[@]}" inspect "$NAME" --format '{{.State.Status}}' 2>/dev/null || true
+}
+
+resolve_publish() {
+  # `docker port NAME 5177/tcp` prints either `5177/tcp -> h:p` or a
+  # bare `h:p` depending on the daemon version — take the last field.
+  "${docker_cmd[@]}" port "$NAME" 5177/tcp 2>/dev/null \
+    | awk '{print $NF}' | head -1
+}
+
+wait_health() {
+  local i
+  for i in $(seq 1 240); do
+    if dexec curl -sf --max-time 2 http://127.0.0.1:8766/health >/dev/null 2>&1; then
+      echo "release: director healthy (env $ENV_NAME, http://$(resolve_publish)/)"
+      return 0
+    fi
+    [ "$((i % 20))" = 0 ] && echo "release: waiting for director /health (${i}s)..."
+    sleep 1
+  done
+  warn "director /health never answered — logs: $0 logs · exec: $0 exec bash"
+  return 1
+}
+
+# ----------------------------------------------------------------------
+cmd_build() {
+  # Freeze the checkout identity into the image — .git never reaches
+  # the context, so /version would otherwise report "unknown".
+  local sha branch date dirty
+  sha="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+  branch="$(git -C "$ROOT" symbolic-ref --short HEAD 2>/dev/null || true)"
+  date="$(git -C "$ROOT" show -s --format=%cI HEAD 2>/dev/null || true)"
+  dirty="0"; [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ] && dirty=1
+  "${docker_cmd[@]}" build -t "$IMAGE" -f "$DS_DIR/Dockerfile" \
+    ${sha:+--build-arg "RELEASE_SHA=$sha"} \
+    ${branch:+--build-arg "RELEASE_BRANCH=$branch"} \
+    ${date:+--build-arg "RELEASE_DATE=$date"} \
+    --build-arg "RELEASE_DIRTY=$dirty" \
+    "$ROOT"
+}
+
+cmd_up() {
+  "${docker_cmd[@]}" info >/dev/null 2>&1 \
+    || die "docker daemon unreachable — start it first"
+  case "$(container_state)" in
+    "")        ;;
+    running)   die "container already running — reload, or down first" ;;
+    *)         die "container exists ($(container_state)) — down or: docker rm $NAME" ;;
+  esac
+  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 || cmd_build
+
+  local run_args=(run -d --init --name "$NAME" --hostname blue-director
+    -p "$PUBLISH"
+    -e "BLUE_ENV=$ENV_NAME"
+    -e "BLUE_INNER_USERS=$INNER"
+    -e "BLUE_GIT=$GIT_MODE")
+  [ "$NO_VOLUME" = 1 ] || run_args+=(-v "$VOLUME:/data")
+  [ -z "$GIT_PUBLISH" ] || run_args+=(-p "$GIT_PUBLISH:8011")
+  if [ -n "$SEED" ]; then
+    [ -f "$SEED" ] || die "--seed not found: $SEED"
+    run_args+=(-v "$SEED:/seed/users.yaml:ro" -e BLUE_USERS_SEED=/seed/users.yaml)
+  fi
+  run_args+=("$IMAGE")
+  "${docker_cmd[@]}" "${run_args[@]}" >/dev/null
+  wait_health
+}
+
+cmd_smoke() {
+  [ "$(container_state)" = running ] || die "no running container — 'up' first"
+  echo "smoke: director /health"
+  dexec curl -sf --max-time 10 http://127.0.0.1:8766/health | grep -q '"ok":true' \
+    || die "director /health failed"
+
+  local pub i
+  pub="$(resolve_publish)"
+  [ -n "$pub" ] || die "no 5177 publication on $NAME"
+  echo "smoke: web client answers on http://$pub/"
+  # Preview mode rebuilds the bundle on each client start — the
+  # director's /health lands first; give vite a bounded window.
+  for i in $(seq 1 60); do
+    curl -sf --max-time 5 "http://$pub/" 2>/dev/null | grep -q '<div id="app">' \
+      && break
+    [ "$i" = 60 ] && die "web client not answering on $pub"
+    sleep 2
+  done
+
+  echo "smoke: vault round-trip (secret set/get/del on the env role)"
+  dexec bash -c '
+    set -e
+    id="blue-secretary/'"$ENV_NAME"'/blue-agent"
+    echo release-smoke-value | port-keeper secret set "$id" RELEASE_SMOKE >/dev/null
+    [ "$(port-keeper secret get "$id" RELEASE_SMOKE)" = release-smoke-value ]
+    port-keeper secret del "$id" RELEASE_SMOKE >/dev/null
+  ' || die "secret round-trip failed"
+
+  echo "smoke: real auth — vault client + Basic login + one echo turn"
+  # The release image runs REAL auth: mint a throwaway human client in
+  # the vault (H1 = client-side sha256 hash), log in over Basic the
+  # same way the web client does, then drive one full echo turn.
+  dexec bash -c '
+    set -e
+    h1=$(echo release-smoke-pass | port-keeper client hash smoke-tester)
+    echo "$h1" | port-keeper client set smoke-tester >/dev/null
+    echo "$h1"
+  ' > /tmp/release-smoke-h1.$$ || die "client provisioning failed"
+  local h1
+  h1="$(tail -1 /tmp/release-smoke-h1.$$)"; rm -f /tmp/release-smoke-h1.$$
+  dexec curl -sf --max-time 60 -u "smoke-tester:$h1" \
+    -X POST http://127.0.0.1:8766/conversations/new \
+    -H 'content-type: application/json' -d '{}' >/dev/null \
+    || die "conversation create failed (auth rejected?)"
+  local marker reply
+  marker="release-smoke-$(date +%s)"
+  reply="$(dexec curl -sf --max-time 120 -u "smoke-tester:$h1" \
+    -X POST http://127.0.0.1:8766/chat \
+    -H 'content-type: application/json' -d "{\"text\":\"$marker\"}")" \
+    || die "chat turn failed"
+  echo "$reply" | grep -q "$marker" \
+    || die "echo turn reply missing marker: $reply"
+  dexec bash -c 'port-keeper client del smoke-tester >/dev/null 2>&1 || true'
+
+  echo "smoke: blue-setup --dry-run"
+  dexec blue-setup --dry-run </dev/null >/dev/null \
+    || die "blue-setup --dry-run failed"
+
+  if [ "$GIT_MODE" = gitserver ]; then
+    echo "smoke: in-container gitserver ssh banner on :8011"
+    dexec timeout 5 bash -c \
+      "exec 3<>/dev/tcp/127.0.0.1/8011 && head -n1 <&3" \
+      | grep -q '^SSH-' \
+      || die "gitserver: no ssh banner on :8011"
+  fi
+  echo "smoke: PASS — /health ok, web client answers, vault round-trip ok,"
+  echo "       Basic-auth echo turn completed (reply echoed $marker),"
+  echo "       setup dry-run ok"
+}
+
+cmd_setup() {
+  [ "$(container_state)" = running ] || die "no running container — 'up' first"
+  dexec_it blue-setup
+}
+
+cmd_reload() {
+  [ "$(container_state)" = running ] || die "no running container — 'up' first"
+  dexec blue-launch -r env
+  wait_health
+}
+
+cmd_down() {
+  [ -n "$(container_state)" ] || { echo "release: no container"; return 0; }
+  "${docker_cmd[@]}" rm -f "$NAME" >/dev/null
+  echo "release: container removed (image + volume kept; clean drops them)"
+}
+
+cmd_clean() {
+  cmd_down
+  "${docker_cmd[@]}" rmi "$IMAGE" >/dev/null 2>&1 || true
+  [ "$NO_VOLUME" = 1 ] || \
+    "${docker_cmd[@]}" volume rm -f "$VOLUME" >/dev/null 2>&1 || true
+  echo "release: image + volume removed"
+}
+
+cmd_status() {
+  local state pub
+  state="$(container_state)"
+  pub="$(resolve_publish)"
+  echo "container: ${state:-absent}   image: $IMAGE   publish: ${pub:-none}"
+  [ "$state" = running ] || return 0
+  dexec blue-launch -S || true
+}
+
+cmd_logs() {
+  if [ $# -gt 0 ]; then
+    dexec bash -c "tail -F /data/logs/bluebutton-$ENV_NAME-${1%%:*}.log"
+  else
+    "${docker_cmd[@]}" logs -f "$NAME"
+  fi
+}
+
+case "$CMD" in
+  build)   cmd_build ;;
+  up)      cmd_up ;;
+  smoke)   cmd_smoke ;;
+  setup)   cmd_setup ;;
+  reload)  cmd_reload ;;
+  down)    cmd_down ;;
+  clean)   cmd_clean ;;
+  shell)   dexec_it bash -l ;;
+  exec)    [ "${#CMDARGS[@]}" -gt 0 ] || die "exec needs a command"
+           dexec "${CMDARGS[@]}" ;;
+  status)  cmd_status ;;
+  logs)    cmd_logs "${CMDARGS[@]}" ;;
+  *)       die "unknown command '$CMD' (see --help)" ;;
+esac

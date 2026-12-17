@@ -71,6 +71,9 @@ Operations (`docs/operations/`):
   `agent.env_mode: docker-single` + `agent.docker_single` config, the
   `bdocker -e <env>` lifecycle, the `stack.sh`/`e2e-docker-single.sh`
   lanes, smoke gates.
+- `release-image.md` — the distributable GHCR image
+  (`docker/release/`): pull-and-run install, `blue-setup` first-run
+  CLI, volumes/ports, upgrade/backup, GHCR publish.
 - `docker-director.md` — director/secagent/worker containers, isolated
   networking, director-managed git, compose lifecycle.
 - `docker-secagent.md` — secagent-in-Docker specifics.
@@ -101,7 +104,7 @@ commands + config), `port-keeper/docs/port-keeper-api.md` (keeper API),
 | Android app | `docs/project-features/blue-smart.md` | `docs/reference/event-bus.md` |
 | SMS | `docs/project-features/blue-sms.md` | `blue-sms/README.md` |
 | Telegram | `docs/project-features/blue-telegram.md` | `blue-telegram/README.md` |
-| Install, launch, envs, tailscale, `bsec` | `docs/project-features/agent-runtime-and-deployment.md` | `docs/operations/deployment-modes.md`, `docs/operations/dev-as-secretary.md`, `docs/operations/ephemeral-dev-envs.md`, `docs/operations/docker-single-testbed.md` |
+| Install, launch, envs, tailscale, `bsec` | `docs/project-features/agent-runtime-and-deployment.md` | `docs/operations/deployment-modes.md`, `docs/operations/dev-as-secretary.md`, `docs/operations/ephemeral-dev-envs.md`, `docs/operations/docker-single-testbed.md`, `docs/operations/release-image.md` |
 | Docker stack | `docs/project-features/docker-runtime.md` | `docs/operations/docker-director.md`, `docs/operations/docker-secagent.md`, `docs/operations/gitserver.md` |
 | Docker-first lifecycle | `docs/project-features/docker-runtime.md` | `docs/operations/bdocker.md` |
 | Ports, identity, credentials, grants | `docs/project-features/port-keeper.md` | `port-keeper/docs/port-keeper-api.md` |

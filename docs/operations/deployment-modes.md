@@ -24,6 +24,11 @@ A mode name is `<where>-<units>`:
 | `docker-multi` | Per-service containers — `runtime: docker` on `agent.secretary` (director), `agent.secretary.user` (secagent) and/or `agent_users.<u>` (workers); launched by `bdocker` (`docs/operations/bdocker.md`) or the host launchers' docker bring-up (`docs/operations/docker-director.md`). |
 | `docker-single` | One fat container acting as the whole host — declared by `agent.env_mode: docker-single` and owned by `bdocker -e <env>` (build/provision/boot/kill delegate to `docker/docker-single/stack.sh`); `scripts/e2e/e2e-docker-single.sh` is the pinned `leg` lane (`docs/operations/docker-single-testbed.md`). |
 
+The **release image** (`docker/release/`, `ghcr.io/<owner>/blue-director`)
+is a *distribution*, not a fifth mode: it packages host-single (default)
+or host-multi (`BLUE_INNER_USERS=multi`) inside one pull-and-run
+container — see `docs/operations/release-image.md`.
+
 **One surface, four shapes.** `bdocker -e <env>` is the single env
 launcher for every mode — the env's `agent_config.yaml` picks the shape
 (`scripts/bdocker/bdockerlib/modes.py`: `env_mode: docker-single` →

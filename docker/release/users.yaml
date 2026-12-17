@@ -1,0 +1,25 @@
+# docker/release default seed — the OS accounts + projects the
+# host-multi lane (BLUE_INNER_USERS=multi) provisions inside the
+# release container through the real `bsec user add` path. Override
+# with your own file: -e BLUE_USERS_SEED=/seed/users.yaml -v
+# /path/users.yaml:/seed/users.yaml:ro. `{env}` substitutes the env
+# name (BLUE_ENV, default prod). provision.sh pre-seeds the
+# secretary-home canonical repo on the in-container gitserver store —
+# the secretary block below resolves to
+# ssh://git@127.0.0.1:8011/secretary-home.git.
+
+secretary:
+  # agent.secretary.user — the secagent uid. Its live workspace is a
+  # clone of `repo` checked out at <home>/<path> on `branch`; the
+  # director's --home points at that checkout.
+  name: "{env}-secretary"
+  path: "~/projects/{env}"
+  repo: /srv/git-seed/secretary-home   # basename → secretary-home.git on the store
+  branch: "{env}"
+
+users:
+  # Regular agent users — worker dispatch targets. Empty projects:
+  # register projects later via the UI / agent_config agent_users.
+  - name: worker
+    path: ~/projects
+    projects: {}

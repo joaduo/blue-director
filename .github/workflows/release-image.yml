@@ -1,0 +1,67 @@
+# release-image — publish the distributable Blue Director image
+# (docker/release/) to GHCR as ghcr.io/<owner>/blue-director.
+#
+# Triggers:
+#   push tag v*      → ghcr.io/<owner>/blue-director:<tag w/o v> + :latest
+#   workflow_dispatch → ghcr.io/<owner>/blue-director:<input tag>
+#
+# Multi-arch (linux/amd64 + linux/arm64) via buildx + qemu — every
+# build-time piece is arch-aware (node tarball, tailscale static,
+# devin manifest, uv). Manual fallback (no CI): see
+# docs/operations/release-image.md — `docker/release/stack.sh build`
+# then `docker tag` + `docker push` after `docker login ghcr.io`.
+name: release-image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag (e.g. 0.1.0 or rc1)"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute tags
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            REF="${GITHUB_REF#refs/tags/v}"
+            echo "tags=ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director:${REF},ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director:latest" >> "$GITHUB_OUTPUT"
+          else
+            T="${{ inputs.tag }}"
+            echo "tags=ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director:${T}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build + push (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/release/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            RELEASE_SHA=${{ github.sha }}
+            RELEASE_BRANCH=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
