@@ -259,7 +259,7 @@ bsec smsclient status --env dev # container, port, config path
 bsec smsclient down --env dev
 ```
 
-`bsec smsclient up` seeds `~/.config/blue-secretary/<env>.sms-client.yaml`
+`bsec smsclient up` seeds `~/.config/blue-director/<env>.sms-client.yaml`
 from `config.example.yaml` on first run (migrating a legacy shared
 `sms-client.yaml`/`sms-gateway.yaml`), mounts it into the container and
 resolves `BLUE_SMS_DIRECTOR_URL` + `PKEEPER_TOKEN_BLUE_DIRECTOR` from
@@ -330,7 +330,7 @@ Prereqs: `adb` on PATH (`brew install --cask android-platform-tools` or
 `blue-smart/scripts/setup_macos_dev_env.sh`) and USB debugging enabled
 on the phone (one-time authorization prompt). With several devices
 attached, pin the phone as `device_serial` in
-`~/.config/blue-secretary/android.yaml` (seeded on first `up`, also
+`~/.config/blue-director/android.yaml` (seeded on first `up`, also
 carries `env`, `phone_port` and `poll_interval_s`; WiFi-adb `host:port`
 serials work too).
 `bsec android status` shows the active binding

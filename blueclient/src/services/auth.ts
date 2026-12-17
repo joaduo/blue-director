@@ -4,7 +4,7 @@ import { storage, storageKeys } from './storage'
 /** Client credentials for the secretary/voice `AuthGate`, persisted
  * in localStorage. Only the client holds the real password: what is
  * stored and sent is H1, the client-side hash
- * `sha256("blue-secretary:1:" + user + ":" + password)` — the same
+ * `sha256("blue-director:1:" + user + ":" + password)` — the same
  * contract `port_keeper.clients` documents. REST calls carry it as
  * `Authorization: Basic user:H1`; the /events WebSocket carries it as
  * `?user=&password=H1` (browsers can't set WS headers — the gate
@@ -12,7 +12,7 @@ import { storage, storageKeys } from './storage'
  * to PortKeeper's /clients/verify; a locally configured `auth:` pair
  * still takes the raw password instead (it shadows keeper auth). */
 const KEY = storageKeys.auth
-const CONTEXT = 'blue-secretary:1'
+const CONTEXT = 'blue-director:1'
 
 function load(): { user: string | null; h1: string | null } {
   const s = storage.getJson<{ user?: string; h1?: string }>(KEY) ?? {}

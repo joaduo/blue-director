@@ -142,9 +142,9 @@ bsec telegram down --env dev
 ```
 
 `bsec telegram up --env <env>` seeds
-`~/.config/blue-secretary/<env>.telegram-client.yaml` from
+`~/.config/blue-director/<env>.telegram-client.yaml` from
 `client/config.example.yaml` on first run, registers the env's keeper
-role `blue-secretary/<env>/blue-telegram-client` (its only payload is
+role `blue-director/<env>/blue-telegram-client` (its only payload is
 the `TELEGRAM_BOT_TOKEN` named secret — the client long-polls, so
 nothing listens on the "port"), resolves the whole wiring from Port
 Keeper and composes `blue-telegram-<env>` on the shared `blue-agent`
@@ -153,7 +153,7 @@ With no bot token it seeds the config, warns and skips — the env
 keeps the client off until the secret exists:
 
 ```sh
-port-keeper secret set blue-secretary/<env>/blue-telegram-client TELEGRAM_BOT_TOKEN
+port-keeper secret set blue-director/<env>/blue-telegram-client TELEGRAM_BOT_TOKEN
 ```
 
 Wiring is **never config** — the launcher resolves it from Port

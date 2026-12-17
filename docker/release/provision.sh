@@ -10,7 +10,7 @@
 # it, and the gitserver lane gets a `secretary-home` canonical repo
 # seeded from home-skel/.
 #
-# Knobs (env, persisted into /data/config/blue-secretary/release.env):
+# Knobs (env, persisted into /data/config/blue-director/release.env):
 #   BLUE_ENV           env name                       (default prod)
 #   BLUE_INNER_USERS   single|multi                   (default single)
 #   BLUE_GIT           gitserver|local                (default gitserver)
@@ -26,10 +26,10 @@ INNER="${BLUE_INNER_USERS:-single}"
 GIT_MODE="${BLUE_GIT:-gitserver}"
 GIT_PORT="${BLUE_GIT_PORT:-8011}"
 GIT_HOST=127.0.0.1
-CONF=/root/.config/blue-secretary
+CONF=/root/.config/blue-director
 PKCONF=/root/.config/port-keeper
-HOME_DIR="/root/.local/share/blue-secretary/$ENV_NAME"
-GROUP=blue-secretary
+HOME_DIR="/root/.local/share/blue-director/$ENV_NAME"
+GROUP=blue-director
 
 warn() { echo "release-provision: $*" >&2; }
 
@@ -47,7 +47,7 @@ chmod 700 /data/ssh
 # File mode = no server_url: registry.yaml is authoritative (the
 # in-container daemon launched by blauncher serves the same file).
 # The launcher's master_key slot holds a SCOPED minter identity
-# (blue-secretary/<env>/launcher, mint-granted the env's roles + the
+# (blue-director/<env>/launcher, mint-granted the env's roles + the
 # shared stt-server) — same shape as setup_secretary_dev.sh; never the
 # keeper's global master key.
 if [ ! -f "$PKCONF/port_keeper.yaml" ]; then
@@ -56,15 +56,15 @@ if [ ! -f "$PKCONF/port_keeper.yaml" ]; then
 # blue-director release — file-mode Port Keeper (registry.yaml local
 # and authoritative; the in-container daemon serves the same file).
 registry: /root/.config/port-keeper/registry.yaml
-# Scoped minter key — the identity key of blue-secretary/<env>/launcher
+# Scoped minter key — the identity key of blue-director/<env>/launcher
 # (seeded by provision.sh; NOT the keeper's global master key).
 master_key:
 YAML
 fi
 if ! grep -qE '^master_key:[[:space:]]*[^[:space:]#]' "$PKCONF/port_keeper.yaml"; then
-  port-keeper minter "blue-secretary/$ENV_NAME/launcher" \
-    "blue-secretary/$ENV_NAME/*" "blue-secretary/shared/stt-server" >/dev/null
-  sed -i "s|^master_key:.*|master_key: $(port-keeper identity blue-secretary "$ENV_NAME" launcher)|" \
+  port-keeper minter "blue-director/$ENV_NAME/launcher" \
+    "blue-director/$ENV_NAME/*" "blue-director/shared/stt-server" >/dev/null
+  sed -i "s|^master_key:.*|master_key: $(port-keeper identity blue-director "$ENV_NAME" launcher)|" \
     "$PKCONF/port_keeper.yaml"
   chmod 600 "$PKCONF/port_keeper.yaml"
 fi
@@ -140,7 +140,7 @@ pins=(
   && pins+=("shared blue-gitserver $GIT_PORT")
 for pin in "${pins[@]}"; do
   # shellcheck disable=SC2086
-  pkeeper pin blue-secretary $pin >/dev/null || \
+  pkeeper pin blue-director $pin >/dev/null || \
     { echo "pkeeper pin failed: $pin" >&2; exit 1; }
 done
 

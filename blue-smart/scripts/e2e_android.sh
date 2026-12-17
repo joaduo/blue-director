@@ -14,7 +14,7 @@
 #   1. Boots the AVD `blue-smart-test` headless unless an emulator running it
 #      is already up (created by setup_macos_dev_env.sh --with-emulator).
 #   2. Starts the echo secretary (scripts/e2e_agent.py) on the Port Keeper
-#      port blue-secretary/test/blue-smart-agent, over a throwaway home, and
+#      port blue-director/test/blue-smart-agent, over a throwaway home, and
 #      maps it into the emulator with `adb reverse` (the app sees it on its
 #      own loopback, which its network config allows over plain HTTP).
 #   3. Mutes every audio stream on the emulator — earcons and TTS would
@@ -188,15 +188,15 @@ fi
 
 # ---------------------------------------------------------------- echo agent
 
-AGENT_PORT="$("$PKEEPER" register blue-secretary/test/blue-smart-agent -f port)"
-[ -n "$AGENT_PORT" ] || die "pkeeper returned no port for blue-secretary/test/blue-smart-agent"
+AGENT_PORT="$("$PKEEPER" register blue-director/test/blue-smart-agent -f port)"
+[ -n "$AGENT_PORT" ] || die "pkeeper returned no port for blue-director/test/blue-smart-agent"
 if nc -z 127.0.0.1 "$AGENT_PORT" 2>/dev/null; then
-    die "port $AGENT_PORT (blue-secretary/test/blue-smart-agent) is already in use — a stale run?"
+    die "port $AGENT_PORT (blue-director/test/blue-smart-agent) is already in use — a stale run?"
 fi
 
 AGENT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/blue-smart-e2e-home.XXXXXX")"
 log "Starting echo secretary on :$AGENT_PORT (log: $LOG_DIR/agent.log)"
-# HOME redirected so the user's ~/.config/blue-secretary never leaks in.
+# HOME redirected so the user's ~/.config/blue-director never leaks in.
 env HOME="$AGENT_HOME" BLUEDIRECTOR_HOME="$AGENT_HOME" PYTHONPATH="$REPO_ROOT" \
     "$PYTHON" "$PROJECT_ROOT/scripts/e2e_agent.py" --port "$AGENT_PORT" \
     >"$LOG_DIR/agent.log" 2>&1 &

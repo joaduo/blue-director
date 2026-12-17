@@ -14,7 +14,7 @@
     bsec gitserver remote P URL  record a project's GitHub upstream
     bsec gitserver mirror     push the store to recorded upstreams
     bsec config [--for TARGET]  export runner JSON for `serve --config`
-    bsec init [--env NAME]      seed ~/.config/blue-secretary/ configs
+    bsec init [--env NAME]      seed ~/.config/blue-director/ configs
     bsec telegram up|status     per-env Blue Telegram Client (bot leg)
     bsec smsclient up|status    per-env Blue SMS Client (SMS leg)
     bsec android up|status      adb reverse supervisor for the SMS phone
@@ -68,7 +68,7 @@ ENV_OPTION = typer.Option(
     "--env",
     "-e",
     help="Env name — selects <env>.agent_config.yaml in "
-    "~/.config/blue-secretary (default: $BLUEDIRECTOR_ENV)",
+    "~/.config/blue-director (default: $BLUEDIRECTOR_ENV)",
 )
 SETUP_SCRIPT_OPTION = typer.Option(
     None, "--setup-script", help="Override the per-type home-setup script"
@@ -393,7 +393,7 @@ def docker_up(
         "--home",
         help="Secretary home bind-mounted into a dockerized secagent "
         "(default: agent.secretary.user.path — --home and "
-        "$BLUE_SECRETARY_<ENV>_HOME must resolve to the same "
+        "$BLUE_DIRECTOR_<ENV>_HOME must resolve to the same "
         "directory; the keeper launch profile's home_dir is a "
         "legacy fallback)",
     ),
@@ -776,7 +776,7 @@ def gitserver_remote(
     ),
 ):
     """Record/list the GitHub upstream a project mirrors to —
-    data in ~/.config/blue-secretary/docker/gitserver/remotes.yaml,
+    data in ~/.config/blue-director/docker/gitserver/remotes.yaml,
     next to the store it describes."""
     try:
         gitserver.cmd_remote(project, url, delete=delete)
@@ -926,7 +926,7 @@ def init(
         "OS account provisioning",
     ),
 ):
-    """Seed ~/.config/blue-secretary/ config files for the current
+    """Seed ~/.config/blue-director/ config files for the current
     user ([<env>.]config.yaml + [<env>.]agent_config.yaml)."""
     users.cmd_init(env, single_user=single_user)
 

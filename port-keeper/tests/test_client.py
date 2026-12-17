@@ -323,25 +323,25 @@ def test_env_create_mint_release(keeper, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PORT_KEEPER_PORT", str(KEEPER_PORT))
     monkeypatch.delenv("PKEEPER_MASTER_KEY", raising=False)
     monkeypatch.setenv("PORT_KEEPER_CONFIG", str(tmp_path / "none.yaml"))
-    assert client.main(["env", "create", "blue-secretary", "--ttl", "600"]) == 0
+    assert client.main(["env", "create", "blue-director", "--ttl", "600"]) == 0
     env = json.loads(capsys.readouterr().out)
     name, key = env["env"], env["minter_key"]
     assert env["expires_at"] - env["created_at"] == 600
 
     # Without the key: release is refused client-side.
-    assert client.main(["env", "release", f"blue-secretary/{name}"]) == 1
+    assert client.main(["env", "release", f"blue-director/{name}"]) == 1
     capsys.readouterr()
 
     monkeypatch.setenv("PKEEPER_MASTER_KEY", key)
-    assert client.main(["identity", "blue-secretary", name, "voice-server"]) == 0
+    assert client.main(["identity", "blue-director", name, "voice-server"]) == 0
     assert capsys.readouterr().out.strip()
-    assert client.main(["identity", "blue-secretary", "dev", "voice-server"]) == 1
+    assert client.main(["identity", "blue-director", "dev", "voice-server"]) == 1
     capsys.readouterr()
 
     assert client.main(["env", "list"]) == 0
     assert name in capsys.readouterr().out
-    assert client.main(["env", "release", "blue-secretary", name]) == 0
-    assert client.main(["env", "get", "blue-secretary", name]) == 1
+    assert client.main(["env", "release", "blue-director", name]) == 0
+    assert client.main(["env", "get", "blue-director", name]) == 1
     assert client.env_list(keeper_port=KEEPER_PORT) == []
 
 

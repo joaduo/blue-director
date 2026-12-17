@@ -50,7 +50,7 @@ own context (e.g. headed software):
 ```yaml
 agent_users:
   myuser:
-    path: "~/src/blue-secretary"
+    path: "~/src/blue-director"
     projects:
       blue-agent:
         repo: "./blue-agent"    # relative to `path`; exists already

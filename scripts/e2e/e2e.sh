@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # E2E tests (Playwright) — real agent server (echo backend,
 # throwaway home) + vite dev client, on the Port Keeper
-# blue-secretary/test/* ports so the dev/beta stacks are untouched.
+# blue-director/test/* ports so the dev/beta stacks are untouched.
 #
 #   scripts/e2e/e2e.sh                  # full suite
 #   scripts/e2e/e2e.sh --fast           # @fast-tagged specs only

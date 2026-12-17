@@ -13,23 +13,23 @@
 #
 # Vault slots (file-mode keeper — writes go straight to registry.yaml;
 # the :3000 daemon hot-reloads it):
-#   blue-secretary/<env>/blue-agent           DEVIN_API_KEY,
+#   blue-director/<env>/blue-agent           DEVIN_API_KEY,
 #                                             ANTHROPIC_API_KEY,
 #                                             CLAUDE_CODE_OAUTH_TOKEN
-#   blue-secretary/<env>/blue-director        GROQ_API_KEY, GITHUB_TOKEN
-#   blue-secretary/<env>/blue-agent-secretary GH_TOKEN (secagent push id)
+#   blue-director/<env>/blue-director        GROQ_API_KEY, GITHUB_TOKEN
+#   blue-director/<env>/blue-agent-secretary GH_TOKEN (secagent push id)
 #   clients:<user>                            web-login credential
 set -euo pipefail
 
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
-CONF=/root/.config/blue-secretary
+CONF=/root/.config/blue-director
 ENV_NAME="${BLUE_ENV:-prod}"
 LANE_FILE=""
 for f in "$CONF/release.env" "$CONF/docker-single.env"; do
   [ ! -f "$f" ] || { LANE_FILE="$f"; . "$f"; }
 done
 ENV_NAME="${RELEASE_ENV:-${DOCKER_SINGLE_ENV:-$ENV_NAME}}"
-GROUP=blue-secretary
+GROUP=blue-director
 DRY=0
 ONLY=""
 

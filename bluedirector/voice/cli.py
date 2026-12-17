@@ -40,7 +40,7 @@ ENV_OPTION = typer.Option(
     None,
     "--env",
     help="Env name — selects <env>.config.yaml in "
-    "~/.config/blue-secretary (default: $BLUEDIRECTOR_ENV).",
+    "~/.config/blue-director (default: $BLUEDIRECTOR_ENV).",
 )
 
 

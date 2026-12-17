@@ -25,7 +25,7 @@ WORKDIR /home/tester
 
 # app/: application source snapshot staged by scripts/e2e/test_install_docker.sh
 # harness/: container-side test runner, kept as a separate control plane
-COPY --chown=tester:tester app/ /home/tester/blue-secretary/
+COPY --chown=tester:tester app/ /home/tester/blue-director/
 COPY --chown=tester:tester harness/ /home/tester/harness/
 
 ENTRYPOINT ["/bin/bash", "/home/tester/harness/run-installer-tests.sh"]

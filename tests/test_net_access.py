@@ -337,7 +337,7 @@ class GateKwargsSeeded(unittest.TestCase):
 
         env = self._env(
             {
-                "identity": "blue-secretary/dev/blue-director",
+                "identity": "blue-director/dev/blue-director",
                 "identity_key": "k-seeded",
                 "own_access_token": "svc-seeded",
             }

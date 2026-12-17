@@ -80,7 +80,7 @@ Run `./scripts/setup_macos_dev_env.sh --uninstall` to remove what it installed.
 The runner boots `blue-smart-test` headless (or reuses an emulator already
 running it), starts an echo secretary (`scripts/e2e_agent.py` — `bluedirector`
 echo backend, no auth, throwaway home, served under `/agent`) on the Port
-Keeper port `blue-secretary/test/blue-smart-agent`, maps it into the emulator
+Keeper port `blue-director/test/blue-smart-agent`, maps it into the emulator
 with `adb reverse`, and runs `connectedDevDebugAndroidTest` against that
 emulator only (`ANDROID_SERIAL` — a connected phone is never touched). The
 URL reaches the tests as the `agentUrl` instrumentation argument; tests seed

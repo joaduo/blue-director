@@ -18,9 +18,9 @@ DS_ENV="${DS_ENV:-leg}"
 DS_GIT="${DS_GIT:-gitserver}"
 DS_GIT_PORT="${DS_GIT_PORT:-8011}"
 DS_GIT_HOST="${DS_GIT_HOST:-127.0.0.1}"
-CONF=/root/.config/blue-secretary
+CONF=/root/.config/blue-director
 PKCONF=/root/.config/port-keeper
-HOME_DIR="/root/.local/share/blue-secretary/$DS_ENV"
+HOME_DIR="/root/.local/share/blue-director/$DS_ENV"
 
 # git refuses the bind-mounted checkout otherwise (mount owner != root).
 git config --global --add safe.directory /src 2>/dev/null || true
@@ -100,7 +100,7 @@ pins=(
   && pins+=("shared blue-gitserver $DS_GIT_PORT")
 for pin in "${pins[@]}"; do
   # shellcheck disable=SC2086
-  pkeeper pin blue-secretary $pin >/dev/null || \
+  pkeeper pin blue-director $pin >/dev/null || \
     { echo "pkeeper pin failed: $pin" >&2; exit 1; }
 done
 

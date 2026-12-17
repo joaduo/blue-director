@@ -49,7 +49,7 @@ def serve(
         None,
         "--env",
         help="Env name — selects <env>.config.yaml/<env>.agent_config"
-        ".yaml in ~/.config/blue-secretary (default: $BLUEDIRECTOR_ENV).",
+        ".yaml in ~/.config/blue-director (default: $BLUEDIRECTOR_ENV).",
     ),
     reload: bool = typer.Option(
         False, "--reload", help="Autoreload on code changes."

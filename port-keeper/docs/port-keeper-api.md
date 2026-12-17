@@ -186,25 +186,25 @@ its own entry implicitly; cross-role reads need a `grants:` entry:
 version: 3
 services: [...]
 credentials:
-  blue-secretary/dev/blue-director:
+  blue-director/dev/blue-director:
     identity_key: "…"
     secrets:
       GITHUB_TOKEN: "…"
 grants:
-  blue-secretary/dev/voice-server:
-    - blue-secretary/dev/blue-director          # access token
-    - blue-secretary/shared/stt-server           # access token
-    - blue-secretary/dev/blue-director:SOME_SECRET  # named secret
-    - blue-secretary/shared/voice-server:*       # every named secret (no token)
-  blue-secretary/dev/blue-director:
+  blue-director/dev/voice-server:
+    - blue-director/dev/blue-director          # access token
+    - blue-director/shared/stt-server           # access token
+    - blue-director/dev/blue-director:SOME_SECRET  # named secret
+    - blue-director/shared/voice-server:*       # every named secret (no token)
+  blue-director/dev/blue-director:
     # Write grant — the mapping form lists the allowed verbs; a bare
     # string is shorthand for {action: [read]}.
     - action: [create, update, delete]
-      resource: "blue-secretary/dev/*:*"   # any secret of any env role
+      resource: "blue-director/dev/*:*"   # any secret of any env role
 minters:
-  blue-secretary/dev/launcher:
-    - "blue-secretary/dev/*"      # may mint any role in that env
-    - "blue-secretary/shared/stt-server"  # plus this exact role
+  blue-director/dev/launcher:
+    - "blue-director/dev/*"      # may mint any role in that env
+    - "blue-director/shared/stt-server"  # plus this exact role
 master:
   key: "…"
 ```

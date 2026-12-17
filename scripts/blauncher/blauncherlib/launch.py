@@ -72,9 +72,9 @@ class LaunchMixin:
 
         # Detached bsec supervisors log to a file — no session window.
         # android's path mirrors bsec/android.py LOG_NAME under
-        # bsec/users.py _config_dir() (~/.config/blue-secretary).
+        # bsec/users.py _config_dir() (~/.config/blue-director).
         log = {
-            "android": f"{self.home}/.config/blue-secretary/"
+            "android": f"{self.home}/.config/blue-director/"
                        "android-reverse.log",
         }.get(key, "")
         if log:
@@ -89,7 +89,7 @@ class LaunchMixin:
         if key == "pkeeper":
             # The keeper's own launcher owns the 'port-keeper' session
             # and uses the screen-stack lib's default run/log dirs —
-            # not this stack's (~/.cache/blue-secretary).
+            # not this stack's (~/.cache/blue-director).
             ref = self.out(["bash", str(SHIM), "session_ref",
                             "port-keeper"],
                            env_extra={"SCREEN_STACK_RUN_DIR":
@@ -360,7 +360,7 @@ class LaunchMixin:
                          f"{self.home_dir}/temp/secagent-config.json"]
                         ).returncode != 0:
                 print(f"secagent config generation failed — review "
-                      f"~/.config/blue-secretary/"
+                      f"~/.config/blue-director/"
                       f"{self.env + '.' if self.env else ''}"
                       f"agent_config.yaml", file=sys.stderr)
                 print("Host-single mode (--single-user) requires a "

@@ -61,7 +61,7 @@ fi
 
 if [ "$PULL" = true ]; then
   case "$ENV_SEL" in
-    beta)          folder="$(dirname "$REPO")/blue-secretary-beta" ;;
+    beta)          folder="$(dirname "$REPO")/blue-director-beta" ;;
     dev|dev_e2e)   folder="${REPO%-beta}" ;;
     *)             folder="$REPO" ;;
   esac

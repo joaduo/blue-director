@@ -56,13 +56,13 @@ runs a subset. Every token lands in the **same** Port Keeper vault the
 `/secrets` endpoints and the Credentials UI use — one secrets path:
 
 - **admin** — creates the human web-login (`port-keeper client hash|set`).
-- **devin** — `DEVIN_API_KEY` → `blue-secretary/<env>/blue-agent` (the
+- **devin** — `DEVIN_API_KEY` → `blue-director/<env>/blue-agent` (the
   ACP backend reads it from the vault; `devin auth login` state is
   deliberately not used by spawned sessions).
 - **claude** — runs `claude setup-token` (the supported headless path)
   or accepts a pasted token → `CLAUDE_CODE_OAUTH_TOKEN` /
   `ANTHROPIC_API_KEY` on the same role.
-- **groq** — `GROQ_API_KEY` → `blue-secretary/<env>/blue-director`.
+- **groq** — `GROQ_API_KEY` → `blue-director/<env>/blue-director`.
 - **github** — `GITHUB_TOKEN` → `blue-director` (project_create);
   `GH_TOKEN` → `blue-agent-secretary` (secretary pushes only).
 - **tailscale** — `tailscale up` (prints the auth URL to open), then
@@ -93,14 +93,14 @@ Env vars on `docker run -e`:
 
 | Var | Default | Meaning |
 |---|---|---|
-| `BLUE_ENV` | `prod` | inner env name (keeper identities `blue-secretary/<env>/…`) |
+| `BLUE_ENV` | `prod` | inner env name (keeper identities `blue-director/<env>/…`) |
 | `BLUE_INNER_USERS` | `single` | `multi` = real `bsec user add` accounts inside (host-multi) |
 | `BLUE_GIT` | `gitserver` | `local` disables the in-container store |
 | `BLUE_GIT_PORT` | `8011` | store sshd port |
 | `BLUE_USERS_SEED` | `docker/release/users.yaml` | multi-lane account seed (`{env}` placeholders ok) |
 | `BLUE_WEB_CLIENT_ALLOW_HOST` | — | extra hostnames vite's Host check accepts (reverse proxies) |
 
-Per-env config files are seeded once under `/data/config/blue-secretary/`
+Per-env config files are seeded once under `/data/config/blue-director/`
 (`<env>.config.yaml`, `<env>.agent_config.yaml`) — edit them freely;
 container restarts never overwrite them.
 

@@ -1,5 +1,5 @@
 """Secretary-home resolution: --home > BLUEDIRECTOR_HOME > cwd, config
-files under ~/.config/blue-secretary (env-prefixed variants are
+files under ~/.config/blue-director (env-prefixed variants are
 strict), and home-relative state paths (recordings, plans, sessions)."""
 
 import os
@@ -27,11 +27,11 @@ class HomeDirTest(unittest.TestCase):
 
 
 class ConfigPathTest(unittest.TestCase):
-    """Configs live in ~/.config/blue-secretary/ — mocked via $HOME."""
+    """Configs live in ~/.config/blue-director/ — mocked via $HOME."""
 
     def test_config_paths_under_xdg(self):
         with tempfile.TemporaryDirectory() as d:
-            xdg = Path(d) / ".config" / "blue-secretary"
+            xdg = Path(d) / ".config" / "blue-director"
             env = {"HOME": d}
             with mock.patch.dict(os.environ, env, clear=True):
                 self.assertEqual(
@@ -47,7 +47,7 @@ class ConfigPathTest(unittest.TestCase):
 
     def test_env_prefix(self):
         with tempfile.TemporaryDirectory() as d:
-            xdg = Path(d) / ".config" / "blue-secretary"
+            xdg = Path(d) / ".config" / "blue-director"
             env = {"HOME": d, base_config.ENV_ENV_VAR: "dev"}
             with mock.patch.dict(os.environ, env, clear=True):
                 self.assertEqual(
@@ -70,7 +70,7 @@ class ConfigPathTest(unittest.TestCase):
 
     def test_env_prefixed_loads(self):
         with tempfile.TemporaryDirectory() as d:
-            xdg = Path(d).resolve() / ".config" / "blue-secretary"
+            xdg = Path(d).resolve() / ".config" / "blue-director"
             xdg.mkdir(parents=True)
             (xdg / "dev.config.yaml").write_text("device: mic\n")
             (xdg / "dev.agent_config.yaml").write_text(

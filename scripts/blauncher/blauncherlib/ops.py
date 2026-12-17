@@ -692,7 +692,7 @@ class OpsMixin:
                          "-o", f"{self.home_dir}/temp/secagent-config.json"]
                         ).returncode != 0:
                 print(f"secagent config generation failed — review "
-                      f"~/.config/blue-secretary/"
+                      f"~/.config/blue-director/"
                       f"{self.env + '.' if self.env else ''}"
                       f"agent_config.yaml", file=sys.stderr)
                 print("Host-single mode (--single-user) requires a "

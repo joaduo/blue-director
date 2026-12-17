@@ -44,33 +44,33 @@ registry: ~/.config/port-keeper/registry.yaml
 # launcher scripts. Not part of allocation; edit freely — the daemon
 # re-reads this file on each request.
 groups:
-  blue-secretary:
+  blue-director:
     dev:
-      folder: /Users/me/src/blue-secretary
-      sidecar_dir: /Users/me/src/blue-secretary/blue-agent
-      pkeeper_dir: /Users/me/src/blue-secretary/port-keeper
+      folder: /Users/me/src/blue-director
+      sidecar_dir: /Users/me/src/blue-director/blue-agent
+      pkeeper_dir: /Users/me/src/blue-director/port-keeper
       roles: [voice-server, blue-director, blue-agent, blue-web-client]
 
 # Optional ephemeral envs (`env create`). Omit `templates` to keep the
-# built-in blue-secretary template; a `templates` block replaces it.
+# built-in blue-director template; a `templates` block replaces it.
 ephemeral:
   max_envs: 8                    # concurrent ephemeral envs (create → 429)
   sweep_interval: 60             # daemon reap cadence, seconds
   templates:
-    blue-secretary:
+    blue-director:
       prefix: dev                # env names: dev-<6 hex>
       roles: [voice-server, blue-director, blue-agent,
               blue-agent-secretary, blue-web-client]
       grants:                    # "CALLER TARGET": bare role = same env
         - voice-server blue-director
-        - voice-server blue-secretary/shared/stt-server
+        - voice-server blue-director/shared/stt-server
         - blue-director blue-agent
         - blue-director blue-agent-secretary
         # canonical shared secrets (":*" = every named secret)
-        - voice-server blue-secretary/shared/voice-server:*
-        - blue-director blue-secretary/shared/blue-director:*
-        - blue-agent blue-secretary/shared/blue-agent:*
-        - blue-agent-secretary blue-secretary/shared/blue-agent:*
+        - voice-server blue-director/shared/voice-server:*
+        - blue-director blue-director/shared/blue-director:*
+        - blue-agent blue-director/shared/blue-agent:*
+        - blue-agent-secretary blue-director/shared/blue-agent:*
       default_ttl: 86400
       max_ttl: 604800
 ```
@@ -145,7 +145,7 @@ before checking the `max_envs` cap. Create is unauthenticated, but the
 daemon is loopback-only and browser origins are gated, so the cap and
 TTL bound the damage. Records live in the registry's `envs:` section.
 
-The built-in `blue-secretary` template also grants each role
+The built-in `blue-director` template also grants each role
 `g/shared/<role>:*`. Secrets stored once on the `shared` mirror (API
 keys, CLI tokens) are therefore readable by every env. The services
 read their own role first, so a per-env value overrides the shared

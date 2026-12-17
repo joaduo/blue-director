@@ -11,7 +11,7 @@
 # The image carries no credentials: `bsec docker up`
 # mounts a read-only seed dir with the gitserver key at
 # /run/blue-seed, the read-only config dir at
-# /home/secretary/.config/blue-secretary (the env's local.env is
+# /home/secretary/.config/blue-director (the env's local.env is
 # sourced by the entrypoint), and the env's secretary home as a
 # bind mount at its host path.
 #

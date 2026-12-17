@@ -37,7 +37,7 @@ boundary only through a shared gitserver. All of this is opt-in via
   `blue-director-<env>` container on both the env-owned
   `blue-agent-<env>` bridge and the private `blue-director-<env>`
   net; `bsec docker up` renders
-  `~/.config/blue-secretary/docker/<env>/compose.yaml` + `.env` and runs
+  `~/.config/blue-director/docker/<env>/compose.yaml` + `.env` and runs
   `docker compose -p <env> up -d`. Credentials freeze at `up` into
   per-service `/run/blue-seed/credentials.json`. The gitserver is
   external to every compose project — containers reach it over
@@ -77,5 +77,5 @@ boundary only through a shared gitserver. All of this is opt-in via
 - Docker agent sidecars are untokened loopback-published (no keeper
   identity inside containers); host-mode users keep the sudo-runas model
   — both kinds coexist.
-- Keeper roles: `blue-secretary/<env>/blue-agent-<user>` +
-  `blue-secretary/shared/blue-gitserver`.
+- Keeper roles: `blue-director/<env>/blue-agent-<user>` +
+  `blue-director/shared/blue-gitserver`.

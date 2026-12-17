@@ -4,7 +4,7 @@ The Blue SMS Android gateway app is the connecting side: it dials
 ``127.0.0.1:PHONE_PORT`` on the phone, and the host carries
 ``adb reverse tcp:PHONE_PORT tcp:P`` over USB so the connection lands
 on the serving env's smsclient keeper host port (``P`` =
-``blue-secretary/<env>/blue-sms-client``). ``adb reverse`` needs
+``blue-director/<env>/blue-sms-client``). ``adb reverse`` needs
 Android 5.0+ (API 21) on the gateway phone — it is host-side plumbing,
 so the app's minSdk is unaffected.
 
@@ -19,12 +19,12 @@ picked; several registered envs without a pin is an operator error
 The reverse does not survive unplug/replug, device re-enumeration or
 a keeper reallocation, so `bsec android up` spawns a detached
 supervisor (pidfile + state + log under
-``~/.config/blue-secretary/``) that polls ``adb devices`` every
+``~/.config/blue-director/``) that polls ``adb devices`` every
 ``POLL_S`` seconds and re-issues the reverse whenever the target
 phone is online but the binding has drifted.
 
 Device selection: ``device_serial`` in
-``~/.config/blue-secretary/android.yaml`` wins; otherwise the sole
+``~/.config/blue-director/android.yaml`` wins; otherwise the sole
 ``state == "device"`` entry is picked (``unauthorized``/``offline``
 entries count as absent); several online devices without a pin is an
 operator error — `bsec android devices` lists the candidates to put in

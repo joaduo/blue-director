@@ -15,7 +15,7 @@ from bluedirector import keeper
 from bluedirector.net_access import AuthGate
 from bluedirector.routes import secrets as secrets_routes
 
-G, ENV = "blue-secretary", "dev"
+G, ENV = "blue-director", "dev"
 IDENT = f"{G}/{ENV}/blue-director"
 
 

@@ -184,11 +184,11 @@ class LauncherState:
             self.run_voice = 0
             self.run_stt = 0
         if not self.shared_ports_dir:
-            self.shared_ports_dir = f"{self.home}/.cache/blue-secretary/screen-sessions"
+            self.shared_ports_dir = f"{self.home}/.cache/blue-director/screen-sessions"
         if not self.screen_stack_run_dir:
             self.screen_stack_run_dir = self.shared_ports_dir
         if not self.screen_stack_log_dir:
-            self.screen_stack_log_dir = f"{self.home}/.cache/blue-secretary/logs"
+            self.screen_stack_log_dir = f"{self.home}/.cache/blue-director/logs"
 
     # ------------------------------------------------------------------
     # Subprocess plumbing
@@ -247,7 +247,7 @@ class LauncherState:
     def load_local_env(self):
         """Per-developer secrets — owner-private XDG path wins; the
         in-home .local.env is a deprecated fallback."""
-        xdg = f"{self.home}/.config/blue-secretary/local.env"
+        xdg = f"{self.home}/.config/blue-director/local.env"
         if os.path.isfile(xdg):
             self._source_env_file(xdg)
         elif os.path.isfile(f"{self.home_dir}/.local.env"):

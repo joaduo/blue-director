@@ -6,7 +6,7 @@
     bdocker env list
 
 `up` asks the shared Port Keeper for a throwaway env (``env create
-blue-secretary``): the keeper names it ``dev-<hex>``, allocates its role
+blue-director``): the keeper names it ``dev-<hex>``, allocates its role
 ports in a fresh chunk and returns a minter key scoped to that env. The
 key and env name are kept per worktree in ``<repo>/.bdocker-env/
 state.json`` (0600) so `down` can release it. Port Keeper is reached over

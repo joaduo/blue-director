@@ -9,7 +9,7 @@ PKG_DIR = Path(__file__).resolve().parent
 BDOCKER_DIR = PKG_DIR.parent
 REPO = BDOCKER_DIR.parent.parent
 
-GROUP = "blue-secretary"
+GROUP = "blue-director"
 
 
 def home() -> Path:
@@ -17,20 +17,20 @@ def home() -> Path:
 
 
 def config_dir() -> Path:
-    """~/.config/blue-secretary — the same dir bsec and the director read
+    """~/.config/blue-director — the same dir bsec and the director read
     (they hardcode ~/.config, not $XDG_CONFIG_HOME)."""
-    return home() / ".config" / "blue-secretary"
+    return home() / ".config" / "blue-director"
 
 
 def data_dir() -> Path:
     base = os.environ.get("XDG_DATA_HOME") or str(home() / ".local" / "share")
-    return Path(base) / "blue-secretary"
+    return Path(base) / "blue-director"
 
 
 def state_dir() -> Path:
     """Per-user bdocker state (fingerprints of the last successful up)."""
     base = os.environ.get("XDG_STATE_HOME") or str(home() / ".local" / "state")
-    return Path(base) / "blue-secretary" / "bdocker"
+    return Path(base) / "blue-director" / "bdocker"
 
 
 def bin_dir() -> Path:

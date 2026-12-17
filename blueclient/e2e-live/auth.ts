@@ -1,9 +1,9 @@
 /** The live env's e2e client credential, minted once per env user:
  *
  *   echo "$PASS" | port-keeper client hash e2e \
- *     | port-keeper client set <env>/e2e 'blue-secretary/<env>/*'
+ *     | port-keeper client set <env>/e2e 'blue-director/<env>/*'
  *
- * then written to ~/.config/blue-secretary/e2e-auth.json as
+ * then written to ~/.config/blue-director/e2e-auth.json as
  * `{"user","h1","password"}` — h1 is what the suite stores in the
  * browser (the real returning-session contract), `password` only
  * exists so the login-modal spec can type it. See
@@ -13,7 +13,7 @@ import { AUTH_FILE, ENV } from './stack'
 
 export interface E2eAuth {
   user: string
-  /** On-wire credential (sha256 of "blue-secretary:1:user:password"). */
+  /** On-wire credential (sha256 of "blue-director:1:user:password"). */
   h1?: string
   /** Plaintext — optional; only the login-modal spec consumes it. */
   password?: string

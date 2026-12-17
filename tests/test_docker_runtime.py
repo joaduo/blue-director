@@ -47,8 +47,8 @@ def _agent_users() -> dict:
             "sidecar_url": DOCKER_URL,
             "path": "~/projects",
             "projects": {
-                "blue-secretary": {
-                    "repo": "ssh://git@gitserver/blue-secretary.git"
+                "blue-director": {
+                    "repo": "ssh://git@gitserver/blue-director.git"
                 }
             },
         },
@@ -91,12 +91,12 @@ def _runner(tmp: Path):
 class RegistryTest(unittest.TestCase):
     def test_docker_entry_container_paths(self):
         reg = _registry()
-        entry = reg.entry("blue-secretary")
+        entry = reg.entry("blue-director")
         self.assertIsNotNone(entry)
         self.assertEqual(entry["runtime"], "docker")
         self.assertEqual(entry["sidecar_url"], DOCKER_URL)
         self.assertEqual(
-            entry["path"], "/home/worker/projects/blue-secretary"
+            entry["path"], "/home/worker/projects/blue-director"
         )
         self.assertEqual(entry["agent_user"], "worker")
 
@@ -107,8 +107,8 @@ class RegistryTest(unittest.TestCase):
         self.assertIsNone(entry["runtime"])
         # resolve() and entry() agree on user/name refs.
         self.assertEqual(
-            reg.resolve("worker/blue-secretary"),
-            Path("/home/worker/projects/blue-secretary"),
+            reg.resolve("worker/blue-director"),
+            Path("/home/worker/projects/blue-director"),
         )
 
 
@@ -126,7 +126,7 @@ class PayloadSplitTest(unittest.TestCase):
         self.runner._peer_token_fn = token
         with mock.patch("bluedirector.dispatcher._env_name", return_value="dev"):
             self.runner._push_config()
-            self.assertIs(self.runner.client_for("blue-secretary"), self.docker)
+            self.assertIs(self.runner.client_for("blue-director"), self.docker)
         token.assert_called_once_with("dev", "blue-agent-worker")
         factory.assert_called_once_with(DOCKER_URL, "peer-token")
 
@@ -149,8 +149,8 @@ class PayloadSplitTest(unittest.TestCase):
             "scripts/setup_project_docker.sh",
         )
         self.assertEqual(
-            spec["projects"]["blue-secretary"]["repo"],
-            "ssh://git@gitserver/blue-secretary.git",
+            spec["projects"]["blue-director"]["repo"],
+            "ssh://git@gitserver/blue-director.git",
         )
 
     def test_setup_scripts_override_wins(self):
@@ -170,7 +170,7 @@ class PayloadSplitTest(unittest.TestCase):
         self.docker.push_result = {"capabilities": []}
         self.runner._push_config()
         self.assertTrue(self.runner.supports_worktree("web"))
-        self.assertFalse(self.runner.supports_worktree("blue-secretary"))
+        self.assertFalse(self.runner.supports_worktree("blue-director"))
         self.assertTrue(self.runner.supports_worktree())  # env default
 
 
@@ -186,12 +186,12 @@ class RoutingTest(unittest.TestCase):
     def test_client_for_routes_docker_projects(self):
         self.assertIs(self.runner.client_for("web"), self.env)
         self.assertIs(
-            self.runner.client_for("blue-secretary"), self.docker
+            self.runner.client_for("blue-director"), self.docker
         )
         self.assertIs(self.runner.client_for(None), self.env)
         # user/name refs resolve too.
         self.assertIs(
-            self.runner.client_for("worker/blue-secretary"),
+            self.runner.client_for("worker/blue-director"),
             self.docker,
         )
 
@@ -204,13 +204,13 @@ class RoutingTest(unittest.TestCase):
         plan = self.tmp / "plan.md"
         plan.write_text("# Do the thing\n\n- step\n")
         self.runner._push_config()
-        d = self.runner.start(plan, project="blue-secretary")
+        d = self.runner.start(plan, project="blue-director")
         self.assertEqual(len(self.docker.created), 1)
         self.assertEqual(len(self.env.created), 0)
         call = self.docker.created[0]
         self.assertEqual(call["plan_content"], "# Do the thing\n\n- step\n")
         self.assertEqual(
-            call["cwd"], "/home/worker/projects/blue-secretary"
+            call["cwd"], "/home/worker/projects/blue-director"
         )
         self.assertIn(d.blue_id, self.docker.sessions)
 
@@ -227,7 +227,7 @@ class RoutingTest(unittest.TestCase):
         self.runner._push_config()
         with self.assertRaises(RunnerError):
             self.runner.start(
-                self.tmp / "nope.md", project="blue-secretary"
+                self.tmp / "nope.md", project="blue-director"
             )
         self.assertEqual(len(self.docker.created), 0)
 
@@ -235,7 +235,7 @@ class RoutingTest(unittest.TestCase):
         plan = self.tmp / "p.md"
         plan.write_text("x")
         self.runner._push_config()
-        d = self.runner.start(plan, project="blue-secretary")
+        d = self.runner.start(plan, project="blue-director")
         self.runner.send(d.id, "follow up")
         self.assertEqual(len(self.docker.sent), 1)
         self.assertEqual(len(self.env.sent), 0)
@@ -262,11 +262,11 @@ class DelegatedProbeTest(unittest.TestCase):
             store,
         )
         self.docker.repo_results["repo_status"] = {
-            "project": "blue-secretary",
+            "project": "blue-director",
             "checkouts": [
                 {
                     "name": "main",
-                    "path": "/home/worker/projects/blue-secretary",
+                    "path": "/home/worker/projects/blue-director",
                     "worktree": False,
                     "provisioned": True,
                     "branch": "feature-x",
@@ -302,7 +302,7 @@ class DelegatedProbeTest(unittest.TestCase):
     def test_overview_uses_container_probe(self):
         ov = self.sec.projects_overview()
         proj = next(
-            p for p in ov["projects"] if p["name"] == "blue-secretary"
+            p for p in ov["projects"] if p["name"] == "blue-director"
         )
         self.assertEqual(len(proj["checkouts"]), 1)
         co = proj["checkouts"][0]
@@ -315,28 +315,28 @@ class DelegatedProbeTest(unittest.TestCase):
         self.assertEqual(web["checkouts"][0]["head"], "def456")
 
     def test_gate_uses_container_probe(self):
-        gate = self.sec.checkout_gate("blue-secretary", "main")
+        gate = self.sec.checkout_gate("blue-director", "main")
         # No claim yet — but the live state came from the container.
         self.assertFalse(gate["enabled"])
         self.assertEqual(gate["reason"], "no agent has claimed this checkout")
         self.assertEqual(gate["live"]["branch"], "feature-x")
 
     def test_gate_unknown_checkout(self):
-        gate = self.sec.checkout_gate("blue-secretary", "7")
+        gate = self.sec.checkout_gate("blue-director", "7")
         self.assertFalse(gate["enabled"])
         self.assertIn("not a verified worktree", gate["reason"])
 
     def test_sidecar_down_reports_unreachable(self):
         self.docker.repo_fail = RuntimeError("boom")
-        gate = self.sec.checkout_gate("blue-secretary", "main")
+        gate = self.sec.checkout_gate("blue-director", "main")
         self.assertFalse(gate["enabled"])
         self.assertIn("unreachable", gate["reason"])
 
     def test_repo_ops_route_to_docker_sidecar(self):
         self.docker.push_result = {"capabilities": ["repo_admin"]}
         self.env.push_result = {"capabilities": ["repo_admin"]}
-        out = self.sec._tool_repo_status("blue-secretary")
-        self.assertEqual(out["project"], "blue-secretary")
+        out = self.sec._tool_repo_status("blue-director")
+        self.assertEqual(out["project"], "blue-director")
         self.assertEqual(self.docker.repo_calls[-1][0], "repo_status")
         self.assertEqual(len(self.env.repo_calls), 0)
 
@@ -344,9 +344,9 @@ class DelegatedProbeTest(unittest.TestCase):
         plan = self.tmp / "p.md"
         plan.write_text("x")
         self.runner._push_config()
-        d = self.runner.start(plan, project="blue-secretary")
+        d = self.runner.start(plan, project="blue-director")
         self.sec.notify_started(d)
-        claim = self.sec.claims.get(lane_key("blue-secretary", "main"))
+        claim = self.sec.claims.get(lane_key("blue-director", "main"))
         self.assertEqual(claim["branch"], "feature-x")
         self.assertEqual(claim["head"], "abc123")
 
@@ -582,7 +582,7 @@ class ComposeRenderTest(unittest.TestCase):
 
     def test_configuration_mounts_are_director_only(self):
         mounts = [{"type": "bind", "source": "/config/agent.yaml",
-                   "target": "/home/secretary/.config/blue-secretary/dev.agent_config.yaml",
+                   "target": "/home/secretary/.config/blue-director/dev.agent_config.yaml",
                    "read_only": False, "bind": {"create_host_path": False}}]
         doc, _ = self._render(**self._render_kwargs(config_mounts=mounts))
         self.assertIn(mounts[0], doc["services"]["director"]["volumes"])
@@ -597,12 +597,12 @@ class ComposeRenderTest(unittest.TestCase):
         doc, _ = self._render(**self._render_kwargs())
         volumes = doc["services"]["director"]["volumes"]
         self.assertIn(
-            "/gs/remotes.yaml:/home/secretary/.config/blue-secretary"
+            "/gs/remotes.yaml:/home/secretary/.config/blue-director"
             "/docker/gitserver/remotes.yaml",
             volumes,
         )
         self.assertIn(
-            "/gs/repos:/home/secretary/.config/blue-secretary"
+            "/gs/repos:/home/secretary/.config/blue-director"
             "/docker/gitserver/repos:ro",
             volumes,
         )
@@ -726,7 +726,7 @@ class ComposeRenderTest(unittest.TestCase):
             )
             self.assertEqual(
                 (
-                    seed / "home" / ".config" / "blue-secretary"
+                    seed / "home" / ".config" / "blue-director"
                     / "secretary_url"
                 ).read_text().strip(),
                 "http://blue-director-dev:8766",
@@ -759,7 +759,7 @@ class ComposeRenderTest(unittest.TestCase):
                 )
         self.assertEqual(
             written["identity"],
-            "blue-secretary/dev/blue-director",
+            "blue-director/dev/blue-director",
         )
         self.assertEqual(
             written["peers"],
@@ -822,9 +822,9 @@ class NonOwnerSeedTest(unittest.TestCase):
         def read_as(key, group, env, role, name=None):
             reads.append((key, f"{group}/{env}/{role}", name))
             store = {
-                ("key-blue-director", "blue-secretary/dev/blue-director", None): "own",
-                ("key-blue-agent-x", "blue-secretary/dev/blue-agent-x", None): "peer",
-                ("key-blue-director", "blue-secretary/shared/blue-director", "GROQ_API_KEY"): "gem",
+                ("key-blue-director", "blue-director/dev/blue-director", None): "own",
+                ("key-blue-agent-x", "blue-director/dev/blue-agent-x", None): "peer",
+                ("key-blue-director", "blue-director/shared/blue-director", "GROQ_API_KEY"): "gem",
             }
             return store.get((key, f"{group}/{env}/{role}", name))
 
@@ -841,7 +841,7 @@ class NonOwnerSeedTest(unittest.TestCase):
             os.environ.pop("GROQ_API_KEY", None)
             path = bdocker._write_credentials(
                 Path(td),
-                identity="blue-secretary/dev/blue-director",
+                identity="blue-director/dev/blue-director",
                 peers=["blue-agent-x"],
                 secrets=("GROQ_API_KEY",),
                 shared_role="blue-director",
@@ -856,7 +856,7 @@ class NonOwnerSeedTest(unittest.TestCase):
         # The peer token is read with the peer's own key, never the
         # director's.
         self.assertIn(
-            ("key-blue-agent-x", "blue-secretary/dev/blue-agent-x", None),
+            ("key-blue-agent-x", "blue-director/dev/blue-agent-x", None),
             reads,
         )
 
@@ -874,7 +874,7 @@ class NonOwnerSeedTest(unittest.TestCase):
             bdocker, "_pk_identity"
         ) as mint, mock.patch.object(bdocker, "_pk_read_as") as read_as:
             bdocker._write_credentials(
-                Path(td), identity="blue-secretary/dev/blue-agent-x"
+                Path(td), identity="blue-director/dev/blue-agent-x"
             )
         mint.assert_not_called()
         read_as.assert_not_called()
@@ -914,7 +914,7 @@ class SecretaryToolsUrlFileTest(unittest.TestCase):
         tools = self._load()
         with tempfile.TemporaryDirectory() as home:
             cfg = (
-                Path(home) / ".config" / "blue-secretary"
+                Path(home) / ".config" / "blue-director"
             )
             cfg.mkdir(parents=True)
             (cfg / "secretary_url").write_text(
@@ -942,7 +942,7 @@ class SecretaryToolsUrlFileTest(unittest.TestCase):
 
         tools = self._load()
         with tempfile.TemporaryDirectory() as home:
-            cfg = Path(home) / ".config" / "blue-secretary"
+            cfg = Path(home) / ".config" / "blue-director"
             cfg.mkdir(parents=True)
             (cfg / "secretary_url").write_text("http://x:1\n")
             with mock.patch.dict(

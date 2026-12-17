@@ -266,7 +266,7 @@ def create_app(broker: BlueBroker | None = None) -> FastAPI:
             log.warning(warning)
         # CLI backend credentials come from PortKeeper named secrets:
         # own role (per-env override), else the canonical
-        # blue-secretary/shared/blue-agent copy every env is granted —
+        # blue-director/shared/blue-agent copy every env is granted —
         # also for the blue-agent-secretary instance. Inherited env
         # values win (migration window).
         export_secrets(

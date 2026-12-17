@@ -2,7 +2,7 @@
 #
 # One client per environment — a sibling of the env's blue-director,
 # not shared infra. `bsec telegram up --env <env>` seeds this file as
-#   ~/.config/blue-secretary/<env>.telegram-client.yaml
+#   ~/.config/blue-director/<env>.telegram-client.yaml
 # on first run (same file the bdirector launcher window uses on
 # bare-metal envs) and mounts it into the blue-telegram-<env>
 # container. It is watched for changes: edits reload live.
@@ -12,7 +12,7 @@
 #
 #   TELEGRAM_BOT_TOKEN            the env's bot token — store it once:
 #                                 port-keeper secret set \
-#                                   blue-secretary/<env>/blue-telegram-client \
+#                                   blue-director/<env>/blue-telegram-client \
 #                                   TELEGRAM_BOT_TOKEN
 #   BLUE_TELEGRAM_DIRECTOR_URL    the env director's HTTP base
 #                                 (the client appends /events and calls

@@ -377,7 +377,7 @@ class TestEnvs(TmpHome):
         a, v = paths.env_config_files("dev")
         self.assertEqual(a.name, "dev.agent_config.yaml")
         self.assertEqual(v.name, "dev.config.yaml")
-        self.assertEqual(a.parent, self.home / ".config" / "blue-secretary")
+        self.assertEqual(a.parent, self.home / ".config" / "blue-director")
 
     def test_ephemeral_state_private_and_isolated(self):
         repo = self.tmp / "repo"
@@ -405,7 +405,7 @@ class TestEnvs(TmpHome):
         cfg = {"agent": {"secretary": {"user": {"path": "/abs/home"}}}}
         self.assertEqual(envs.resolve_home("dev", None, cfg)[0], Path("/abs/home").resolve())
         self.assertEqual(envs.resolve_home("dev", None, None)[0],
-                         (self.home / ".local/share/blue-secretary/dev").resolve())
+                         (self.home / ".local/share/blue-director/dev").resolve())
 
     def test_fingerprint_detects_config_change(self):
         config.seed("dev")
@@ -662,8 +662,8 @@ class TestConfigAndDoctor(TmpHome):
         self.assertIn("YAML", bad["config parse"].remedy)
 
     def test_warnings_host_workers_unknown_keys_secret_perms(self):
-        (self.home / ".config" / "blue-secretary").mkdir(parents=True)
-        le = self.home / ".config" / "blue-secretary" / "local.env"
+        (self.home / ".config" / "blue-director").mkdir(parents=True)
+        le = self.home / ".config" / "blue-director" / "local.env"
         le.write_text("K=v\n")
         le.chmod(0o644)
         checks = self.checks_for(
@@ -691,7 +691,7 @@ class TestConfigAndDoctor(TmpHome):
 class TestLifecycle(TmpHome):
     def test_up_order_and_commands(self):
         runner = docker_runner(states={"blue-gitserver": "running"},
-                               labels={"blue-gitserver": str(self.home / ".config/blue-secretary/docker/shared")})
+                               labels={"blue-gitserver": str(self.home / ".config/blue-director/docker/shared")})
         stack = make_stack(self, runner=runner, opts=Options(echo=True, health_timeout=0))
         with redirect_stdout(io.StringIO()):
             self.assertEqual(stack.up(), 0)
@@ -1260,7 +1260,7 @@ class TestCoexistence(TmpHome):
 
     def foreign(self):
         runner = docker_runner(states={"blue-gitserver": "running"},
-                               labels={"blue-gitserver": "/Users/owner/.config/blue-secretary/docker/shared"})
+                               labels={"blue-gitserver": "/Users/owner/.config/blue-director/docker/shared"})
         probe = FakeProbe(runner, healthy={3000, 8010}, after_up={8021},
                           owners={3000: "unknown", 8010: "foreign"})
         return runner, probe
@@ -1296,7 +1296,7 @@ class TestCoexistence(TmpHome):
 
     def test_owned_gitserver_stops_on_all(self):
         runner = docker_runner(states={"blue-gitserver": "running"},
-                               labels={"blue-gitserver": str(self.home / ".config/blue-secretary/docker/shared")})
+                               labels={"blue-gitserver": str(self.home / ".config/blue-director/docker/shared")})
         stack = make_stack(self, runner=runner)
         keys, groups = services.expand(["all"])
         with redirect_stdout(io.StringIO()):

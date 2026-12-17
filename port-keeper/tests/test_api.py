@@ -309,9 +309,9 @@ def test_launch_profile_served(tmp_path):
     write_config(
         config_path,
         groups={
-            "blue-secretary": {
+            "blue-director": {
                 "dev": {
-                    "folder": "/Users/me/src/blue-secretary",
+                    "folder": "/Users/me/src/blue-director",
                     "sidecar_dir": "/Users/me/src/libs/blue-agent",
                     "roles": ["voice-server", "blue-director"],
                 }
@@ -328,12 +328,12 @@ def test_launch_profile_served(tmp_path):
     )
     client = TestClient(create_app(settings))
 
-    got = client.get("/launch/blue-secretary/dev")
+    got = client.get("/launch/blue-director/dev")
     assert got.status_code == 200
-    assert got.json()["folder"] == "/Users/me/src/blue-secretary"
+    assert got.json()["folder"] == "/Users/me/src/blue-director"
     assert got.json()["roles"] == ["voice-server", "blue-director"]
 
-    assert client.get("/launch/blue-secretary/beta").status_code == 404
+    assert client.get("/launch/blue-director/beta").status_code == 404
     assert client.get("/launch/other/dev").status_code == 404
 
 
@@ -392,13 +392,13 @@ def test_scoped_minter_mints_within_scope_only(tmp_path):
                 "services": [],
                 "master": {"key": "mk-1"},
                 "credentials": {
-                    "blue-secretary/dev/launcher": {
+                    "blue-director/dev/launcher": {
                         "identity_key": "ik-minter"
                     }
                 },
                 "minters": {
-                    "blue-secretary/dev/launcher": [
-                        "blue-secretary/dev/*"
+                    "blue-director/dev/launcher": [
+                        "blue-director/dev/*"
                     ]
                 },
             }
@@ -407,7 +407,7 @@ def test_scoped_minter_mints_within_scope_only(tmp_path):
     client = make_client(tmp_path)
     bearer = {"Authorization": "Bearer ik-minter"}
     in_scope = {
-        "group": "blue-secretary",
+        "group": "blue-director",
         "env": "dev",
         "role": "agent-server",
     }
@@ -416,7 +416,7 @@ def test_scoped_minter_mints_within_scope_only(tmp_path):
     assert minted.json()["identity_key"]
     # Outside the scope → 403.
     for body in (
-        {"group": "blue-secretary", "env": "test", "role": "agent-server"},
+        {"group": "blue-director", "env": "test", "role": "agent-server"},
         {"group": "other", "env": "dev", "role": "r"},
     ):
         assert client.post("/identity", json=body, headers=bearer).status_code == 403

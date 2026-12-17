@@ -7,14 +7,14 @@
 #   bagent -s           status: screen session, port, /config probe
 #   bagent -k           stop the session and sweep the port
 #   bagent --beta       beta env: 'blue-agent-beta' session,
-#                       ../blue-secretary-beta/blue-agent, port 8770
+#                       ../blue-director-beta/blue-agent, port 8770
 #   bagent -p PORT -d DIR   override port / repo dir
 #   bagent --config FILE    pass --config to `serve` (JSON runner
 #                           config; normally blue-director pushes
 #                           it via PUT /config, so this is optional)
 #
 # Interop: the dev session is named 'blue-agent' and its port is
-# recorded in ~/.cache/blue-secretary/screen-sessions/blue-agent — the same file
+# recorded in ~/.cache/blue-director/screen-sessions/blue-agent — the same file
 # run_blue_director.sh reads, so `bbutton` reuses a bagent-started
 # sidecar (and vice versa) as long as the port matches.
 set -euo pipefail
@@ -24,7 +24,7 @@ set -euo pipefail
 # ----------------------------------------------------------------------
 # Repo dirs self-resolve from this script's location (readlink -f
 # follows the ~/.local/bin symlink back into its checkout): dev is this
-# checkout's blue-agent, beta the sibling blue-secretary-beta clone's.
+# checkout's blue-agent, beta the sibling blue-director-beta clone's.
 _DEV_REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 
 DEV_SESSION="blue-agent"
@@ -32,7 +32,7 @@ DEV_DIR="$_DEV_REPO"
 DEV_PORT=8767
 
 BETA_SESSION="blue-agent-beta"
-BETA_DIR="$(dirname "$_DEV_REPO")/../blue-secretary-beta/blue-agent"
+BETA_DIR="$(dirname "$_DEV_REPO")/../blue-director-beta/blue-agent"
 BETA_PORT=8770
 
 SESSION="$DEV_SESSION"
@@ -44,7 +44,7 @@ STOP=0
 ATTACH=0
 STATUS=0
 
-SHARED_PORTS_DIR="$HOME/.cache/blue-secretary/screen-sessions"
+SHARED_PORTS_DIR="$HOME/.cache/blue-director/screen-sessions"
 
 # ----------------------------------------------------------------------
 # Small helpers (mirror run_blue_director.sh conventions)

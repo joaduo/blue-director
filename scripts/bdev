@@ -8,9 +8,9 @@
 #   bdev status      # run_blue_director.sh -S for this worktree's env
 #   bdev env         # env name, ports, expiry
 #
-# `up` calls the keeper's `env create blue-secretary`: the keeper names
+# `up` calls the keeper's `env create blue-director`: the keeper names
 # the env (dev-<hex>), allocates the five role ports in a fresh chunk,
-# creates a minter scoped to exactly blue-secretary/<env>/* and seeds
+# creates a minter scoped to exactly blue-director/<env>/* and seeds
 # the stack's grants (plus read grants on the shared STT token and on
 # the canonical shared secrets — see docs/operations/ephemeral-dev-envs.md). The
 # stack then boots host-single (--single-user) as this user via the
@@ -25,7 +25,7 @@
 #   (a `pkeeper` shim in .dev-env/bin shadows any full CLI on PATH,
 #   which would otherwise act on this user's own registry file).
 # - The secretary home defaults to <repo>/.dev-home (kept across
-#   up/down — memory survives); configs are ~/.config/blue-secretary/
+#   up/down — memory survives); configs are ~/.config/blue-director/
 #   <env>.{config,agent_config}.yaml, seeded by `bsec init --single-user`
 #   and removed by `down`.
 # - The shared STT service is reused, never started (--stt-reuse-only);
@@ -39,7 +39,7 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 REAL_FILE="$(readlink -f "${BASH_SOURCE[0]}")"
 REPO="$(cd "$(dirname "$REAL_FILE")/.." && pwd)"
-GROUP=blue-secretary
+GROUP=blue-director
 TTL=""
 HOME_DIR=""
 BROWSER=0
@@ -123,7 +123,7 @@ require_keeper() {
 env_alive() { pk env get "$GROUP" "$ENV" >/dev/null 2>&1; }
 
 remove_configs() {
-  local d="$HOME/.config/blue-secretary"
+  local d="$HOME/.config/blue-director"
   rm -f "$d/$ENV.config.yaml" "$d/$ENV.agent_config.yaml"
 }
 

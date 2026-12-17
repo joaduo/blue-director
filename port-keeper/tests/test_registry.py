@@ -42,7 +42,7 @@ def test_different_env_gets_its_own_chunk(tmp_path):
 def test_second_group_gets_next_chunk(tmp_path):
     reg = make_registry(tmp_path)
     a = reg.register("blue-agent", "dev", "api")
-    b = reg.register("blue-secretary", "dev", "api")
+    b = reg.register("blue-director", "dev", "api")
     assert a.port == 38000
     assert b.port == 38010
 
@@ -177,23 +177,23 @@ def test_unknown_caller_cannot_mint(tmp_path):
 
 def test_scoped_minter_mints_only_inside_scope(tmp_path):
     reg = make_registry(tmp_path)
-    assert reg.add_mint_grant("blue-secretary/dev/launcher", "blue-secretary/dev/*")
-    # In-scope: any role inside blue-secretary/dev.
+    assert reg.add_mint_grant("blue-director/dev/launcher", "blue-director/dev/*")
+    # In-scope: any role inside blue-director/dev.
     assert reg.can_mint(
-        "blue-secretary/dev/launcher", "blue-secretary", "dev", "agent-server"
+        "blue-director/dev/launcher", "blue-director", "dev", "agent-server"
     )
     assert reg.can_mint(
-        "blue-secretary/dev/launcher", "blue-secretary", "dev", "api"
+        "blue-director/dev/launcher", "blue-director", "dev", "api"
     )
     # Out of scope: other envs, other groups, and the minter's own
     # registry siblings are all rejected.
     for g, e, r in (
-        ("blue-secretary", "test", "agent-server"),
-        ("blue-secretary", "prod", "agent-server"),
+        ("blue-director", "test", "agent-server"),
+        ("blue-director", "prod", "agent-server"),
         ("other-group", "dev", "agent-server"),
-        ("blue-secretary", "dev2", "r"),
+        ("blue-director", "dev2", "r"),
     ):
-        assert not reg.can_mint("blue-secretary/dev/launcher", g, e, r)
+        assert not reg.can_mint("blue-director/dev/launcher", g, e, r)
 
 
 def test_mint_scope_exact_and_wildcard_components(tmp_path):

@@ -354,7 +354,7 @@ class AgentDockerUpTest(unittest.TestCase):
         with patch.object(
             gitserver, 'probe', return_value=('unresolved', None,
                                        'no registration for '
-                                       'blue-secretary/shared/blue-gitserver')
+                                       'blue-director/shared/blue-gitserver')
         ):
             with self.assertRaisesRegex(BsecError, 'keeper role'):
                 docker.cmd_up(env='dev')
@@ -676,7 +676,7 @@ class DockerUsersUrlsTest(unittest.TestCase):
             urls, {'worker': 'http://127.0.0.1:8027'}
         )
         reserve.assert_called_once_with(
-            'blue-secretary', 'dev', 'blue-agent-worker', quiet=True
+            'blue-director', 'dev', 'blue-agent-worker', quiet=True
         )
 
 

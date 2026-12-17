@@ -19,9 +19,9 @@ mkdir -p "$E2E_HOME"
 # runner.projects_paths gives the stack a real two-project registry
 # (proj1/proj2 as empty dirs) so organize/set-plan-project validation
 # has something to check names against.
-mkdir -p "$E2E_HOME/.config/blue-secretary" \
+mkdir -p "$E2E_HOME/.config/blue-director" \
   "$E2E_HOME/projects/proj1" "$E2E_HOME/projects/proj2"
-cat > "$E2E_HOME/.config/blue-secretary/agent_config.yaml" <<YAML
+cat > "$E2E_HOME/.config/blue-director/agent_config.yaml" <<YAML
 agent:
   secretary:
     agent: echo
@@ -32,7 +32,7 @@ agent:
       - "$E2E_HOME/projects"
 YAML
 
-# HOME redirects ~/.config/blue-secretary into the throwaway home —
+# HOME redirects ~/.config/blue-director into the throwaway home —
 # no user config leaks in, no test state leaks out. BLUE_REPO_*
 # mirrors the launcher's version stamp (run_blue_director.sh): frozen,
 # deterministic, and immune to git safe.directory refusals under the

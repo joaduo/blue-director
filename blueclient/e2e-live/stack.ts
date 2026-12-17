@@ -6,7 +6,7 @@ import { execSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const GROUP = 'blue-secretary'
+const GROUP = 'blue-director'
 
 export const ENV = process.env.E2E_ENV || 'dev'
 
@@ -15,7 +15,7 @@ export const ENV = process.env.E2E_ENV || 'dev'
  * login-modal spec (kept optional on purpose). */
 export const AUTH_FILE =
   process.env.E2E_AUTH_FILE ||
-  join(homedir(), '.config', 'blue-secretary', 'e2e-auth.json')
+  join(homedir(), '.config', 'blue-director', 'e2e-auth.json')
 
 function pkeeper(args: string): string {
   const PATH = `${process.env.PATH ?? ''}:${homedir()}/.local/bin`
@@ -37,13 +37,10 @@ function lookup(role: string): number | null {
 }
 
 /** Read-only port lookup — fails loudly so the suite reports a wrong
- * env instead of running blind. `alts` covers renamed roles (the
- * director used to register as 'blue-secretary'). */
-function port(role: string, ...alts: string[]): number {
-  for (const r of [role, ...alts]) {
-    const p = lookup(r)
-    if (p) return p
-  }
+ * env instead of running blind. */
+function port(role: string): number {
+  const p = lookup(role)
+  if (p) return p
   throw new Error(
     `no Port Keeper record for ${GROUP}/${ENV}/${role} — is the ` +
       `'${ENV}' env known to the keeper? (pkeeper list; the suite ` +
@@ -52,7 +49,7 @@ function port(role: string, ...alts: string[]): number {
 }
 
 export const clientPort = port('blue-web-client')
-export const agentPort = port('blue-director', 'blue-secretary')
+export const agentPort = port('blue-director')
 
 export const clientBase = `http://127.0.0.1:${clientPort}`
 export const agentBase = `http://127.0.0.1:${agentPort}`

@@ -15,7 +15,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_DIR="$HOME/.local/bin"
 LIB_DIR="$HOME/.local/lib"
-CONFIG_DIR="$HOME/.config/blue-secretary"
+CONFIG_DIR="$HOME/.config/blue-director"
 
 # name:repo-relative-target — symlinked into ~/.local/bin. All of them
 # resolve their own real path (readlink -f on BASH_SOURCE), so links are
@@ -155,14 +155,14 @@ step_screen_stack() {
 }
 
 step_config() {
-    # Seeds ~/.config/blue-secretary/{config,agent_config}.yaml — never
+    # Seeds ~/.config/blue-director/{config,agent_config}.yaml — never
     # overwrites existing files.
     if [ "$IS_LINUX" = 1 ]; then
         local env home
         "$BIN_DIR/bsec" init --single-user
         for env in dev beta; do
             "$BIN_DIR/bsec" init --env "$env" --single-user
-            home="${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/$env"
+            home="${XDG_DATA_HOME:-$HOME/.local/share}/blue-director/$env"
             mkdir -p "$home"
             "$REPO/.venv/bin/python" - "$REPO/home-skel" "$home" <<'PY'
 import shutil
@@ -340,7 +340,7 @@ check_install() {
                     rc=1
                 fi
             fi
-            if [ ! -d "${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/$f" ]; then
+            if [ ! -d "${XDG_DATA_HOME:-$HOME/.local/share}/blue-director/$f" ]; then
                 echo "FAIL missing $f host-single workspace — rerun scripts/install" >&2
                 rc=1
             fi
@@ -363,7 +363,7 @@ Done. Ubuntu host-single setup (no dedicated OS accounts, no local voice server)
      Set agent.runner.projects_paths to the project roots you want to expose.
   3. Launch: bdirector -dev (or --echo for an agent-free smoke test).
      Status: bdirector -dev -S; stop: bdirector -dev -k env.
-     Workspace: ${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/dev
+     Workspace: ${XDG_DATA_HOME:-$HOME/.local/share}/blue-director/dev
   4. Android is optional: scripts/install --with-android
      Then: bash blue-smart/scripts/setup_linux_dev_env.sh --accept-licenses
 

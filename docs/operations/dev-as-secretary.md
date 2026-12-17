@@ -20,10 +20,10 @@ Workers who need their own throwaway stack (one per worktree) use
 
 | What | Where |
 |---|---|
-| Code (own clone) | `/Users/secretary/src/blue-secretary-dev` — `origin` = `/Users/myuser/projects/blue-secretary` (the agents' checkout, group `blueagents`) |
+| Code (own clone) | `/Users/secretary/src/blue-director-dev` — `origin` = `/Users/myuser/projects/blue-director` (the agents' checkout, group `blueagents`) |
 | Secretary home | `/Users/secretary/projects/dev` (`<user>/projects/<env>`, like beta) |
-| Configs / secrets | `~secretary/.config/blue-secretary/dev.config.yaml`, `dev.agent_config.yaml`, `local.env` |
-| Ports (Port Keeper) | `blue-secretary/dev/*`: voice 8020, director 8021, web client 8022, sidecar 8023, secagent 8024 · `blue-secretary/shared/stt-server` 8010 |
+| Configs / secrets | `~secretary/.config/blue-director/dev.config.yaml`, `dev.agent_config.yaml`, `local.env` |
+| Ports (Port Keeper) | `blue-director/dev/*`: voice 8020, director 8021, web client 8022, sidecar 8023, secagent 8024 · `blue-director/shared/stt-server` 8010 |
 
 The old per-env home `/Users/secretary-dev/projects/dev` (one unix user
 per env) is superseded. It held no memory and only two test plans, so
@@ -32,8 +32,8 @@ nothing is migrated.
 ## One-time setup (as `secretary`)
 
 ```sh
-/Users/myuser/projects/blue-secretary/scripts/setup/setup_secretary_dev.sh
-$EDITOR ~/.config/blue-secretary/local.env   # GROQ_API_KEY (optional)
+/Users/myuser/projects/blue-director/scripts/setup/setup_secretary_dev.sh
+$EDITOR ~/.config/blue-director/local.env   # GROQ_API_KEY (optional)
 ```
 
 The script is idempotent. It clones, runs `uv sync`, and links
@@ -61,7 +61,7 @@ How it works across users:
   routes through the daemon in client mode, so a local
   `registry.yaml` is never authoritative here. The launcher minter
   key's scope must cover the env being brought up
-  (`blue-secretary/dev_e2e/*` for dev_e2e) — that is what authorizes
+  (`blue-director/dev_e2e/*` for dev_e2e) — that is what authorizes
   `bsec docker up` to mint each service's `identity_key`.
   For service auth, secretary's own `~/.config/port-keeper/port_keeper.yaml`
   needs `server_url:` plus the launcher `master_key:` (the same key as
@@ -71,10 +71,10 @@ How it works across users:
   grant …`, registry-owner only) so the services can read each other's
   access tokens; without either, services refuse to boot (unless
   `BLUEDIRECTOR_NO_AUTH=1` is set explicitly).
-- **Launch profile**: the keeper's `blue-secretary/dev` profile points at
-  `/Users/myuser/src/blue-secretary`, which secretary can't read.
+- **Launch profile**: the keeper's `blue-director/dev` profile points at
+  `/Users/myuser/src/blue-director`, which secretary can't read.
   `bdirector` then ignores the profile's code paths and uses its own
-  checkout (`BLUE_SECRETARY_DEV_DIR` forces a path; `BLUE_SECRETARY_DEV_HOME`
+  checkout (`BLUE_DIRECTOR_DEV_DIR` forces a path; `BLUE_DIRECTOR_DEV_HOME`
   forces the home).
 - **Single-user (host-single)**: the home is inside secretary's
   `$HOME`, so `bdirector` adds `--single-user`. The dev secagent runs
@@ -109,10 +109,10 @@ For `secretary` it falls back to `daemon`:
   the same TERM → grace → SIGKILL teardown to those groups and never
   touches other users' listeners.
 - PIDs (plus the process start time, against PID reuse) are kept in
-  `~/.cache/blue-secretary/screen-sessions/<session>@<svc>.pid`, next
+  `~/.cache/blue-director/screen-sessions/<session>@<svc>.pid`, next
   to the `.hist` files. The `.hist` files still hold each service's
   launch command for a manual rerun.
-- Output is appended to `~/.cache/blue-secretary/logs/` — one file per
+- Output is appended to `~/.cache/blue-director/logs/` — one file per
   session and service: `bluebutton-dev-voice.log`, `-agent`,
   `-sidecar`, `-secagent`, `-client`, plus `blue-stt-stt.log` and
   `blue-agent-serve.log` for shared services secretary starts. Each
@@ -128,7 +128,7 @@ For `secretary` it falls back to `daemon`:
   paths. Follow them with:
 
   ```sh
-  tail -f ~/.cache/blue-secretary/logs/bluebutton-dev-*.log
+  tail -f ~/.cache/blue-director/logs/bluebutton-dev-*.log
   ```
 - A crashed service just exits; there is no window left to restart it
   from. `-S` shows it down, and `-k env` followed by a start brings it
@@ -161,8 +161,8 @@ and restart. Nothing is migrated.
 ## Iteration loop
 
 1. Dispatch the change to an agent. The agent commits in
-   `/Users/myuser/projects/blue-secretary`.
-2. As secretary: `git -C ~/src/blue-secretary-dev pull --ff-only`
+   `/Users/myuser/projects/blue-director`.
+2. As secretary: `git -C ~/src/blue-director-dev pull --ff-only`
    (or `bdirector -dev -pull`).
 3. Restart: `bdirector -dev -k env && bdirector -dev`.
 
@@ -180,14 +180,14 @@ Human-client auth uses an e2e client minted once per env user:
 ```sh
 # 1. Pick a password, derive H1 — pure hashing, works anywhere:
 H1=$(printf %s "$PASS" | port-keeper client hash e2e)
-#    (or: printf 'blue-secretary:1:e2e:%s' "$PASS" | shasum -a 256 | cut -d' ' -f1)
+#    (or: printf 'blue-director:1:e2e:%s' "$PASS" | shasum -a 256 | cut -d' ' -f1)
 
 # 2. The registry owner stores it, scoped to the env:
-printf %s "$H1" | port-keeper client set dev/e2e 'blue-secretary/dev/*'
+printf %s "$H1" | port-keeper client set dev/e2e 'blue-director/dev/*'
 
 # 3. Keep the on-wire credential + optional plaintext locally (0600):
 printf '{"user":"e2e","h1":"%s","password":"%s"}\n' "$H1" "$PASS" \
-  > ~/.config/blue-secretary/e2e-auth.json
+  > ~/.config/blue-director/e2e-auth.json
 ```
 
 The suite seeds `{user, h1}` into `localStorage['blueclient.auth']`
@@ -206,21 +206,21 @@ Two lanes for live-env e2e: `dev` stays the persistent env
 `dev_e2e` is its disposable twin — same checkout, own secretary home,
 keeper env, compose project, containers and volumes. Its whole point
 is being reset: kill, wipe state, relaunch, run the suite. The name
-uses an underscore, not a hyphen — `BLUE_SECRETARY_DEV_E2E_*` shell
+uses an underscore, not a hyphen — `BLUE_DIRECTOR_DEV_E2E_*` shell
 overrides must stay exportable.
 
 | What | Where |
 |---|---|
 | Secretary home | `/Users/secretary/projects/dev_e2e` |
-| Configs | `~secretary/.config/blue-secretary/dev_e2e.{config,agent_config}.yaml` |
-| Ports | `blue-secretary/dev_e2e/*` — minted once, kept across resets |
+| Configs | `~secretary/.config/blue-director/dev_e2e.{config,agent_config}.yaml` |
+| Ports | `blue-director/dev_e2e/*` — minted once, kept across resets |
 | Containers / volumes | compose project `dev_e2e`: `blue-secagent-dev_e2e`, `blue-agent-dev_e2e-*` |
 | Dispatchable project | `e2e` on the shared gitserver (history survives resets) |
 
 ### One-time provisioning (as `secretary`)
 
 ```sh
-REPO=~/src/blue-secretary-dev
+REPO=~/src/blue-director-dev
 
 # 1. Keeper: mint scope + e2e client (registry owner):
 $REPO/scripts/e2e/setup-e2e-env-keeper.sh
@@ -230,10 +230,10 @@ $REPO/scripts/setup/create_secretary_home_repo.sh ~/projects/dev_e2e
 
 # 3. Configs — copy dev's, then in dev_e2e.agent_config.yaml set
 #    agent.secretary.user.path to /Users/secretary/projects/dev_e2e:
-cp ~/.config/blue-secretary/dev.config.yaml \
-   ~/.config/blue-secretary/dev_e2e.config.yaml
-cp ~/.config/blue-secretary/dev.agent_config.yaml \
-   ~/.config/blue-secretary/dev_e2e.agent_config.yaml
+cp ~/.config/blue-director/dev.config.yaml \
+   ~/.config/blue-director/dev_e2e.config.yaml
+cp ~/.config/blue-director/dev.agent_config.yaml \
+   ~/.config/blue-director/dev_e2e.agent_config.yaml
 
 # 4. The `e2e` project on the shared gitserver (once):
 $REPO/scripts/bsec project add e2e --env dev_e2e

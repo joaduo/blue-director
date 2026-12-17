@@ -177,7 +177,7 @@ class KeeperMixin:
         """Keeper credential read → value or "" — never raises."""
         try:
             return self.pk_client().credential(
-                "blue-secretary", env_, role, name, key=key) or ""
+                "blue-director", env_, role, name, key=key) or ""
         except Exception:
             return ""
 
@@ -185,7 +185,7 @@ class KeeperMixin:
         """Keeper identity mint → key or "" — never raises."""
         try:
             return self.pk_client().identity(
-                "blue-secretary", env_, role) or ""
+                "blue-director", env_, role) or ""
         except Exception:
             return ""
 
@@ -199,7 +199,7 @@ class KeeperMixin:
         pk = self.pk_client(wait=0.3)
         if not pk.available():
             return
-        g = "blue-secretary"
+        g = "blue-director"
         env = self.env or "dev"
         self.sidecar_ident_env = "dev" if self.sidecar_mode == "shared" else env
 
@@ -228,7 +228,7 @@ class KeeperMixin:
         service window, or "" without a minted key."""
         if not key:
             return ""
-        return (f"PKEEPER_IDENTITY='blue-secretary/{env}/{role}' "
+        return (f"PKEEPER_IDENTITY='blue-director/{env}/{role}' "
                 f"PKEEPER_IDENTITY_KEY='{key}' "
                 f"PKEEPER_SERVER_URL='http://127.0.0.1:{self.pkeeper_port}' ")
 
@@ -242,7 +242,7 @@ class KeeperMixin:
             return
         if not os.path.isdir(self.pkeeper_dir):
             return
-        g = "blue-secretary"
+        g = "blue-director"
         env = self.env or "dev"
         sc = self.sidecar_ident_env
         pairs = [

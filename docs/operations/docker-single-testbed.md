@@ -206,7 +206,7 @@ scripts/e2e/e2e-docker-single.sh exec bdirector -e leg -S   # raw stack status
 scripts/e2e/e2e-docker-single.sh down      # done
 ```
 
-Window logs live at `~/.cache/blue-secretary/logs/bluebutton-<env>-<svc>.log`
+Window logs live at `~/.cache/blue-director/logs/bluebutton-<env>-<svc>.log`
 inside the container (`logs agent|secagent|sidecar|client` follows
 one; bare `logs` follows all).
 

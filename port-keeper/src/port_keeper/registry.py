@@ -287,7 +287,7 @@ class Registry:
         scope: str, group: str, env: str, role: str
     ) -> bool:
         """A mint scope is ``g/e/r`` where ``*`` matches any single
-        component (e.g. ``blue-secretary/dev/*`` covers every role in
+        component (e.g. ``blue-director/dev/*`` covers every role in
         the dev env of that group — and nothing else)."""
         parts = scope.split("/")
         if len(parts) != 3:

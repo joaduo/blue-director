@@ -11,7 +11,7 @@
 # make sense on x86_64; the host runner enforces that boundary.
 set -uo pipefail
 
-APP="$HOME/blue-secretary"
+APP="$HOME/blue-director"
 REPORT_DIR="${REPORT_DIR:-/report}"
 TESTS="install"
 EXPECT_ARCH=""
@@ -90,8 +90,8 @@ stage_install() {
 }
 
 stage_repeat() {
-    cfg="$HOME/.config/blue-secretary/dev.agent_config.yaml"
-    marker="${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/dev/AGENTS.md"
+    cfg="$HOME/.config/blue-director/dev.agent_config.yaml"
+    marker="${XDG_DATA_HOME:-$HOME/.local/share}/blue-director/dev/AGENTS.md"
     [ -f "$cfg" ] || { echo "no config to preserve"; return 1; }
     printf '\n# docker-repeat-probe\n' >> "$cfg"
     printf '\nrepeat-probe\n' >> "$marker"
@@ -114,7 +114,7 @@ stage_build() {
     npm run build
 }
 
-port_of() { pkeeper register blue-secretary dev "$1" --field port; }
+port_of() { pkeeper register blue-director dev "$1" --field port; }
 
 wait_http() {
     local url="$1" tries="${2:-60}"

@@ -25,7 +25,7 @@ bsec gitserver down                  # stop (env projects keep running)
 bsec gitserver doctor [--fix]        # baseline check / repair
 ```
 
-All state lives under `~/.config/blue-secretary/docker/gitserver/`:
+All state lives under `~/.config/blue-director/docker/gitserver/`:
 
 ```
 repos/            the bare store — a host BIND MOUNT at /srv/git:
@@ -39,7 +39,7 @@ mirrors/          host-side --mirror clones (named-volume mode only)
 ## Reachability — one store, every daemon
 
 sshd publishes on **`0.0.0.0:<keeper port>`** (the keeper role
-`blue-secretary/shared/blue-gitserver`, fallback 8011). `bsec
+`blue-director/shared/blue-gitserver`, fallback 8011). `bsec
 gitserver url <project>` prints all the URL forms; the store answers
 each client kind differently:
 

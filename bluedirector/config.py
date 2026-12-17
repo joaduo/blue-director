@@ -1,6 +1,6 @@
 """Shared config loading (config.yaml + agent_config.yaml).
 
-Configs live in ``~/.config/blue-secretary/`` — ``config.yaml`` +
+Configs live in ``~/.config/blue-director/`` — ``config.yaml`` +
 ``agent_config.yaml``, or their ``<env>.``-prefixed variants when an
 env is selected (``--env`` flag or ``BLUEDIRECTOR_ENV``; the prefixed
 files must then exist — strict, no fallback).
@@ -37,7 +37,7 @@ def env_name() -> str:
 
 
 def config_dir() -> Path:
-    return Path.home() / ".config" / "blue-secretary"
+    return Path.home() / ".config" / "blue-director"
 
 
 def _env_file(name: str) -> Path:

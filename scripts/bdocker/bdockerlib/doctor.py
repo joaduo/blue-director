@@ -391,7 +391,7 @@ def live_checks(stack) -> list[Check]:
                          ", ".join(f"{k}={v}" for k, v in sorted(ports.items()))))
     except StackError as err:
         out.append(Check("keeper roles", "fail", str(err).splitlines()[0],
-                         "check the keeper's blue-secretary group template"))
+                         "check the keeper's blue-director group template"))
         return out
     seen: dict[int, str] = {}
     for role, port in ports.items():
@@ -541,7 +541,7 @@ def host_live_checks(host) -> list[Check]:
                          ", ".join(f"{k}={v}" for k, v in sorted(ports.items()))))
     except StackError as err:
         out.append(Check("keeper roles", "fail", str(err).splitlines()[0],
-                         "check the keeper's blue-secretary group template"))
+                         "check the keeper's blue-director group template"))
         return out
     seen: dict[int, str] = {}
     for role, port in ports.items():

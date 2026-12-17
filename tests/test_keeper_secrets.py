@@ -18,7 +18,7 @@ from unittest import mock
 from blue_agent import netaccess as agent_netaccess
 from bluedirector import keeper
 
-G = "blue-secretary"
+G = "blue-director"
 
 # key → identity; mirrors the keeper ACL: self-read + `:*` grants.
 KEYS = {"k-dev": f"{G}/dev-abc/blue-agent",

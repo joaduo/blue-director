@@ -16,7 +16,7 @@ set -euo pipefail
 
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
 SRC=/opt/blue
-CONF=/root/.config/blue-secretary
+CONF=/root/.config/blue-director
 ENV_NAME="${BLUE_ENV:-prod}"
 
 case "${1:-serve}" in

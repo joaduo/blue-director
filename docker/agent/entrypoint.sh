@@ -116,7 +116,7 @@ gosu "$RUN_AS" git config --global user.name >/dev/null 2>&1 \
     || gosu "$RUN_AS" git config --global user.name "$AGENT_USER"
 gosu "$RUN_AS" git config --global user.email >/dev/null 2>&1 \
     || gosu "$RUN_AS" git config --global user.email \
-        "$AGENT_USER@blue-secretary"
+        "$AGENT_USER@blue-director"
 
 # Optional serve wiring set by `bsec docker up` for config-driven
 # containers: BLUE_AGENT_CONFIG -> serve --config (e.g. the

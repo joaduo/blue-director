@@ -31,7 +31,7 @@ layers are and how they fit together.
   a turn) and real vite dev server, all spawned as Playwright
   `webServer`s. No voice server; `/voice/*` is faked per test via
   `page.route`.
-- Ports: Port Keeper `blue-secretary/test/*` roles via `e2e/stack.ts` —
+- Ports: Port Keeper `blue-director/test/*` roles via `e2e/stack.ts` —
   never hardcoded.
 - Per-run throwaway secretary home under `$TMPDIR` (`--home` + `HOME`
   redirected — user config can't leak in); serial workers against the
@@ -50,7 +50,7 @@ layers are and how they fit together.
   against an *already-running* env (dev default): real client/director/
   auth gate, ports resolved via `pkeeper get`, no `webServer`.
 - Human auth seeds `localStorage['blueclient.auth']` from
-  `~/.config/blue-secretary/e2e-auth.json` (`{"user","h1","password"}`,
+  `~/.config/blue-director/e2e-auth.json` (`{"user","h1","password"}`,
   `E2E_AUTH_FILE` overrides) — contract in
   `docs/operations/dev-as-secretary.md`.
 - `dev_e2e` (`bdocker -e dev_e2e`; the `bdirector -dev_e2e` alias) is the resettable disposable twin:
@@ -83,7 +83,7 @@ layers are and how they fit together.
   streams, `e2e_agent.py` spawning the real agent server plus a
   `blue-agent serve` secagent sidecar hosting the deterministic
   **echo** ACP agent (same setup as `blueclient/e2e/agent.sh`) on the
-  `blue-secretary/test/blue-smart-agent` keeper port behind
+  `blue-director/test/blue-smart-agent` keeper port behind
   `adb reverse`, `connectedDevDebugAndroidTest` pinned via
   `ANDROID_SERIAL`; `@Fast` filtered by `--fast`.
   `androidTest/.../EchoDirectivesTest.kt` exercises the echo agent's
