@@ -13,14 +13,30 @@
 ## Quickstart
 
 ```sh
+mkdir -p ~/.local/share/blue-director/{home,git,homes} \
+         ~/.config/blue-director/{ssh,etc-blue,tailscale}
+chmod 700 ~/.local/share/blue-director ~/.config/blue-director \
+          ~/.config/blue-director/{ssh,etc-blue,tailscale}
+
 docker run -d --name blue-director --init \
   -p 8080:5177 \
+  -v ~/.local/share/blue-director/home:/data/home \
+  -v ~/.local/share/blue-director/git:/data/git \
+  -v ~/.local/share/blue-director/homes:/data/homes \
+  -v ~/.config/blue-director:/data/config \
+  -v ~/.config/blue-director/ssh:/data/ssh \
+  -v ~/.config/blue-director/etc-blue:/data/etc-blue \
+  -v ~/.config/blue-director/tailscale:/data/tailscale \
   -v blue-director-data:/data \
   ghcr.io/<owner>/blue-director:latest
 
 docker exec -it blue-director blue-setup   # first-run setup (see below)
 # open http://localhost:8080/ and log in with the admin user you created
 ```
+
+All durable user state lives on those **host bind mounts** — deleting
+the image or the container loses nothing (see *Ports and volumes*).
+`docker/release/stack.sh up` creates the same layout automatically.
 
 `docker/release/stack.sh` is the repo-side driver (build/up/smoke/
 down/shell/exec/status/logs/setup — same UX as
@@ -81,11 +97,29 @@ is `/data/config/port-keeper/registry.yaml`.
   (optional — lets outside hosts clone/push the canonical store),
   `8766` director (optional — raw API). **Never publish :3000** (the
   vault daemon).
-- **`/data` volume** — required for persistence; holds env configs +
-  the keeper vault (`config/`), env homes incl. conversations
-  (`home/`), the git store (`git/`), ssh identity + enrollment
-  (`ssh/`, `etc-blue/`), tailscale node key (`tailscale/`), multi-lane
-  account homes (`homes/`), service logs (`logs/`).
+- **Host bind mounts — all durable user state.** `docker rmi` +
+  re-run loses nothing; backup is copying two host dirs:
+  - `~/.local/share/blue-director/` → `--state-dir`
+    (`BLUE_RELEASE_STATE_DIR`): `home/` (env homes — plans, memory,
+    conversations; `/data/home`), `git/` (the canonical store's bare
+    repos; `/data/git`), `homes/` (multi-lane OS account homes;
+    `/data/homes`).
+  - `~/.config/blue-director/` → `--config-dir`
+    (`BLUE_RELEASE_CONFIG_DIR`): env configs + the **Port Keeper
+    vault** (`port-keeper/registry.yaml`; `/data/config`), plus the
+    `ssh/` gitserver client key (`/data/ssh`), `etc-blue/`
+    authorized_keys enrollment (`/data/etc-blue`) and `tailscale/`
+    node key (`/data/tailscale`) as sub-binds — so re-login or
+    re-enrollment is never needed after a rebuild. **This directory
+    holds secrets — it must stay 0700** (`stack.sh up` enforces it).
+  - `--no-mounts` restores the classic all-in-volume layout;
+    `--no-volume` drops even that (ephemeral).
+- **`/data` volume** — optional with mounts on; only disposables
+  remain on it (service `logs/`, runtime dirs).
+- Linux caveat: files the container writes keep container ownership
+  on the host (root for homes/config, the in-image `git` uid for
+  `git/`) — read them as root or adjust ownership; on Docker Desktop /
+  colima this is transparent.
 
 ## Configuration
 
@@ -107,12 +141,22 @@ container restarts never overwrite them.
 ## Upgrade and backup
 
 - **Upgrade**: `docker pull` the new tag, `docker rm -f blue-director`,
-  re-run the same `docker run` — `/data` carries config, vault,
+  re-run the same `docker run` — the host binds carry config, vault,
   conversations and the git store forward. The entrypoint re-provisions
-  idempotently without touching seeded state.
-- **Backup**: snapshot the `/data` volume (the vault + canonical repos
-  + env homes). `tar` it from a scratch container:
-  `docker run --rm -v blue-director-data:/data -v $PWD:/out ubuntu tar czf /out/blue-data.tgz /data`.
+  idempotently without touching seeded state (it also *repairs* an
+  env home / `secretary-home.git` left empty by pre-fix images — a
+  follow-up seed commit, never a force-push).
+- **Backup**: copy the two host dirs —
+  `~/.local/share/blue-director/` + `~/.config/blue-director/` —
+  that's the whole state (vault + canonical repos + env homes).
+  `tar czf blue-backup.tgz ~/.local/share/blue-director ~/.config/blue-director`
+  as root when the files are container-owned. Migrating an existing
+  `/data` volume into the mount layout: `docker run --rm
+  -v blue-director-data:/v -v ~/.local/share/blue-director:/state
+  -v ~/.config/blue-director:/conf ubuntu sh -c 'cp -a /v/home/.
+  /state/home/ ; cp -a /v/git/. /state/git/ ; cp -a /v/config/.
+  /conf/ ; cp -a /v/ssh /conf/ssh ; cp -a /v/etc-blue /conf/etc-blue
+  ; cp -a /v/tailscale /conf/tailscale'` (then fix perms).
 
 ## Building and publishing
 
@@ -145,10 +189,10 @@ docker push ghcr.io/<owner>/blue-director:<tag>
   exercised; the image is host-single / host-multi only.
 - Workers dispatch real agents only after `blue-setup` auth (the
   echo-backed secagent is the zero-credential default).
-- Multi lane: account *homes* persist on `/data/homes`, but the OS
-  accounts themselves (`/etc/passwd`) live in the container layer —
-  `docker rm` + recreate re-provisions them; checkouts must be
-  re-cloned or re-adopted if the volume is also dropped.
+- Multi lane: account *homes* persist on the `homes/` host bind
+  (`$STATE_DIR/homes` → `/data/homes`), but the OS accounts themselves
+  (`/etc/passwd`) live in the container layer — `docker rm` +
+  recreate re-provisions them; checkouts survive under `homes/`.
 - `vite preview` rebuilds the bundle on each client (re)start — a few
   seconds, deliberate (keeps the served bundle in sync with the baked
   sources).

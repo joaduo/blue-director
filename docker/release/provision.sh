@@ -160,14 +160,22 @@ EOF
 case "$GIT_MODE" in
   gitserver)
     DS_ENV="$ENV_NAME" DS_GIT=gitserver DS_GIT_PORT="$GIT_PORT" \
-      bash "$SRC/docker/docker-single/provision-gitserver.sh" ;;
+      bash "$SRC/docker/docker-single/provision-gitserver.sh"
+    # /srv/git may be a host bind mount owned by a foreign uid — the
+    # store daemon writes as `git`; reclaim the tree only when it
+    # can't write (a named volume is already git-owned).
+    su -s /bin/sh git -c 'test -w /srv/git' 2>/dev/null \
+      || chown -R git:git /srv/git ;;
   local) ;;
 esac
 
 # Seed the canonical secretary-home repo — from home-skel/ (the
 # secretary persona: AGENTS.md + .devin/rules + scripts/). On the
 # gitserver lane it lives on the store as secretary-home.git; on the
-# local lane under /srv/git-seed. Idempotent (branch check).
+# local lane under /srv/git-seed. Idempotent (branch check). Repair:
+# a branch whose tree is EMPTY (seeded by pre-fix images that
+# committed --allow-empty without `git add`) gets a follow-up content
+# commit — the store is append-only, so repair never force-pushes.
 seed_home_repo() {
   local branch="${1:-$ENV_NAME}"
   git config --global --add safe.directory '*' 2>/dev/null || true
@@ -175,15 +183,30 @@ seed_home_repo() {
     su -s /bin/sh git -c "
       set -e
       blue-gitserver-init 'secretary-home.git' '$branch' >/dev/null
-      if ! git -C '/srv/git/secretary-home.git' rev-parse --verify --quiet 'refs/heads/$branch' >/dev/null 2>&1; then
+      repo=/srv/git/secretary-home.git
+      if ! git -C \"\$repo\" rev-parse --verify --quiet \
+           'refs/heads/$branch' >/dev/null 2>&1; then
         tmp=\$(mktemp -d /tmp/release-seed.XXXXXX)
         mkdir -p \"\$tmp/r\"
         cp -a /opt/blue/home-skel/. \"\$tmp/r/\"
         git init -q -b '$branch' \"\$tmp/r\"
+        git -C \"\$tmp/r\" add -A
         git -C \"\$tmp/r\" -c user.name=blue-director \
           -c user.email=secretary@blue.local \
           commit -q --allow-empty -m 'secretary home seed (home-skel)'
-        git -C \"\$tmp/r\" push -q '/srv/git/secretary-home.git' '$branch'
+        git -C \"\$tmp/r\" push -q \"\$repo\" '$branch'
+        rm -rf \"\$tmp\"
+      elif [ -z \"\$(git -C \"\$repo\" ls-tree -r --name-only \
+                     '$branch' | head -1)\" ]; then
+        tmp=\$(mktemp -d /tmp/release-repair.XXXXXX)
+        git clone -q -b '$branch' \"\$repo\" \"\$tmp/r\"
+        cp -a /opt/blue/home-skel/. \"\$tmp/r/\"
+        git -C \"\$tmp/r\" add -A
+        git -C \"\$tmp/r\" -c user.name=blue-director \
+          -c user.email=secretary@blue.local \
+          commit -q --allow-empty \
+          -m 'secretary home seed (home-skel) — repair'
+        git -C \"\$tmp/r\" push -q origin '$branch'
         rm -rf \"\$tmp\"
       fi
     "
@@ -194,9 +217,18 @@ seed_home_repo() {
       mkdir -p "$repo"
       cp -a /opt/blue/home-skel/. "$repo/"
       git init -q -b "$branch" "$repo"
+      git -C "$repo" add -A
       git -C "$repo" -c user.name=blue-director \
         -c user.email=secretary@blue.local \
         commit -q --allow-empty -m 'secretary home seed (home-skel)'
+    elif [ -z "$(git -C "$repo" ls-tree -r --name-only HEAD | head -1)" ]; then
+      cp -an /opt/blue/home-skel/. "$repo/" 2>/dev/null || true
+      git -C "$repo" add -A
+      git -C "$repo" diff --cached --quiet || \
+        git -C "$repo" -c user.name=blue-director \
+          -c user.email=secretary@blue.local \
+          commit -q --allow-empty \
+          -m 'secretary home seed (home-skel) — repair'
     fi
   fi
 }
@@ -253,6 +285,7 @@ else
         || { warn "store clone failed — falling back to local seed"; \
              cp -an /opt/blue/home-skel/. "$HOME_DIR/" 2>/dev/null || true; \
              git init -q -b "$ENV_NAME" "$HOME_DIR"; \
+             git -C "$HOME_DIR" add -A; \
              git -C "$HOME_DIR" -c user.name=blue-director \
                -c user.email=secretary@blue.local \
                commit -q --allow-empty -m 'secretary home seed (home-skel)'; }
@@ -260,9 +293,29 @@ else
     else
       cp -an /opt/blue/home-skel/. "$HOME_DIR/" 2>/dev/null || true
       git init -q -b "$ENV_NAME" "$HOME_DIR"
+      git -C "$HOME_DIR" add -A
       git -C "$HOME_DIR" -c user.name=blue-director \
         -c user.email=secretary@blue.local \
         commit -q --allow-empty -m 'secretary home seed (home-skel)'
+    fi
+  elif [ -z "$(git -C "$HOME_DIR" ls-files | head -1)" ]; then
+    # Repair: the home repo exists but tracks nothing (a pre-fix
+    # empty seed, or a worktree seeded but never committed). On the
+    # gitserver lane re-sync from the store seed_home_repo just
+    # repaired; otherwise commit home-skel in place. Untracked dirs
+    # (.storage/, plans/, memory/) survive either path.
+    if [ "$GIT_MODE" = gitserver ] \
+       && git -C "$HOME_DIR" fetch -q origin "$ENV_NAME" 2>/dev/null; then
+      git -C "$HOME_DIR" reset -q --hard "origin/$ENV_NAME"
+      warn "env home repaired from the store (was an empty seed)"
+    else
+      cp -an /opt/blue/home-skel/. "$HOME_DIR/" 2>/dev/null || true
+      git -C "$HOME_DIR" add -A
+      git -C "$HOME_DIR" diff --cached --quiet || \
+        git -C "$HOME_DIR" -c user.name=blue-director \
+          -c user.email=secretary@blue.local \
+          commit -q --allow-empty \
+          -m 'secretary home seed (home-skel) — repair'
     fi
   fi
   # Lane state — launch.sh sources this on every invocation.

@@ -17,6 +17,15 @@
 #   --git-port H:P    also publish the store sshd (e.g. 2222:8011)
 #   --seed FILE       multi-lane account seed, mounted at /seed/users.yaml
 #   --no-volume       ephemeral run (no /data mount — state dies with rm)
+#   --state-dir DIR   host base for home/git/homes binds
+#                     (default ~/.local/share/blue-director,
+#                      env BLUE_RELEASE_STATE_DIR)
+#   --config-dir DIR  host base for config/ssh/etc-blue/tailscale binds
+#                     — holds the vault + secrets, stays 0700
+#                     (default ~/.config/blue-director,
+#                      env BLUE_RELEASE_CONFIG_DIR)
+#   --no-mounts       no host binds — everything on the /data volume
+#                     (the classic all-in-volume layout)
 #
 #   build        docker build the release image
 #   up           create + boot the container, wait for director /health
@@ -47,6 +56,9 @@ GIT_MODE="gitserver"
 GIT_PUBLISH=""
 SEED=""
 NO_VOLUME=0
+STATE_DIR="${BLUE_RELEASE_STATE_DIR:-$HOME/.local/share/blue-director}"
+CONFIG_DIR="${BLUE_RELEASE_CONFIG_DIR:-$HOME/.config/blue-director}"
+NO_MOUNTS=0
 
 CMD=""
 CMDARGS=()
@@ -68,6 +80,9 @@ while [ $# -gt 0 ]; do
     --git-port)    GIT_PUBLISH="${2:?--git-port needs HOST:PORT}"; shift ;;
     --seed)        SEED="${2:?--seed needs a file}"; shift ;;
     --no-volume)   NO_VOLUME=1 ;;
+    --state-dir)   STATE_DIR="${2:?--state-dir needs a dir}"; shift ;;
+    --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; shift ;;
+    --no-mounts)   NO_MOUNTS=1 ;;
     -h|--help)     sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)            die "unknown option '$1'" ;;
     *)             if [ -z "$CMD" ]; then CMD="$1"; else CMDARGS+=("$1"); fi ;;
@@ -140,6 +155,24 @@ cmd_up() {
     -e "BLUE_INNER_USERS=$INNER"
     -e "BLUE_GIT=$GIT_MODE")
   [ "$NO_VOLUME" = 1 ] || run_args+=(-v "$VOLUME:/data")
+  if [ "$NO_MOUNTS" = 0 ]; then
+    # All durable user state lives on host binds — `docker rmi` + `rm`
+    # loses nothing. /data/config holds the keeper vault + the ssh
+    # identity + the tailscale node key: keep it owner-only (0700).
+    mkdir -p "$STATE_DIR/home" "$STATE_DIR/git" "$STATE_DIR/homes" \
+             "$CONFIG_DIR" "$CONFIG_DIR/ssh" "$CONFIG_DIR/etc-blue" \
+             "$CONFIG_DIR/tailscale"
+    chmod 700 "$STATE_DIR" "$CONFIG_DIR" "$CONFIG_DIR/ssh" \
+              "$CONFIG_DIR/etc-blue" "$CONFIG_DIR/tailscale"
+    run_args+=(
+      -v "$STATE_DIR/home:/data/home"
+      -v "$STATE_DIR/git:/data/git"
+      -v "$STATE_DIR/homes:/data/homes"
+      -v "$CONFIG_DIR:/data/config"
+      -v "$CONFIG_DIR/ssh:/data/ssh"
+      -v "$CONFIG_DIR/etc-blue:/data/etc-blue"
+      -v "$CONFIG_DIR/tailscale:/data/tailscale")
+  fi
   [ -z "$GIT_PUBLISH" ] || run_args+=(-p "$GIT_PUBLISH:8011")
   if [ -n "$SEED" ]; then
     [ -f "$SEED" ] || die "--seed not found: $SEED"
@@ -243,6 +276,8 @@ cmd_clean() {
   [ "$NO_VOLUME" = 1 ] || \
     "${docker_cmd[@]}" volume rm -f "$VOLUME" >/dev/null 2>&1 || true
   echo "release: image + volume removed"
+  [ "$NO_MOUNTS" = 1 ] || \
+    echo "release: host state kept — $STATE_DIR, $CONFIG_DIR (delete by hand to wipe)"
 }
 
 cmd_status() {
@@ -250,6 +285,8 @@ cmd_status() {
   state="$(container_state)"
   pub="$(resolve_publish)"
   echo "container: ${state:-absent}   image: $IMAGE   publish: ${pub:-none}"
+  [ "$NO_MOUNTS" = 1 ] || \
+    echo "mounts: state=$STATE_DIR config=$CONFIG_DIR"
   [ "$state" = running ] || return 0
   dexec blue-launch -S || true
 }

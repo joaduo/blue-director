@@ -62,7 +62,8 @@ boundary only through a shared gitserver. All of this is opt-in via
   `docs/operations/docker-single-testbed.md`.
 - `docker/release/` — the distributable Blue Director image
   (`ghcr.io/<owner>/blue-director`): the checkout baked at `/opt/blue`,
-  real keeper auth, `/data` state volume, in-container gitserver +
+  real keeper auth, host bind mounts for all durable state (`/data`
+  only keeps disposables), in-container gitserver +
   tailscale, `blue-setup` first-run CLI, GHCR workflow in
   `.github/workflows/release-image.yml` —
   `docs/operations/release-image.md`.
