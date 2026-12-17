@@ -1,27 +1,29 @@
 # Blue Director
 
-A voice/text personal secretary that turns speech into plans for coding
-agents. A local FastAPI voice server records the Mac microphone, the
-shared STT service transcribes it on-device (MLX Whisper), and the
-secretary server runs the conversation on a coding-agent backend (Devin
-or Claude ACP), speaking the reply back with `say` or rendering it in
-the web client or Android app.
+A personal secretary that turns text or speech into plans for coding
+agents. The director server runs the conversation on a coding-agent
+backend (Devin or Claude ACP) — plan drafts, agent dispatch, plan
+queues, repo administration and multi-env stacks all live in the same
+server. A local FastAPI voice server is one input path: it records the
+Mac microphone, the shared STT service transcribes it on-device (MLX
+Whisper), and the reply is spoken back with `say` or rendered in the
+web client or Android app.
 
 ```
-[mac mic] -> voice server -> shared STT service -> secretary server
-                                                      |  event bus
-              blueclient / blue-smart <---------------+
-                                                      v
-                          secagent + worker sidecars -> agent sessions
-                          (dedicated OS users or Docker containers)
+              web / Android / text chat -\
+                                          v
+[mac mic] -> voice server -> STT -> director server
+                                          |  event bus
+              blueclient / blue-smart <---+
+                                          v
+                  secagent + worker sidecars -> agent sessions
+                  (dedicated OS users or Docker containers)
 ```
 
-When the transcript reaches the secretary it becomes a fire-and-forget
-`prompt` on the event bus; the reply streams back as bus events and is
-spoken by whichever client the secretary assigned the turn to (browser,
-voice server, phone — or nobody). Text chat, plan drafts, agent
-dispatch, plan queues, repo administration and multi-env stacks are all
-part of the same server.
+A prompt — typed in a client or transcribed from speech — becomes a
+fire-and-forget `prompt` on the event bus; the reply streams back as
+bus events and is routed to whichever client the secretary assigned
+the turn to (browser, voice server, phone — or nobody).
 
 ## Requirements
 
@@ -30,7 +32,7 @@ part of the same server.
 - [uv](https://docs.astral.sh/uv/) (`brew install uv`)
 - `ffmpeg` (`brew install ffmpeg`) — decodes uploaded audio
 - Node.js 20.19+ or 22.12+ — only for the `blueclient/` web UI
-- A coding agent CLI (Devin or Claude) for the secretary backend;
+- A coding agent CLI (Devin or Claude) for the agent backend;
   `--echo` works agent-free
 
 ## Quickstart
@@ -48,24 +50,24 @@ table, so the keeper must be reachable. Configs seed into
 `~/.config/blue-secretary/` (`config.yaml` + `agent_config.yaml`,
 `<env>.`-prefixed per env); secrets go in `local.env` (mode 600). The
 secretary home (the agent's workspace repo) is provisioned by
-`bsec user add` / `scripts/setup/create_secretary_home_repo.sh.
-
-On first use the models download in the background: Whisper (~1.5 GB)
-and Chatterbox + S3Tokenizer (~3.2 GB). macOS asks for microphone
-permission on the first recording.
+`bsec user add` / `scripts/setup/create_secretary_home_repo.sh`.
 
 For a single piece instead of the stack:
 
 ```bash
+uv run python -m bluedirector serve            # director :8766
 uv run python -m bluedirector voice serve      # voice API :8765
 uv run python -m bluedirector voice stt        # shared STT service :8773
-uv run python -m bluedirector serve            # secretary :8766
 cd blueclient && npm install && npm run dev    # web client :5177
 ```
 
+Voice is optional. On first use the models download in the background
+(Whisper ~1.5 GB, Chatterbox + S3Tokenizer ~3.2 GB) and macOS asks for
+microphone permission on the first recording.
+
 ## Where things live
 
-- `bluedirector/` — secretary server + `voice/` subpackage
+- `bluedirector/` — director server + `voice/` subpackage
 - `blue-agent/` — sidecar broker hosting agent CLI sessions
 - `blueclient/`, `blue-smart/`, `blue-sms/`,
   `blue-telegram/` — clients
