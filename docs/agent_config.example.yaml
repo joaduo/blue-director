@@ -395,7 +395,6 @@ bdocker:
   voice: auto        # host voice server: auto (macOS + reachable shared
                      # STT) | true | false
   web: true          # host vite web client
-  hud: false         # host BlueHUD (opt-in)
   sms: false         # start the env's Blue SMS Client container on up
   telegram: false    # start the env's Blue Telegram Client container on up
 
@@ -410,4 +409,4 @@ bdocker:
 # prerequisite (e.g. `dr` without agent.secretary.runtime: docker, `and`
 # without adb on PATH) aborts with a clear reason — never silently
 # dropped. Absent = the built-in env set.
-# env_services: [sec, dr, dk, vo, web, hud, tail, sms, tg, stt, and]
+# env_services: [sec, dr, dk, vo, web, tail, sms, tg, stt, and]

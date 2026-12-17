@@ -93,7 +93,7 @@ class StatusMixin:
             pat = f"blue_agent.cli serve --port {port}"
             url = f"http://127.0.0.1:{port}/docs"
             win = f"{self.session} {self.svc_title('secagent')}"
-        elif key in ("client", "hud"):
+        elif key == "client":
             pat = f"vite.*--port {port}"
             url = f"http://127.0.0.1:{port}/"
             win = f"{self.session} {self.svc_title(key)}"
@@ -229,8 +229,6 @@ class StatusMixin:
             # probes.
             svc_list = ["voice", "agent", "sidecar", "secagent", "client",
                         "telegram", "smsclient"]
-            if self.run_hud == 1:
-                svc_list.append("hud")
             svc_list += ["pkeeper", "stt", "gitserver", "android"]
             # env_services: the configured set IS the env — report it
             # plus the standard shared probes.
@@ -242,8 +240,6 @@ class StatusMixin:
                                            "pkeeper", "stt", "gitserver",
                                            "android"])
                             if not (k in seen or seen.add(k))]
-            if "hud" in self.ports_file_svcs() and "hud" not in svc_list:
-                svc_list.append("hud")
             return self.status_services(svc_list, 1)
         self.ops_status = self.svc_expand(*self.ops_status)
         return self.status_services(self.ops_status, 0)

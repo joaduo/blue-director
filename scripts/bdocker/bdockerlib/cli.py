@@ -34,10 +34,10 @@ delegate the whole env to `scripts/blauncher` with the real config.
 
 Services: pkeeper(pk) stt gitserver(git) android(and) sidecar(wk)
 smsclient(sms) telegram(tg) secagent(sec) director(dr) workers(dk)
-voice(vo) client(web) hud tail(tailscale). The `env` group comes from
+voice(vo) client(web) tail(tailscale). The `env` group comes from
 agent_config.yaml's `env_services` when set.
-Docker owns director/secagent/workers/gitserver/sms/tg; STT, voice, web,
-HUD and Port Keeper stay on the host; `tail` is the env's Tailscale
+Docker owns director/secagent/workers/gitserver/sms/tg; STT, voice, web
+and Port Keeper stay on the host; `tail` is the env's Tailscale
 Serve publication (control service, no process). See
 scripts/bdocker/README.md.
 """

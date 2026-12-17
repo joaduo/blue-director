@@ -8,7 +8,7 @@
 # feature mirrors.
 #
 # Local lifecycle launcher for the bluedirector stack — voice server,
-# director, blue-agent sidecars, vite client and optional BlueHUD, each
+# director, blue-agent sidecars and vite client, each
 # in its own window of a detached GNU screen session (or detached
 # setsid processes where screen can't run).
 #
@@ -23,7 +23,6 @@
 #                           4 = secagent     (:8771)  — agent-user sidecar
 #                                                       for the secretary session
 #                           5 = client       (:5177)
-#                           6 = hud          (:5178)  — opt-in
 # (numbers shift when services are omitted)
 #
 # --home DIR sets the secretary home: server cwd and runtime state
@@ -36,7 +35,7 @@
 #
 #   -s LIST  start    launch stopped services (no-op when running)
 #   -b LIST  build    per-service build step (web: npm install + bundle
-#                     + relaunch preview · hud: pnpm install ·
+#                     + relaunch preview ·
 #                     docker: image rebuild; others: nothing to build)
 #   -r LIST  restart  TERM → grace → KILL, then relaunch; starts the
 #                     service when it isn't running
@@ -53,7 +52,7 @@
 # prints the service table (keys, aliases, roles, scopes) and exits.
 # Ops combine freely; execution order is deterministic: kills →
 # restarts → builds/starts, service-table order within each phase.
-# Examples: -k env (full env teardown), -r dr,web, -s hud, -k wk -s vo.
+# Examples: -k env (full env teardown), -r dr,web, -s sms, -k wk -s vo.
 #
 # Starts and restarts always build their service's command fresh
 # from this invocation's ports/env/flags — the recorded .hist never
@@ -167,7 +166,6 @@ AGENT_PORT=8766
 SIDECAR_PORT=8767
 SECAGENT_PORT=8771
 CLIENT_PORT=5177
-HUD_PORT=5178
 STT_PORT=8773
 SMS_PORT=8791
 SIDECAR_DIR="$ROOT/blue-agent"
@@ -186,7 +184,6 @@ RUN_AGENT=1
 RUN_SIDECAR=1
 RUN_SECAGENT=1
 RUN_CLIENT=1
-RUN_HUD=0             # hud is opt-in: -s hud / -r hud / -b hud
 RUN_STT=1
 RUN_ANDROID=0         # env_services-declared shared adb-reverse supervisor
 RUN_GIT=0             # env_services-declared shared gitserver
@@ -265,7 +262,6 @@ secagent  sec    blue-agent-secretary   env      /docs     SECAGENT_PORT -
 agent     dr     blue-director          env      /health   AGENT_PORT   -
 voice     vo     voice-server           env      /health   VOICE_PORT   -
 client    web    blue-web-client        env      /         CLIENT_PORT  web
-hud       hud    blue-hud               env      /         HUD_PORT     hud
 docker    dk     docker-agents          env      -         -            docker
 tail      tailscale -                   env      -         -            -
 gitserver git    blue-gitserver         shared   -         -            -
@@ -293,7 +289,7 @@ telegram  tg    blue-telegram-client  env      -         -            -
 
 # Env-scope services — `env` group members (sidecar joins only in
 # private mode; shared mode puts it in the `shared` group).
-ENV_SVCS="secagent agent voice client hud docker smsclient"
+ENV_SVCS="secagent agent voice client docker smsclient"
 
 # svc_lookup TOKEN → service key matching a key, alias or keeper role
 # ("" when unknown). The bdocker-canonical spellings (director, workers)
@@ -446,7 +442,7 @@ usage_text() {
                             Per-service port assignment — keys or aliases:
                             vo voice (8765) · dr director (8766) · wk
                             sidecar (8767) · sec secagent (8771) · web
-                            client (5177) · hud HUD (5178) · stt (8773) ·
+                            client (5177) · stt (8773) ·
                             sms SMS client (8791)
       --sidecar-dir DIR     blue-agent repo (default <repo>/blue-agent)
       --pkeeper-dir DIR     port-keeper repo (default <repo>/port-keeper)
@@ -475,7 +471,7 @@ usage_text() {
                             stacks — the shim tracks the launching env)
 
   Service ops (LIST = keys/aliases/roles or env|shared|all; see the
-  service table: vo dr wk sec web hud dk stt pk git and sms tg tail — the
+  service table: vo dr wk sec web dk stt pk git and sms tg tail — the
   bdocker-canonical names director|workers also resolve):
 
   -s,  --start LIST         Start stopped services; no-op when running —
@@ -484,8 +480,8 @@ usage_text() {
                             partial stack
   -b,  --build LIST         Per-service build step: web = npm install +
                             bundle build + relaunch in preview mode (the
-                            built bundle instead of `npm run dev`), hud =
-                            pnpm install, docker = image rebuild; other
+                            built bundle instead of `npm run dev`),
+                            docker = image rebuild; other
                             services report nothing to build
   -r,  --restart LIST       Restart running services in place — TERM →
                             grace → KILL the window process group,
@@ -925,8 +921,8 @@ parse_args() {
       -v|--version)         print_version; exit 0 ;;
       -ls|--list-services)  list_services; exit 0 ;;
       -h|--help)            usage; exit 0 ;;
-      -s|--start)           ops_list_add START "${2:?'-s|--start' needs a service list (e.g. -s web,hud or -s env)}"; shift ;;
-      -b|--build)           ops_list_add BUILD "${2:?'-b|--build' needs a service list (e.g. -b web,hud or -b dk)}"; shift ;;
+      -s|--start)           ops_list_add START "${2:?'-s|--start' needs a service list (e.g. -s web,vo or -s env)}"; shift ;;
+      -b|--build)           ops_list_add BUILD "${2:?'-b|--build' needs a service list (e.g. -b web or -b dk)}"; shift ;;
       -r|--restart)         ops_list_add RESTART "${2:?'-r|--restart' needs a service list (e.g. -r dr,web or -r env)}"; shift ;;
       -k|--kill|--stop)     ops_list_add KILL "${2:?'-k|--kill' needs a service list — e.g. -k web, -k env (whole stack), -k all}"; shift ;;
       -S|--status)
@@ -982,7 +978,7 @@ validate_options() {
     exit 1
   fi
   for p in "$VOICE_PORT" "$AGENT_PORT" "$SIDECAR_PORT" "$SECAGENT_PORT" \
-           "$CLIENT_PORT" "$HUD_PORT" "$STT_PORT" "$SMS_PORT" \
+           "$CLIENT_PORT" "$STT_PORT" "$SMS_PORT" \
            ${TS_PORT:+"$TS_PORT"}; do
     screen_stack_is_port "$p" || { echo "Invalid port '$p' (expected 1-65535)" >&2; exit 1; }
   done
@@ -1181,12 +1177,11 @@ require_commands() {
   for svc in $1; do
     case "$svc" in
       # ffmpeg: uploaded-take decode lives on the director now; the
-      # voice satellite still decodes HUD/local blobs through the
+      # voice satellite still decodes local blobs through the
       # same Transcriber path.
       voice|agent) needed="$needed uv ffmpeg" ;;
       sidecar|secagent|stt|pkeeper|telegram|smsclient) needed="$needed uv" ;;
       client) needed="$needed npm" ;;
-      hud)    needed="$needed pnpm" ;;
       docker) needed="$needed docker" ;;
       env|shared|all) needed="$needed uv npm docker" ;;
     esac
@@ -1220,8 +1215,6 @@ client_install_deps() {
   fi
 }
 
-hud_install_deps() { (cd "$ROOT/blue-hud" && pnpm install); }
-
 # First launch only: uv run self-syncs the python envs; the web
 # windows need node_modules once. -b covers the forced installs.
 ensure_installed() {
@@ -1230,11 +1223,6 @@ ensure_installed() {
     *" client "*|*" env "*|*" all "*)
       [ -d "$ROOT/blueclient/node_modules" ] || {
         echo "blueclient deps — npm install"; client_install_deps; } ;;
-  esac
-  case " $wants " in
-    *" hud "*)
-      [ -d "$ROOT/blue-hud/node_modules" ] || {
-        echo "blue-hud deps — pnpm install"; hud_install_deps; } ;;
   esac
 }
 
@@ -1316,13 +1304,6 @@ build_cmd_client() {
 build_cmd_client_preview() {
   local e; e="$(web_client_env)"
   echo "$WINMARK'$(win_marker "$SESSION" "$PORTS_DIR" "$(svc_title client)")'; cd '$ROOT/blueclient' && $e npm run build && $e npm run preview -- --port $CLIENT_PORT --strictPort"
-}
-
-build_cmd_hud() {
-  # pnpm forwards args after the script name verbatim — a `--` separator
-  # (npm convention) reaches vite literally and kills option parsing,
-  # so the port flag is ignored and vite.config's 5178 wins.
-  echo "$WINMARK'$(win_marker "$SESSION" "$PORTS_DIR" "$(svc_title hud)")'; cd '$ROOT/blue-hud' && $WIN_PK_ENV $WIN_REPO_ENV BLUEBUTTON_ENV='$ENV' BLUEBUTTON_VOICE_PORT=$VOICE_PORT BLUEBUTTON_AGENT_PORT=$AGENT_PORT BLUE_WEB_CLIENT_ALLOW_HOST='${BLUE_WEB_CLIENT_ALLOW_HOST:-}' pnpm dev --port $HUD_PORT --strictPort"
 }
 
 build_cmd_docker_tail() {
@@ -1467,7 +1448,6 @@ build_cmd() {
     sidecar)  build_cmd_sidecar ;;
     secagent) build_cmd_secagent ;;
     client)   if [ "$CLIENT_PREVIEW" = 1 ]; then build_cmd_client_preview; else build_cmd_client; fi ;;
-    hud)      build_cmd_hud ;;
     smsclient) build_cmd_smsclient ;;
     telegram) build_cmd_telegram ;;
     *)        echo "" ;;
@@ -2096,9 +2076,6 @@ svc_build() {
       else
         svc_start client "$(build_cmd_client_preview)"
       fi ;;
-    hud)
-      echo "hud: pnpm install"
-      hud_install_deps ;;
     docker)
       DOCKER_UP_BUILD=1
       docker_svc_op restart ;;
@@ -2115,7 +2092,8 @@ op_list_has() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # Does the service take part in this stack? Group-driven restarts only
 # touch participating services — a restart never boots an optional
-# service the stack never had (hud, an unconfigured docker runtime).
+# service the stack never had (an opt-in client, an unconfigured docker
+# runtime).
 svc_participates() {
   local key="$1" scope
   scope="$(svc_scope "$key")"
@@ -2127,13 +2105,12 @@ svc_participates() {
   # the configured set even when a window was never launched.
   env_services_has "$key" && return 0
   [ -n "$(svc_field "$key" 7)" ] && [ "$(svc_field "$key" 7)" != - ] && return 1
-  # The standard boot set always participates; hud is opt-in only.
+  # The standard boot set always participates.
   # Telegram participates only while it can actually run — a tokenless
   # env's `-r env`/`-s env` must not boot a bot-less window. Same for
   # the SMS client — an env that never opted in has no
   # <env>.sms-client.yaml.
   case "$key" in
-    hud)       return 1 ;;
     telegram)  telegram_configured || return 1 ;;
     smsclient) sms_configured || return 1 ;;
   esac
@@ -2179,7 +2156,7 @@ run_restart_ops() {
       continue
     fi
     # Group-derived members only restart when already in the stack —
-    # `-r env` never boots an opt-in service (hud) the stack lacks.
+    # `-r env` never boots an opt-in service the stack lacks.
     if ! op_list_has "$key" "$OPS_RESTART_KEYS"; then
       svc_participates "$key" || continue
     fi
@@ -2210,7 +2187,7 @@ ops_prereqs() {
       secagent) needs_docker=1; needs_ident=1 ;;
       agent) needs_docker=1; needs_ident=1 ;;
       sidecar|voice|stt|telegram|smsclient) needs_ident=1 ;;
-      client|hud|pkeeper|gitserver|android) ;;
+      client|pkeeper|gitserver|android) ;;
     esac
   done
   # A dockerized host service only needs bring-up when its container
@@ -2350,7 +2327,6 @@ svc_status() {
     sidecar)  pat="blue_agent.cli serve --port $port"; url="http://127.0.0.1:$port/docs"; win="$sidecar_win" ;;
     secagent) pat="blue_agent.cli serve --port $port"; url="http://127.0.0.1:$port/docs"; win="$SESSION $(svc_title secagent)" ;;
     client)   pat="vite.*--port $port"; url="http://127.0.0.1:$port/"; win="$SESSION $(svc_title client)" ;;
-    hud)      pat="vite.*--port $port"; url="http://127.0.0.1:$port/"; win="$SESSION $(svc_title hud)" ;;
     stt)      pat="bluedirector voice stt --port $port"; url="http://127.0.0.1:$port/health"; win="$STT_SESSION stt" ;;
     pkeeper)  pat="port-keeper serve --port $port"; url="http://127.0.0.1:$port/healthz"; win="" ;;
     gitserver) "$BSEC" gitserver status 2>/dev/null || true; return 0 ;;
@@ -2467,7 +2443,6 @@ run_status() {
   if [ "$STATUS_IMPLICIT_ALL" = 1 ]; then
     # The old full report: the env's enabled set + the shared probes.
     list="voice agent sidecar secagent client telegram smsclient"
-    [ "$RUN_HUD" = 1 ] && list="$list hud"
     list="$list pkeeper stt"
     # env_services: the configured set IS the env — report it plus the
     # standard shared probes (its own shared members are already inside).
@@ -2476,10 +2451,6 @@ run_status() {
       list="$(printf '%s\n' $ENV_SERVICES_RESOLVED telegram smsclient \
         pkeeper stt | awk '!seen[$1]++' | tr '\n' ' ')"
     fi
-    case " $(ports_file_svcs | tr '\n' ' ')" in
-      *" hud "*)
-        case " $list " in *" hud "*) ;; *) list="$list hud" ;; esac ;;
-    esac
     status_services "$list" 1
   else
     OPS_STATUS="$(svc_expand $OPS_STATUS)"
@@ -2769,7 +2740,7 @@ stop_stack() {
 # refresh_shell_map when ops change the running set.
 shell_map_text() {
   local map="0=shell" svc
-  for svc in voice agent sidecar secagent client hud smsclient; do
+  for svc in voice agent sidecar secagent client smsclient; do
     ports_file_get "$svc" >/dev/null 2>&1 || continue
     local p; p="$(ports_file_get "$svc")"
     [ -n "$p" ] && map="$map $svc:$p"
@@ -2847,7 +2818,7 @@ apply_env_services_launch() {
   [ -n "$ENV_SERVICES_RESOLVED" ] || return 0
   local key
   RUN_VOICE=0 RUN_AGENT=0 RUN_SIDECAR=0 RUN_SECAGENT=0 RUN_CLIENT=0 \
-    RUN_HUD=0 RUN_STT=0
+    RUN_STT=0
   for key in $ENV_SERVICES_RESOLVED; do
     case "$key" in
       voice)    RUN_VOICE=1 ;;
@@ -2855,7 +2826,6 @@ apply_env_services_launch() {
       sidecar)  RUN_SIDECAR=1 ;;
       secagent) RUN_SECAGENT=1 ;;
       client)   RUN_CLIENT=1 ;;
-      hud)      RUN_HUD=1 ;;
       stt)      RUN_STT=1 ;;
       gitserver) RUN_GIT=1 ;;
       android)  RUN_ANDROID=1 ;;
@@ -2893,7 +2863,6 @@ launch_stack() {
   fi
   [ "$RUN_SECAGENT" = 1 ] && enabled="$enabled secagent=$SECAGENT_PORT"
   [ "$RUN_CLIENT" = 1 ] && enabled="$enabled client=$CLIENT_PORT"
-  [ "$RUN_HUD" = 1 ] && enabled="$enabled hud=$HUD_PORT"
   enabled="${enabled# }"
   check_ports="$(printf '%s\n' $enabled | cut -d= -f2 | tr '\n' ' ')"
   if [ "$RUN_SIDECAR" = 1 ] && [ "$SIDECAR_MODE" = shared ]; then

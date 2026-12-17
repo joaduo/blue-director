@@ -1,7 +1,7 @@
 """Live settings endpoints for the shared STT service.
 
-``GET``/``PATCH /settings`` + ``POST /settings/save`` (blue-hud's
-settings panel, straight onto this service). The service is SHARED by
+``GET``/``PATCH /settings`` + ``POST /settings/save`` (a settings
+panel drives them straight onto this service). The service is SHARED by
 every env: a PATCH changes every env's next ``/stream`` connection,
 and save writes the shared config.yaml. Only ``/stream`` reads these
 keys — the batch ``/transcribe`` path (takes) uses a disjoint set
@@ -126,7 +126,7 @@ def validate_patch(body) -> "tuple[dict, dict]":
 
 @router.get("/settings")
 def get_settings(request: Request):
-    """``{effective, persisted, shared}`` — the live HUD stream
+    """``{effective, persisted, shared}`` — the live stream
     settings vs the ``stt.*`` values last loaded from config.yaml."""
     return settings_payload(request.app.state)
 
@@ -139,7 +139,7 @@ def patch_settings(request: Request, body=Body(default=None)):
     word_timestamps}}`` — validated all-or-nothing (422). Speaker
     changes apply on the next classified utterance (mid-stream);
     stream changes apply to the next ``/stream`` connection (the voice
-    server reconnects its HUD stream after a PATCH). Ephemeral until
+    server reconnects its stream after a PATCH). Ephemeral until
     ``POST /settings/save``; global across envs."""
     state = request.app.state
     speaker, stream = validate_patch(body)

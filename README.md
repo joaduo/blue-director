@@ -5,12 +5,12 @@ agents. A local FastAPI voice server records the Mac microphone, the
 shared STT service transcribes it on-device (MLX Whisper), and the
 secretary server runs the conversation on a coding-agent backend (Devin
 or Claude ACP), speaking the reply back with `say` or rendering it in
-the web client, HUD, or Android app.
+the web client or Android app.
 
 ```
 [mac mic] -> voice server -> shared STT service -> secretary server
                                                       |  event bus
-              blueclient / blue-hud / blue-smart <----+
+              blueclient / blue-smart <---------------+
                                                       v
                           secagent + worker sidecars -> agent sessions
                           (dedicated OS users or Docker containers)
@@ -67,7 +67,7 @@ cd blueclient && npm install && npm run dev    # web client :5177
 
 - `bluedirector/` — secretary server + `voice/` subpackage
 - `blue-agent/` — sidecar broker hosting agent CLI sessions
-- `blueclient/`, `blue-hud/`, `blue-smart/`, `blue-sms/`,
+- `blueclient/`, `blue-smart/`, `blue-sms/`,
   `blue-telegram/` — clients
 - `bsec/` — agent-user + project + docker/gitserver/sms/telegram CLI
 - `port-keeper/` — port/token registry (shared infrastructure)

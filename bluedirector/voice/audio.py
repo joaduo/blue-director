@@ -44,8 +44,8 @@ class PortAudio:
         Pa_Terminate + Pa_Initialize is the only way to drop the stale
         object references that make Pa_OpenStream fail with 'bad
         object' errors. Requires no open streams: skipped while the
-        input stream is open (a take or stream listeners like the
-        HUD); the speaker's stream is closed here (it reopens lazily
+        input stream is open (a take or stream listeners); the
+        speaker's stream is closed here (it reopens lazily
         on the next playback attempt).
         """
         with self.lock:

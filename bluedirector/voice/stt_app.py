@@ -73,7 +73,7 @@ async def lifespan(app: FastAPI):
     app.state.speaker_verifier = speaker_verifier
     app.state.stream_cfg = StreamConfig(stt)
     #: The ``stt.*`` settings as last loaded/saved from config.yaml —
-    #: ``GET /settings`` reports them so the HUD can show dirty state.
+    #: ``GET /settings`` reports them so clients can show dirty state.
     app.state.settings_persisted = stt_settings.persisted_settings(stt)
     #: Test seam — a callable (StreamConfig) -> vad fn injected per
     #: stream; None = the real silero VADIterator.
@@ -143,7 +143,7 @@ def create_stt_app() -> FastAPI:
         codec: Optional[str] = None,
     ):
         """Continuous transcription of a client audio stream —
-        EXPERIMENTAL: clients (blue-hud, test-stt) connect here
+        EXPERIMENTAL: clients (e.g. test-stt) connect here
         directly; the code stays separable and the endpoint may go
         away again. Binary frames are audio; the server answers JSON
         events: ``ready``, ``start`` (utterance opened),

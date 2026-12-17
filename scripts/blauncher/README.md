@@ -2,7 +2,7 @@
 
 The Python port of `scripts/run_blue_director.sh`: boots the
 bluedirector stack (voice server, director, blue-agent sidecars, vite
-client, optional BlueHUD, telegram/sms clients) into the windows of a
+client, telegram/sms clients) into the windows of a
 `bluebutton[-ENV]` session and runs its service ops.
 
 ```sh
@@ -30,7 +30,7 @@ echo `bsec android|gitserver status` verbatim.
   hands off to `blauncherlib.cli`.
 - `blauncherlib/`: the implementation, split like `scripts/bdocker/` —
   `state.py` (LauncherState + subprocess plumbing), `services.py` (the
-  14-row service table + env_services resolution), `sessions.py` (the
+  13-row service table + env_services resolution), `sessions.py` (the
   screen_stack shim client + window mechanics), `docker.py`,
   `keeper.py` (port-keeper/gitserver + identity minting), `builders.py`
   (the per-service window command strings), `ops.py` (the -s/-b/-r/-k

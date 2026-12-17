@@ -98,11 +98,11 @@ stt:
   #                          # default = pad_ms ÷ 5; blends the two
   #                          # kept silence edges, 0 = hard cut
   # WS /stream (continuous transcription — clients connect DIRECTLY
-  # to the shared service, e.g. blue-hud on ?codec=opus) — SERVICE
-  # side, read by the shared service like the vad_filter_* keys.
-  # UI-MANAGED: the stream_* and speaker_* keys below are live-editable
-  # from blue-hud's settings panel (GET/PATCH /settings on the STT
-  # service directly — global across envs); its Save rewrites this
+  # to the shared service on ?codec=opus) — SERVICE side, read by the
+  # shared service like the vad_filter_* keys.
+  # API-MANAGED: the stream_* and speaker_* keys below are
+  # live-editable through GET/PATCH /settings on the STT service
+  # directly (global across envs); POST /settings/save rewrites this
   # file via yaml.safe_dump, touching only these keys but dropping
   # comments.
   # stream_threshold: 0.5        # silero speech-probability cutoff
@@ -135,7 +135,7 @@ stt:
   #                          # tune per mic/channel; the raw score is
   #                          # always in the annotation for tuning
   # speaker_enabled: true    # off = no speaker annotations while
-  #                          # keeping speaker_ref (the HUD panel's
+  #                          # keeping speaker_ref (the /settings
   #                          # Speaker toggle)
 
 tts:

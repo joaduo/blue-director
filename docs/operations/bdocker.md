@@ -71,7 +71,6 @@ decide now).
 | workers | docker | env | `blue-agent-<user>` | `dk` |
 | voice server | host (audio devices) | env | `voice-server` | `vo` |
 | web client | host | env | `blue-web-client` | `web` |
-| BlueHUD (optional) | host | env | `blue-hud` | `hud` |
 | tailnet publish (optional) | host | env | — | `tail` |
 
 The table lives in `scripts/bdocker/bdockerlib/services.py`. Lookup, group
@@ -120,10 +119,7 @@ and port, and voice servers are never shared between envs.
   on `PATH` (under the bdocker state dir), so `bsec` and the host launcher
   register and resolve against the shared keeper daemon even when the
   operator's own `pkeeper` is a full CLI that would prefer a local registry
-  file. The operator-facing `pkeeper` installation is never modified. Fixed
-  envs reserve the `blue-hud` record even when the optional HUD is not in
-  the default up set, so an explicit `-s hud` always receives its keeper
-  port.
+  file. The operator-facing `pkeeper` installation is never modified.
 
 ## Configuration
 
@@ -145,7 +141,6 @@ agent:
 bdocker:
   voice: auto                  # auto (macOS + reachable STT) | true | false
   web: true
-  hud: false
   sms: false
 ```
 
@@ -169,7 +164,7 @@ env_services: [sec, dr, dk, vo, web, tail, sms, and, tg, stt]
   shared adb-reverse supervisor comes up when the env declares `and` —
   but env teardown stays shared-safe: `-k env` / `-r env` never stop them
   (`-k and`, `-k shared`, `-k all` still do).
-- Explicit CLI tokens resolve on top: `bdocker -e dev -s env,hud`.
+- Explicit CLI tokens resolve on top: `bdocker -e dev -s env,sms`.
 - Selected services keep their hard prerequisite gates and **abort** with
   a clear reason instead of being silently dropped: `dr`/`sec`/`dk` need
   `runtime: docker` on the matching `agent.*` entries, `and` needs `adb`
@@ -180,7 +175,7 @@ env_services: [sec, dr, dk, vo, web, tail, sms, and, tg, stt]
   placement/opt-ins separately — and docker runtime placement still comes
   from `agent.*.runtime`.
 - Absent → the built-in env set (`sidecar secagent director workers
-  smsclient telegram voice client hud tail`).
+  smsclient telegram voice client tail`).
 
 The default home is `~/.local/share/blue-secretary/<env>`. The dockerized
 secagent's provisioning needs `agent.secretary.user.repo` even when the home
@@ -280,7 +275,7 @@ never carry secrets. Full reference:
   - `-k all` also stops shared infrastructure, but only what this user
     owns.
   - `-b dr|sec|dk` runs `bsec docker build` followed by `up --build`.
-  - `-b web|hud` builds the bundle.
+  - `-b web` builds the bundle.
   - `-b git|sms` rebuilds the shared images.
 - **`logs [LIST]`:** runs `docker logs --tail N [-f]` for containers. For
   host windows it prints an attach hint (`bdocker -e ENV -x`).

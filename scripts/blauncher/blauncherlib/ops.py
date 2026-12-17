@@ -545,9 +545,6 @@ class OpsMixin:
                 return self.restart_service(
                     "client", self.build_cmd_client_preview())
             return self.svc_start("client", self.build_cmd_client_preview())
-        if key == "hud":
-            print("hud: pnpm install")
-            return self.hud_install_deps()
         if key == "docker":
             self.docker_up_build = 1
             return self.docker_svc_op("restart")
@@ -564,8 +561,8 @@ class OpsMixin:
 
     # Does the service take part in this stack? Group-driven restarts
     # only touch participating services — a restart never boots an
-    # optional service the stack never had (hud, an unconfigured docker
-    # runtime).
+    # optional service the stack never had (an opt-in client, an
+    # unconfigured docker runtime).
     def svc_participates(self, key):
         if self.svc_scope(key) == "shared":
             return True
@@ -582,13 +579,11 @@ class OpsMixin:
             return True
         if self.svc_field(key, "build"):
             return False
-        # The standard boot set always participates; hud is opt-in
-        # only. Telegram participates only while it can actually run —
+        # The standard boot set always participates. Telegram
+        # participates only while it can actually run —
         # a tokenless env's `-r env`/`-s env` must not boot a bot-less
         # window. Same for the SMS client — an env that never opted in
         # has no <env>.sms-client.yaml.
-        if key == "hud":
-            return False
         if key == "telegram":
             return self.telegram_configured()
         if key == "smsclient":
@@ -638,7 +633,7 @@ class OpsMixin:
                     and "all" not in self.ops_restart_groups):
                 continue
             # Group-derived members only restart when already in the
-            # stack — `-r env` never boots an opt-in service (hud) the
+            # stack — `-r env` never boots an opt-in service the
             # stack lacks.
             if row.key not in self.ops_restart_keys \
                     and not self.svc_participates(row.key):
@@ -672,7 +667,7 @@ class OpsMixin:
             elif svc in ("sidecar", "voice", "stt", "telegram",
                          "smsclient"):
                 needs_ident = True
-            # client|hud|pkeeper|gitserver|android need nothing
+            # client|pkeeper|gitserver|android need nothing
         # A dockerized host service only needs bring-up when its
         # container is the target (env/all tokens — unreachable on the
         # expanded list, kept for parity).
@@ -754,16 +749,14 @@ class OpsMixin:
         for svc in wants:
             if svc in ("voice", "agent"):
                 # ffmpeg: uploaded-take decode lives on the director
-                # now; the voice satellite still decodes HUD/local
-                # blobs through the same Transcriber path.
+                # now; the voice satellite still decodes local blobs
+                # through the same Transcriber path.
                 needed |= {"uv", "ffmpeg"}
             elif svc in ("sidecar", "secagent", "stt", "pkeeper",
                          "telegram", "smsclient"):
                 needed.add("uv")
             elif svc == "client":
                 needed.add("npm")
-            elif svc == "hud":
-                needed.add("pnpm")
             elif svc == "docker":
                 needed.add("docker")
             elif svc in ("env", "shared", "all"):
@@ -798,10 +791,6 @@ class OpsMixin:
                 print(f"  {line}", file=sys.stderr)
         return 0
 
-    def hud_install_deps(self):
-        return self.run(["pnpm", "install"],
-                        cwd=f"{self.root}/blue-hud").returncode
-
     # First launch only: uv run self-syncs the python envs; the web
     # windows need node_modules once. -b covers the forced installs.
     def ensure_installed(self, wants):
@@ -809,7 +798,3 @@ class OpsMixin:
             if not os.path.isdir(f"{self.root}/blueclient/node_modules"):
                 print("blueclient deps — npm install")
                 self.client_install_deps()
-        if "hud" in wants:
-            if not os.path.isdir(f"{self.root}/blue-hud/node_modules"):
-                print("blue-hud deps — pnpm install")
-                self.hud_install_deps()

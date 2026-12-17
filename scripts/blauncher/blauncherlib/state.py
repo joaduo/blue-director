@@ -54,7 +54,6 @@ class LauncherState:
     sidecar_port: int = 8767
     secagent_port: int = 8771
     client_port: int = 5177
-    hud_port: int = 5178
     stt_port: int = 8773
     sms_port: int = 8791
     pkeeper_port: int = 0
@@ -72,7 +71,6 @@ class LauncherState:
     run_sidecar: int = 1
     run_secagent: int = 1
     run_client: int = 1
-    run_hud: int = 0
     run_stt: int = 1
     run_android: int = 0
     run_git: int = 0

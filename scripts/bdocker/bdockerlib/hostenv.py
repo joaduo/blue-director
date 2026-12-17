@@ -30,7 +30,7 @@ from .services import BY_KEY
 # record and the shared ``stt-server`` join separately (the sidecar
 # rides the *dev* record when launches share a checkout's blue-agent).
 ENV_ROLES = ("voice-server", "blue-director", "blue-agent-secretary",
-             "blue-web-client", "blue-hud", "blue-sms-client")
+             "blue-web-client", "blue-sms-client")
 
 # Shared sidecar = the dev env's 'blue-agent' record (bdirector's rule:
 # whichever env launched it first).

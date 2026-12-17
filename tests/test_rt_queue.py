@@ -1,5 +1,5 @@
 """Unit tests for DropOldestQueue — the bounded drop-oldest pipe the
-real-time audio paths (HUD client queue, STT /stream intake) share.
+real-time audio paths (client queues, STT /stream intake) share.
 
 Run: uv run python -m unittest tests.test_rt_queue -v
 """

@@ -115,7 +115,7 @@ class LaunchMixin:
         elif key == "sidecar" and self.sidecar_mode == "shared":
             session, title = self.shared_session, "serve"
         elif key in ("voice", "agent", "sidecar", "secagent", "client",
-                     "hud", "telegram", "smsclient"):
+                     "telegram", "smsclient"):
             session, title = self.session, self.svc_title(key)
         else:
             # tail, docker — no single follow target.
@@ -167,7 +167,7 @@ class LaunchMixin:
     def shell_map_text(self):
         parts = ["0=shell"]
         for svc in ("voice", "agent", "sidecar", "secagent", "client",
-                    "hud", "smsclient"):
+                    "smsclient"):
             p = self.ports_file_get(svc)
             if p:
                 parts.append(f"{svc}:{p}")
@@ -222,7 +222,7 @@ class LaunchMixin:
         if not self.env_services_resolved:
             return
         self.run_voice = self.run_agent = self.run_sidecar = 0
-        self.run_secagent = self.run_client = self.run_hud = self.run_stt = 0
+        self.run_secagent = self.run_client = self.run_stt = 0
         for key in self.env_services_resolved:
             if key == "voice":
                 self.run_voice = 1
@@ -234,8 +234,6 @@ class LaunchMixin:
                 self.run_secagent = 1
             elif key == "client":
                 self.run_client = 1
-            elif key == "hud":
-                self.run_hud = 1
             elif key == "stt":
                 self.run_stt = 1
             elif key == "gitserver":
@@ -282,8 +280,6 @@ class LaunchMixin:
             enabled.append(("secagent", self.secagent_port))
         if self.run_client == 1:
             enabled.append(("client", self.client_port))
-        if self.run_hud == 1:
-            enabled.append(("hud", self.hud_port))
         check_ports = [str(p) for _, p in enabled]
         if self.run_sidecar == 1 and self.sidecar_mode == "shared":
             check_ports.append(str(self.sidecar_port))

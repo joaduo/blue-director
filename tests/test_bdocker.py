@@ -227,7 +227,7 @@ class TestServices(unittest.TestCase):
             ("agent", "director"), ("blue-director", "director"),
             ("dk", "workers"), ("worker", "workers"),
             ("vo", "voice"), ("voice-server", "voice"), ("web", "client"),
-            ("blue-web-client", "client"), ("hud", "hud"),
+            ("blue-web-client", "client"),
             ("tail", "tail"), ("tailscale", "tail"),
             ("wk", "sidecar"), ("sidecar", "sidecar"),
             ("blue-agent", "sidecar"),
@@ -235,7 +235,7 @@ class TestServices(unittest.TestCase):
             self.assertEqual(services.lookup(tok), key, tok)
 
     def test_lookup_rejects_removed_spellings(self):
-        for tok in ("docker", "docker-agents",
+        for tok in ("docker", "docker-agents", "hud", "blue-hud",
                     "smsgateway", "blue-sms-gateway", "blue-agent-personal"):
             with self.assertRaises(services.ServiceError, msg=tok):
                 services.lookup(tok)
@@ -250,7 +250,7 @@ class TestServices(unittest.TestCase):
         self.assertEqual(services.expand(["env"])[0],
                          ["sidecar", "secagent", "director", "workers",
                           "smsclient", "telegram", "voice", "client",
-                          "hud", "tail"])
+                          "tail"])
         self.assertEqual(services.expand(["shared"])[0],
                          ["pkeeper", "stt", "gitserver", "android"])
         self.assertEqual(len(services.expand(["all"])[0]), len(services.SERVICES))
@@ -749,22 +749,22 @@ class TestLifecycle(TmpHome):
         on = make_stack(self, runner=runner, cfg=docker_first_cfg(self.home, sms=True))
         self.assertIn("smsclient", on.default_keys())
 
-    def test_explicit_hud_uses_keeper_port(self):
+    def test_explicit_voice_uses_keeper_port(self):
         runner = docker_runner(states={"blue-gitserver": "running"})
         keeper = FakeKeeper(records={
             ("dev", "voice-server"): 8020, ("dev", "blue-director"): 8021,
             ("dev", "blue-web-client"): 8022, ("dev", "blue-agent-secretary"): 8024,
-            ("dev", "blue-hud"): 8028, ("shared", "stt-server"): 8010,
+            ("shared", "stt-server"): 8010,
         })
         stack = make_stack(self, runner=runner, keeper=keeper)
-        self.assertNotIn("hud", stack.default_keys())
+        self.assertNotIn("voice", stack.default_keys())
         with redirect_stdout(io.StringIO()):
-            self.assertEqual(stack.start(["hud"]), 0)
+            self.assertEqual(stack.start(["voice"]), 0)
         leg = [c for c in mutating(runner) if is_legacy(c, "-s")]
         self.assertEqual(len(leg), 1)
-        self.assertEqual(leg[0][-2:], ["-s", "hud"])
-        self.assertIn("hud=8028", leg[0][leg[0].index("-p") + 1])
-        self.assertIn(("dev", "blue-hud"), keeper.registered)
+        self.assertEqual(leg[0][-2:], ["-s", "vo"])
+        self.assertIn("vo=8020", leg[0][leg[0].index("-p") + 1])
+        self.assertIn(("dev", "voice-server"), keeper.registered)
 
     def test_voice_with_shared_stt(self):
         runner = docker_runner(states={"blue-gitserver": "running"})
@@ -1000,8 +1000,8 @@ class TestEnvServices(TmpHome):
         self.assertEqual(stack.expand(["env"])[0], ["voice", "client"])
         self.assertEqual(stack.select(["env"]), ["voice", "client"])
         # Explicit tokens still resolve on top of the configured set.
-        self.assertEqual(stack.select(["env", "hud"]),
-                         ["voice", "client", "hud"])
+        self.assertEqual(stack.select(["env", "tail"]),
+                         ["voice", "client", "tail"])
 
     def test_env_services_replaces_the_bare_launch_set(self):
         stack = make_stack(self, cfg=env_services_cfg(self.home, ["web"]))

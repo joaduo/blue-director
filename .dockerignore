@@ -10,9 +10,6 @@
 blueclient/node_modules/
 blueclient/dist/
 blueclient/tsconfig.tsbuildinfo
-blue-hud/node_modules/
-blue-hud/dist/
-blue-hud/tsconfig.tsbuildinfo
 .plans/
 .plans-history/
 temp/

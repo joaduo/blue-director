@@ -16,7 +16,7 @@ DOCKER_FIRST_TEMPLATE = """\
 # {env} — Docker-first Blue Director environment (seeded by bdocker;
 # never overwritten — edit freely). The director, the secretary's own
 # sidecar (secagent) and runtime: docker workers run in containers;
-# the voice server, STT, web client, HUD and Port Keeper stay on the
+# the voice server, STT, web client and Port Keeper stay on the
 # host. Full schema: docs/agent_config.example.yaml.
 agent:
   sessions:
@@ -38,7 +38,6 @@ agent:
 bdocker:
   voice: auto                  # auto (macOS + reachable STT) | true | false
   web: true                    # host vite client
-  hud: false                   # host BlueHUD
   sms: false                   # the env's Blue SMS Client container
   telegram: false              # the env's Blue Telegram Client container
 # env_services: [sec, dr, dk, vo, web]   # optional: replaces the `env`
@@ -79,7 +78,7 @@ device: null                # mic name; null = system default
 recordings_dir: .storage/recordings  # home-relative, or absolute
 """
 
-BDOCKER_DEFAULTS = {"voice": "auto", "web": True, "hud": False,
+BDOCKER_DEFAULTS = {"voice": "auto", "web": True,
                     "sms": False, "telegram": False}
 
 DS_DEFAULTS = {"inner_users": "single", "git": "gitserver",

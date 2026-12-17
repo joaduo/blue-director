@@ -77,7 +77,7 @@ agent:
     projects_paths: []
 
 # The env's own service set (replaces the built-in \`env\` group): no
-# voice satellite, no HUD, no docker runtimes — the sandbox runs the
+# voice satellite, no docker runtimes — the sandbox runs the
 # director, its private blue-agent worker, the secagent (echo), and
 # the vite web client.
 env_services: [sec, dr, wk, web]
@@ -91,7 +91,6 @@ pins=(
   "$DS_ENV blue-agent 8767"
   "$DS_ENV blue-agent-secretary 8771"
   "$DS_ENV blue-web-client 5177"
-  "$DS_ENV blue-hud 5178"
   "$DS_ENV blue-sms-client 8791"
   "shared stt-server 8773"
 )

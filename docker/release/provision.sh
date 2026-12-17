@@ -120,7 +120,7 @@ agent:
     - {name: GITHUB_TOKEN, target: blue-director}
     - {name: GH_TOKEN, target: blue-agent-secretary}
 
-# The env's own service set: no voice satellite, no HUD — the director,
+# The env's own service set: no voice satellite — the director,
 # its private blue-agent worker sidecar, the secagent and the web client.
 env_services: [sec, dr, wk, web]
 YAML
@@ -133,7 +133,6 @@ pins=(
   "$ENV_NAME blue-agent 8767"
   "$ENV_NAME blue-agent-secretary 8771"
   "$ENV_NAME blue-web-client 5177"
-  "$ENV_NAME blue-hud 5178"
   "$ENV_NAME blue-sms-client 8791"
   "shared stt-server 8773"
 )

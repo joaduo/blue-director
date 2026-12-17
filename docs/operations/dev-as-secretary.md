@@ -23,7 +23,7 @@ Workers who need their own throwaway stack (one per worktree) use
 | Code (own clone) | `/Users/secretary/src/blue-secretary-dev` — `origin` = `/Users/myuser/projects/blue-secretary` (the agents' checkout, group `blueagents`) |
 | Secretary home | `/Users/secretary/projects/dev` (`<user>/projects/<env>`, like beta) |
 | Configs / secrets | `~secretary/.config/blue-secretary/dev.config.yaml`, `dev.agent_config.yaml`, `local.env` |
-| Ports (Port Keeper) | `blue-secretary/dev/*`: voice 8020, director 8021, web client 8022, sidecar 8023, secagent 8024, blue-hud (opt-in — `bdirector -dev -s hud`) · `blue-secretary/shared/stt-server` 8010 |
+| Ports (Port Keeper) | `blue-secretary/dev/*`: voice 8020, director 8021, web client 8022, sidecar 8023, secagent 8024 · `blue-secretary/shared/stt-server` 8010 |
 
 The old per-env home `/Users/secretary-dev/projects/dev` (one unix user
 per env) is superseded. It held no memory and only two test plans, so
@@ -45,8 +45,6 @@ configs (`bsec init --env dev --single-user`).
 
 ```sh
 bdirector -dev            # start (reuses shared services that answer)
-bdirector -dev -s hud     # also start the opt-in BlueHUD window
-                          # (pnpm dev on the dev/blue-hud keeper port)
 bdirector -dev -S         # status
 bdirector -dev -k env     # stop — only secretary's own session/processes
 ```

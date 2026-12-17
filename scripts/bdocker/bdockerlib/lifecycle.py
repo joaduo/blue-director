@@ -10,7 +10,7 @@ Composition, not duplication:
   SMS and Telegram clients → ``bsec smsclient|telegram up|down --env``
   (each its own per-env compose project — ``bsec docker up`` does not
   manage them).
-- Host services (voice, web client, HUD, and — only when this user may
+- Host services (voice, web client, and — only when this user may
   own them — STT and Port Keeper) → the host window launcher
   (``scripts/blauncher``, the ``legacy_*`` helpers below) with an
   explicit service list. It is
@@ -145,8 +145,7 @@ class Stack:
         if self.spec.kind == "ephemeral":
             p.update(self.spec.ports)
         else:
-            roles = [*ENV_ROLES, "blue-hud"]
-            for role in roles:
+            for role in ENV_ROLES:
                 if self.read_only:
                     port = self.keeper.resolve(self.spec.name, role)
                     if port:
@@ -234,8 +233,6 @@ class Stack:
             return config.voice_wanted(self.bopts, self.stt_available())
         if key == "client":
             return bool(self.bopts.get("web", True))
-        if key == "hud":
-            return bool(self.bopts.get("hud"))
         if key == "tail":
             return bool(self.opts.ts_port) and platform.system() != "Linux"
         return False
@@ -898,7 +895,7 @@ class Stack:
                 if rc == 0:
                     envs.record_up(self.spec, echo=self.opts.echo,
                                    ts_port=self.opts.ts_port)
-        buildable = [k for k in host_env if k in ("client", "hud")]
+        buildable = [k for k in host_env if k in ("client",)]
         for k in host_env:
             if k not in buildable:
                 say(f"{k}: nothing to build (host service)")

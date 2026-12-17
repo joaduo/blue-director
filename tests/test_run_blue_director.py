@@ -57,7 +57,6 @@ class TestServiceTable(unittest.TestCase):
             ("blue-agent-secretary", "secagent"),
             ("client", "client"), ("web", "client"),
             ("blue-web-client", "client"),
-            ("hud", "hud"), ("blue-hud", "hud"),
             ("docker", "docker"), ("dk", "docker"),
             ("docker-agents", "docker"),
             ("stt", "stt"), ("stt-server", "stt"),
@@ -77,7 +76,10 @@ class TestServiceTable(unittest.TestCase):
             self.assertEqual(l.svc_lookup(tok), key, tok)
 
     def test_lookup_unknown(self):
-        self.assertEqual(launcher().svc_lookup("nosvc"), "")
+        l = launcher()
+        self.assertEqual(l.svc_lookup("nosvc"), "")
+        self.assertEqual(l.svc_lookup("hud"), "")      # removed service
+        self.assertEqual(l.svc_lookup("blue-hud"), "")
 
     def test_port_and_scope(self):
         l = launcher()
@@ -102,14 +104,14 @@ class TestGroupExpansion(unittest.TestCase):
         l = launcher()
         self.assertEqual(
             l.svc_group("env"),
-            ["sidecar", "secagent", "agent", "voice", "client", "hud",
+            ["sidecar", "secagent", "agent", "voice", "client",
              "docker", "smsclient", "telegram"])
 
     def test_env_group_shared_sidecar(self):
         l = launcher(sidecar_mode="shared")
         self.assertEqual(
             l.svc_group("env"),
-            ["secagent", "agent", "voice", "client", "hud", "docker",
+            ["secagent", "agent", "voice", "client", "docker",
              "smsclient", "telegram"])
         self.assertEqual(
             l.svc_group("shared"),
@@ -303,9 +305,9 @@ class TestCliParse(unittest.TestCase):
         return l
 
     def test_ops_lists(self):
-        l = self.parse(["-k", "web,vo", "-s", "hud", "-r", "env"])
+        l = self.parse(["-k", "web,vo", "-s", "sms", "-r", "env"])
         self.assertEqual(l.ops_kill_keys, ["client", "voice"])
-        self.assertEqual(l.ops_start_keys, ["hud"])
+        self.assertEqual(l.ops_start_keys, ["smsclient"])
         self.assertEqual(l.ops_restart_groups, ["env"])
         self.assertTrue(l.ops_any())
 
@@ -505,11 +507,12 @@ class TestDispatchOrder(unittest.TestCase):
     def test_restart_group_gating(self):
         """Group-derived members restart only when participating."""
         l = self.launch(env_state="down")
-        l.ops_restart = ["pkeeper", "hud", "voice", "docker"]
+        l.ops_restart = ["pkeeper", "smsclient", "voice", "docker"]
         l.ops_restart_keys = ["voice"]   # only voice was explicit
         l.run_restart_ops()
-        # pkeeper: shared always participates; voice: explicit; hud: opt-in
-        # and down → skipped; docker: build column → skipped when down.
+        # pkeeper: shared always participates; voice: explicit;
+        # smsclient: opt-in, unconfigured and down → skipped; docker:
+        # build column → skipped when down.
         self.assertEqual(l.calls,
                          [("restart", "pkeeper"), ("restart", "voice")])
 
@@ -532,9 +535,9 @@ class TestDispatchOrder(unittest.TestCase):
 
     def test_restart_participating(self):
         l = self.launch(env_state="shell")  # a stopped service still participates
-        l.ops_restart = ["hud"]
+        l.ops_restart = ["smsclient"]
         l.run_restart_ops()
-        self.assertEqual(l.calls, [("restart", "hud")])
+        self.assertEqual(l.calls, [("restart", "smsclient")])
 
     def test_restart_telegram_needs_token(self):
         l = self.launch(env_state="down")
@@ -1108,7 +1111,7 @@ def _bash_source():
     return None
 
 
-BUILDER_NAMES = ["voice", "agent", "sidecar", "secagent", "client", "hud",
+BUILDER_NAMES = ["voice", "agent", "sidecar", "secagent", "client",
                  "client_preview", "shared_sidecar", "shared_stt",
                  "telegram", "smsclient"]
 
@@ -1168,7 +1171,6 @@ def _python_builders(state):
     l.sidecar_port = int(state["SIDECAR_PORT"])
     l.secagent_port = int(state["SECAGENT_PORT"])
     l.client_port = int(state["CLIENT_PORT"])
-    l.hud_port = int(state["HUD_PORT"])
     l.stt_port = int(state["STT_PORT"])
     l.sms_port = int(state["SMS_PORT"])
     l.run_stt = int(state["RUN_STT"])
@@ -1236,7 +1238,7 @@ class TestBuilderParity(unittest.TestCase):
             "SIDECAR_DIR": self.sidecar,
             "PKEEPER_PORT": 3000,
             "VOICE_PORT": 8765, "AGENT_PORT": 8766, "SIDECAR_PORT": 8767,
-            "SECAGENT_PORT": 8771, "CLIENT_PORT": 5177, "HUD_PORT": 5178,
+            "SECAGENT_PORT": 8771, "CLIENT_PORT": 5177,
             "STT_PORT": 8773, "SMS_PORT": 8791,
             "RUN_STT": 1, "RELOAD": 0, "ECHO": 0,
             "SIDECAR_MODE": "private",
@@ -1307,7 +1309,7 @@ class TestBuilderParity(unittest.TestCase):
     def test_custom_ports(self):
         self.check("ports", self.state(
             VOICE_PORT=9765, AGENT_PORT=9766, SIDECAR_PORT=9767,
-            SECAGENT_PORT=9771, CLIENT_PORT=6177, HUD_PORT=6178,
+            SECAGENT_PORT=9771, CLIENT_PORT=6177,
             STT_PORT=9773, SMS_PORT=9791, PKEEPER_PORT=3001))
 
     def test_shared_sidecar(self):

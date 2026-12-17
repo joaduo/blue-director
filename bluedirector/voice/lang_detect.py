@@ -1,7 +1,7 @@
 """Reply language detection — lingua-py, one ISO 639-1 code per
 reply text. The director runs it once per reply and stamps ``lang``
 on the reply's bus events (``agent_message``/``message_end``) so
-every client — Android, web, HUD — can pick the right TTS
+every client — Android, web — can pick the right TTS
 voice/locale; the voice pipeline reads it back for its own local
 rendering.
 

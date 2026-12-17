@@ -48,14 +48,14 @@ summarized in `docs/project-features/docker-runtime.md`.
   subset for docker-multi. It runs
   one `screen` (or daemon-supervisor) session per env, one window per service:
   voice `vo`, director `dr`, worker sidecar `wk`, secagent `sec`, web
-  `web`, opt-in `hud`, docker `dk`, plus shared `stt`, `pk`, `git`,
+  `web`, docker `dk`, plus shared `stt`, `pk`, `git`,
   `sms`. The service vocabulary derives from the canonical
   `bdockerlib.services` table — one `SVC_TABLE` view drives
   `-s/-b/-r/-k/-S` ops, group expansion (`env`/`shared`/`all`) and
   dispatch order.
 - Ports come from Port Keeper (`blue-secretary/<env>/<role>`) —
   mandatory, no fallback table. For host envs `bdocker` resolves them
-  itself and passes `-p vo=…,dr=…,wk=…,sec=…,web=…,stt=…,hud=…,sms=…`
+  itself and passes `-p vo=…,dr=…,wk=…,sec=…,web=…,stt=…,sms=…`
   plus `--home` + the launch-profile dirs (the keeper `groups:` launch
   metadata `bdirector` eval'd) to the launcher.
 - `-k env` is whole-session teardown; single-service stops leave the

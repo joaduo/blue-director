@@ -3,7 +3,7 @@
 > **Purpose/ownership** — canonical contract for bus event ids, kinds,
 > turn sources, speaker assignment, message directives, per-client
 > focus and catch-up. Audience: anyone writing or debugging a bus
-> client (web, mobile, voice, HUD). Does not own: feature-level
+> client (web, mobile, voice). Does not own: feature-level
 > capability summaries (`docs/project-features/*.md`), endpoint behavior
 > outside the bus contract (`docs/reference/agent-usage-guide.md`).
 

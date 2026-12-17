@@ -37,7 +37,7 @@ USAGE_TEXT = """
                             Per-service port assignment — keys or aliases:
                             vo voice (8765) · dr director (8766) · wk
                             sidecar (8767) · sec secagent (8771) · web
-                            client (5177) · hud HUD (5178) · stt (8773) ·
+                            client (5177) · stt (8773) ·
                             sms SMS client (8791)
       --sidecar-dir DIR     blue-agent repo (default <repo>/blue-agent)
       --pkeeper-dir DIR     port-keeper repo (default <repo>/port-keeper)
@@ -66,7 +66,7 @@ USAGE_TEXT = """
                             stacks — the shim tracks the launching env)
 
   Service ops (LIST = keys/aliases/roles or env|shared|all; see the
-  service table: vo dr wk sec web hud dk stt pk git and sms tg tail — the
+  service table: vo dr wk sec web dk stt pk git and sms tg tail — the
   bdocker-canonical names director|workers also resolve):
 
   -s,  --start LIST         Start stopped services; no-op when running —
@@ -75,8 +75,8 @@ USAGE_TEXT = """
                             partial stack
   -b,  --build LIST         Per-service build step: web = npm install +
                             bundle build + relaunch in preview mode (the
-                            built bundle instead of `npm run dev`), hud =
-                            pnpm install, docker = image rebuild; other
+                            built bundle instead of `npm run dev`),
+                            docker = image rebuild; other
                             services report nothing to build
   -r,  --restart LIST       Restart running services in place — TERM →
                             grace → KILL the window process group,
@@ -194,7 +194,7 @@ class CliMixin:
             die("--attach|-x can't be combined with service ops "
                 "(-s/-b/-r/-k/-S)")
         ports = [self.voice_port, self.agent_port, self.sidecar_port,
-                 self.secagent_port, self.client_port, self.hud_port,
+                 self.secagent_port, self.client_port,
                  self.stt_port, self.sms_port]
         if self.ts_port:
             ports.append(self.ts_port)

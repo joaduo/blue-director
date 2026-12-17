@@ -36,7 +36,6 @@ Feature reference:
   worktrees, repo administration, agent sessions.
 - `docs/project-features/blueclient.md` — web client UI and frontend
   state.
-- `docs/project-features/blue-hud.md` — HUD transcript app.
 - `docs/project-features/blue-smart.md` — Android app.
 - `docs/project-features/blue-sms.md` — SMS Android app + SMS client.
 - `docs/project-features/blue-telegram.md` — Telegram bot client.
@@ -100,7 +99,6 @@ commands + config), `port-keeper/docs/port-keeper-api.md` (keeper API),
 | Mic, STT, silence gate, TTS, takes | `docs/project-features/voice-and-stt.md` | `docs/reference/stt-corpus.md` |
 | Dispatch, queues, worktrees, repo ops | `docs/project-features/agent-orchestration.md` | `docs/reference/devin-acp-second-user.md` |
 | Web client UI | `docs/project-features/blueclient.md` | `docs/reference/event-bus.md` |
-| HUD | `docs/project-features/blue-hud.md` | `docs/reference/event-bus.md` |
 | Android app | `docs/project-features/blue-smart.md` | `docs/reference/event-bus.md` |
 | SMS | `docs/project-features/blue-sms.md` | `blue-sms/README.md` |
 | Telegram | `docs/project-features/blue-telegram.md` | `blue-telegram/README.md` |

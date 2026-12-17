@@ -46,7 +46,6 @@ LEGACY_PORT_KEYS = {
     "blue-agent": "wk",
     "blue-agent-secretary": "sec",
     "blue-web-client": "web",
-    "blue-hud": "hud",
     "blue-sms-client": "sms",
     "stt-server": "stt",
 }

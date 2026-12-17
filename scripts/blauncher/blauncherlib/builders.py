@@ -118,17 +118,6 @@ class BuildersMixin:
             f"cd '{self.root}/blueclient' && {e} npm run build && "
             f"{e} npm run preview -- --port {self.client_port} --strictPort")
 
-    def build_cmd_hud(self):
-        return (
-            f"{WINMARK}'{self.win_marker(self.session, self.ports_dir, self.svc_title('hud'))}'; "
-            f"cd '{self.root}/blue-hud' && {self.win_pk_env} "
-            f"{self.win_repo_env} BLUEBUTTON_ENV='{self.env}' "
-            f"BLUEBUTTON_VOICE_PORT={self.voice_port} "
-            f"BLUEBUTTON_AGENT_PORT={self.agent_port} "
-            f"BLUE_WEB_CLIENT_ALLOW_HOST="
-            f"'{self.environ.get('BLUE_WEB_CLIENT_ALLOW_HOST', '')}' "
-            f"pnpm dev --port {self.hud_port} --strictPort")
-
     @staticmethod
     def build_cmd_docker_tail(name):
         return f"docker logs -f --tail 200 '{name}'"
@@ -299,8 +288,6 @@ class BuildersMixin:
             if self.client_preview == 1:
                 return self.build_cmd_client_preview()
             return self.build_cmd_client()
-        if key == "hud":
-            return self.build_cmd_hud()
         if key == "smsclient":
             return self.build_cmd_smsclient()
         if key == "telegram":

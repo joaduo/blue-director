@@ -46,7 +46,7 @@ onUnmounted(() => timer && clearInterval(timer))
         voiceOk === null
           ? 'checking'
           : voiceOk
-            ? 'up (local mic / TTS / HUD active)'
+            ? 'up (local mic / TTS active)'
             : 'off (optional — remote takes go to the director)'
       }`"
       class="h-2 w-2 rounded-full"

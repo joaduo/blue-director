@@ -23,7 +23,6 @@ and chained per project.
                                 or Docker containers via gitserver)     |
                                                                         |
  blueclient (vite :5177) -- text/voice chat, plans, agents, projects ----+
- blue-hud -- browser mic -> STT service WS /stream?codec=opus (direct)
  blue-smart (Android) -- takes + bus replies ----------------------------+
  blue-sms -- SMS app -> client container (adb-reverse localhost TCP/JSON + director bus)
  blue-telegram -- bot container (Telegram Bot API poll + director bus)
@@ -46,8 +45,8 @@ operations are linked to their canonical deep-dive docs.
   Contract: `docs/reference/event-bus.md`,
   `docs/reference/agent-usage-guide.md`.
 - **Voice + STT** — `docs/project-features/voice-and-stt.md`: mic
-  recording, shared whisper service, silence gate, VAD segmentation, HUD
-  stream, `say` TTS, barge-in, takes, voice REST.
+  recording, shared whisper service, silence gate, VAD segmentation,
+  WS /stream, `say` TTS, barge-in, takes, voice REST.
   Corpus format: `docs/reference/stt-corpus.md`.
 - **Agent orchestration** — `docs/project-features/agent-orchestration.md`:
   dispatch, branch modes, dirty/divergence gates, worktrees, plan
@@ -57,8 +56,6 @@ operations are linked to their canonical deep-dive docs.
 - **Web client** — `docs/project-features/blueclient.md`: chat, voice
   mode, drawers (conversations/plans/agents/projects/search), browser
   TTS, drafts.
-- **HUD** — `docs/project-features/blue-hud.md`: live rolling transcript
-  and STT stream tuning.
 - **Android** — `docs/project-features/blue-smart.md`: hands-free client,
   media controls, bus replies, dev variant + remote deploy.
 - **SMS** — `docs/project-features/blue-sms.md`: SMS Android

@@ -7,10 +7,10 @@ service, forwards transcripts to the secretary bus and speaks assigned
 replies. Remote-mic intake (browser/phone uploads) belongs to the
 **director** (`POST /transcribe` there; `bluedirector/take_intake.py`
 `TakeIntake` + `bluedirector/take_store.py`) — the voice server's own
-`/transcribe` only forwards to it. Continuous streaming (blue-hud,
-test-stt) talks **directly** to the STT service's `WS /stream` — the
-satellite carries no HUD machinery anymore. The stack runs fine without
-the satellite: takes still transcribe and dispatch; only the Mac
+`/transcribe` only forwards to it. Continuous streaming clients
+(test-stt) talk **directly** to the STT service's `WS /stream` — the
+satellite carries no streaming machinery of its own. The stack runs
+fine without it: takes still transcribe and dispatch; only the Mac
 speaker and the hardware button go quiet. All of it lives in the
 `bluedirector/voice/` subpackage. The satellite surface is split by
 responsibility: `server_runtime.py` (`VoiceRuntime` — the typed owner
@@ -101,8 +101,8 @@ service -> transcript -> secretary bus prompt -> reply chunks -> TTS
   report rides the response; disabled/failed backend = unfiltered
   passthrough.
 - `WS /stream` on the service is the continuous endpoint —
-  **experimental**: clients (blue-hud, test-stt) connect to it
-  DIRECTLY now (no voice-server hop, no `hud_transcript` bus relay —
+  **experimental**: clients (e.g. test-stt) connect to it
+  DIRECTLY now (no voice-server hop, no bus relay —
   the JSON events are the transcript stream); the code stays separable
   and the endpoint may go away again. Per-connection silero
   `VADIterator` (`stt.stream_*` keys), rolling partials, final per

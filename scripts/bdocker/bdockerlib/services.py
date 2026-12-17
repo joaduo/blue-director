@@ -17,7 +17,6 @@ status rows and health probes. Service-specific behaviour lives in the
     telegram   tg     docker   env     blue-telegram-client   - (optional)
     voice      vo     host     env     voice-server           /health
     client     web    host     env     blue-web-client        /
-    hud        hud    host     env     blue-hud               /
     tail       tailscale host  env     - (tailnet mounts)     - (optional)
 
 Rows are listed in dependency order; ``after`` makes the edges explicit
@@ -89,8 +88,6 @@ SERVICES: tuple[Service, ...] = (
             False, ("pkeeper", "stt", "director"), legacy="vo"),
     Service("client", "web", "host", "env", "blue-web-client", "/",
             False, ("director",), legacy="web"),
-    Service("hud", "hud", "host", "env", "blue-hud", "/",
-            True, ("director",), legacy="hud"),
     # Tailscale Serve publication — a control service like `docker`: the
     # mounts live in tailscaled, so ops forward to the host launcher's
     # `tail` key (-s publish / -r republish / -k unpublish / -S mounts).

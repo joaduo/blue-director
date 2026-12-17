@@ -79,7 +79,7 @@ class SpeakerVerifier:
         threshold: float,
         enabled: bool = True,
     ) -> None:
-        """Live reconfiguration (the HUD settings panel via
+        """Live reconfiguration (a settings panel via
         ``PATCH /settings``) — effective on the next ``classify``,
         i.e. mid-stream. A new ref re-resolves, drops the cached
         reference embedding, clears a prior backend failure (a ref

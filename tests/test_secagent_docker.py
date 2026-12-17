@@ -1046,7 +1046,7 @@ class LauncherMappingTest(unittest.TestCase):
                 'ENV=dev\n'
                 'SESSION=bluebutton-dev\n'
                 f'PORTS_DIR={tmp}/ports\n'
-                'HUD_PORT=8028\n'
+                'VOICE_PORT=8028\n'
                 'SCREEN_STACK_BACKEND_RESOLVED=daemon\n'
                 'svc_env_state() { echo down; }\n'
                 'svc_foreign_port() { return 1; }\n'
@@ -1056,9 +1056,9 @@ class LauncherMappingTest(unittest.TestCase):
                 'restart_wait_up() { return 0; }\n'
                 f'screen_stack_new_window() {{ printf "%s\\n" "$3" > "{tmp}/launched"; }}\n'
                 'mkdir -p "$PORTS_DIR"\n'
-                'hist="$(win_hist "$SESSION" "$PORTS_DIR" "$(svc_title hud)")"\n'
+                'hist="$(win_hist "$SESSION" "$PORTS_DIR" "$(svc_title voice)")"\n'
                 'printf "%s\\n" "cd /x && pnpm dev -- --port 8028 --strictPort" > "$hist"\n'
-                'svc_start hud >/dev/null\n'
+                'svc_start voice >/dev/null\n'
                 f'cat "{tmp}/launched"\n',
             )
         self.assertIn("--port 8028", out)
@@ -1072,7 +1072,7 @@ class LauncherMappingTest(unittest.TestCase):
                 'ENV=dev\n'
                 'SESSION=bluebutton-dev\n'
                 f'PORTS_DIR={tmp}/ports\n'
-                'HUD_PORT=8028\n'
+                'VOICE_PORT=8028\n'
                 'screen_stack_session_kind() { echo daemon; }\n'
                 'screen_stack_port_listeners() { echo 111; }\n'
                 'screen_stack_port_open() { return 0; }\n'
@@ -1083,9 +1083,9 @@ class LauncherMappingTest(unittest.TestCase):
                 f'screen_stack_new_window() {{ printf "%s\n" "$3" > "{tmp}/launched"; }}\n'
                 'mkdir -p "$PORTS_DIR"\n'
                 'printf "4242\n"' f' > "{tmp}/pidfile"\n'
-                'hist="$(win_hist "$SESSION" "$PORTS_DIR" "$(svc_title hud)")"\n'
+                'hist="$(win_hist "$SESSION" "$PORTS_DIR" "$(svc_title voice)")"\n'
                 'printf "%s\n" "cd /x && pnpm dev -- --port 5178 --strictPort" > "$hist"\n'
-                'restart_service hud >/dev/null\n'
+                'restart_service voice >/dev/null\n'
                 f'cat "{tmp}/launched"\n',
             )
         self.assertIn("--port 8028", out)

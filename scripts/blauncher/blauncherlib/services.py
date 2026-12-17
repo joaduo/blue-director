@@ -42,12 +42,12 @@ _SCOPE = {"sidecar": "sidecar"}
 _PORT_ATTR = {
     "pkeeper": "pkeeper_port", "stt": "stt_port", "sidecar": "sidecar_port",
     "secagent": "secagent_port", "director": "agent_port",
-    "voice": "voice_port", "client": "client_port", "hud": "hud_port",
+    "voice": "voice_port", "client": "client_port",
     "smsclient": "sms_port",
 }
 
 # -b dispatch column.
-_BUILD = {"client": "web", "hud": "hud", "workers": "docker"}
+_BUILD = {"client": "web", "workers": "docker"}
 
 # The host-window sms listener answers GET /health (the dockerized
 # client is compose-managed, no probe — the canonical row stays bare).
@@ -57,7 +57,7 @@ _HEALTH = {"smsclient": "/health", "workers": ""}
 
 # The launcher's row order — ops lists walk the table top-to-bottom.
 _ORDER = ("pkeeper", "stt", "sidecar", "secagent", "director", "voice",
-          "client", "hud", "workers", "tail", "gitserver", "android",
+          "client", "workers", "tail", "gitserver", "android",
           "smsclient", "telegram")
 
 _by_key = {s.key: s for s in _CANONICAL}
@@ -77,7 +77,7 @@ SVC_ALIASES = {"director": "agent", "workers": "docker",
 
 # Env-scope services able to own a ports-file line — the legacy
 # bare-port map walks this list (portless rows can't appear).
-ENV_SVCS = ["secagent", "agent", "voice", "client", "hud", "docker",
+ENV_SVCS = ["secagent", "agent", "voice", "client", "docker",
             "smsclient"]
 
 # Group tokens usable wherever a service list is taken.
