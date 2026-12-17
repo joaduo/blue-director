@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from bdockerlib.keeper import client_module as _pk_client_module
@@ -49,9 +50,31 @@ class KeeperMixin:
                   f"client install; start the keeper as its owner",
                   file=sys.stderr)
             return 0
-        return self.run([f"{self.pkeeper_dir}/scripts/run_port_keeper_server.sh",
-                         "-p", str(self.pkeeper_port),
-                         "-d", self.pkeeper_dir]).returncode
+        if self.run([f"{self.pkeeper_dir}/scripts/run_port_keeper_server.sh",
+                     "-p", str(self.pkeeper_port),
+                     "-d", self.pkeeper_dir]).returncode != 0:
+            return 1
+        # The window is spawned but `serve` may still be booting —
+        # identities mint and grants seed through the keeper, and
+        # services launched before it answers come up auth-broken.
+        return self.keeper_wait_up()
+
+    def keeper_wait_up(self):
+        """The launch gate — the keeper must answer /healthz before
+        the launcher proceeds to mint_identities/seed_grants, or the
+        env services boot without identities. Returns 1 (the callers
+        _must it) when it never comes up within restart_wait."""
+        url = f"http://127.0.0.1:{self.pkeeper_port}/healthz"
+        deadline = time.time() + self.restart_wait
+        while time.time() < deadline:
+            if self.shared_service_healthy(url):
+                print(f"pkeeper → up on :{self.pkeeper_port}")
+                return 0
+            time.sleep(0.5)
+        print(f"pkeeper → :{self.pkeeper_port} not answering after "
+              f"{self.restart_wait}s — aborting (check -S pk / the "
+              f"port-keeper log)", file=sys.stderr)
+        return 1
 
     def stop_pkeeper_session(self):
         script = f"{self.pkeeper_dir}/scripts/run_port_keeper_server.sh"

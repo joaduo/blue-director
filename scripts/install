@@ -83,6 +83,11 @@ check_prerequisites() {
 step_venv() {
     echo ">> uv sync (repo .venv)"
     (cd "$REPO" && uv sync)
+    # The keeper's own project venv too — run_port_keeper_server.sh
+    # launches `uv run` inside it and a first-run sync races the exec
+    # (the console script isn't linked yet when uv tries it).
+    echo ">> uv sync (port-keeper .venv)"
+    (cd "$REPO/port-keeper" && uv sync)
 }
 
 step_port_keeper_tool() {
@@ -303,6 +308,12 @@ check_install() {
         echo "ok   .venv present ($REPO/.venv)"
     else
         echo "FAIL .venv missing — run: uv sync" >&2
+        rc=1
+    fi
+    if [ -x "$REPO/port-keeper/.venv/bin/port-keeper" ]; then
+        echo "ok   .venv present ($REPO/port-keeper/.venv)"
+    else
+        echo "FAIL port-keeper .venv missing — run: (cd port-keeper && uv sync)" >&2
         rc=1
     fi
     for f in config.yaml agent_config.yaml; do

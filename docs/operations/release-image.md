@@ -42,7 +42,7 @@ docker/release/stack.sh down | clean | shell
 | secagent | private `blue-agent serve` on :8771 — hosts the secretary's own sessions |
 | sidecar | private `blue-agent serve` on :8767 — dispatched workers (host uid) |
 | Blue Client | production bundle (`npm run build` at image build) via `vite preview` on :5177 — proxies `/agent`, `/voice` |
-| Port Keeper | file-mode daemon on :3000 (internal only — never publish); `registry.yaml` is the vault on `/data` |
+| Port Keeper | file-mode daemon on :3000 (internal only — never publish); `registry.yaml` is the vault on `/data`. Its project venv is baked at image build and the launcher waits for `/healthz` before minting identities — a fresh-volume first boot comes up with working auth, no manual steps |
 | gitserver | in-container sshd + `git-serve` on :8011 (the shared store's own `docker/gitserver` policy/verbs); bare repos at `/data/git` |
 | agent CLIs | `devin` (pinned manifest-verified bundle), `claude` (npm), ACP agents `devin-acp`/`claude-acp`/`echo-acp` in the repo venv |
 | tailscale | `tailscaled` in **userspace-networking** mode — no `/dev/net/tun`, no `NET_ADMIN`; `tailscale serve` publishes the stack on the tailnet |

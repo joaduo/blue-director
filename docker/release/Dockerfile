@@ -104,9 +104,10 @@ COPY . /opt/blue
 WORKDIR /opt/blue
 
 # The real repo installer — uv sync (all local packages incl. the ACP
-# agents), port-keeper tool + entry points, ~/.local/bin links,
-# screen_stack lib, bsec init (dev/beta seeds — unused but harmless),
-# blueclient npm ci.
+# agents, plus the port-keeper project venv so the keeper's `uv run`
+# never hits a first-boot sync race), port-keeper tool + entry points,
+# ~/.local/bin links, screen_stack lib, bsec init (dev/beta seeds —
+# unused but harmless), blueclient npm ci.
 RUN ./scripts/install
 
 # Production web bundle — the launcher serves it via `vite preview`

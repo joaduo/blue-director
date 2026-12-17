@@ -322,6 +322,9 @@ class InstallerRepeatTest(unittest.TestCase):
                 "uname": "echo Linux",
                 "uv": 'mkdir -p "$PWD/.venv/bin" "$HOME/.local/bin"; '
                       f'ln -sf "{sys.executable}" "$PWD/.venv/bin/python"; '
+                      'if [ "${PWD##*/}" = port-keeper ]; then '
+                      'printf "#!/bin/sh\\nexit 0\\n" > "$PWD/.venv/bin/port-keeper"; '
+                      'chmod +x "$PWD/.venv/bin/port-keeper"; fi; '
                       'for p in "$HOME/.local/bin/port-keeper" "$HOME/.local/bin/port-keeper-serve"; do '
                       'printf "#!/bin/sh\\nexit 0\\n" > "$p"; chmod +x "$p"; done',
                 "npm": 'mkdir -p node_modules/.bin; printf "#!/bin/sh\\nexit 0\\n" > node_modules/.bin/vite; chmod +x node_modules/.bin/vite',
