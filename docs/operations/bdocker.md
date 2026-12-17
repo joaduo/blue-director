@@ -87,7 +87,7 @@ and port, and voice servers are never shared between envs.
 ## How it composes
 
 - **Docker env services** go through `bsec docker up|down`, which renders
-  `~/.config/blue-secretary/docker/<env>/compose.yaml` with compose project
+  `~/.config/blue-director/docker/<env>/compose.yaml` with compose project
   `<env>`. Single containers are managed with `docker start|stop|restart`.
 - **Shared Docker infrastructure** goes through `bsec gitserver up|down`.
   `bdocker` detects it by keeper port + ssh probe — never `docker
@@ -104,7 +104,7 @@ and port, and voice servers are never shared between envs.
   `bdocker.telegram: true` or `tg` runs `bsec telegram up --env <env>`
   → `blue-telegram-<env>`,
   and self-skips until the env's `TELEGRAM_BOT_TOKEN` keeper secret
-  exists (`blue-secretary/<env>/blue-telegram-client`).
+  exists (`blue-director/<env>/blue-telegram-client`).
 - **Host services** are launched with `scripts/blauncher`. docker-multi
   envs delegate per-service (`-s vo,web`) with a host-only config view
   through `BSEC_AGENT_CONFIG`, so the launcher manages screen windows
@@ -123,7 +123,7 @@ and port, and voice servers are never shared between envs.
 
 ## Configuration
 
-Fixed envs use `~/.config/blue-secretary/<env>.agent_config.yaml` and
+Fixed envs use `~/.config/blue-director/<env>.agent_config.yaml` and
 `<env>.config.yaml`. The installer (or `bdocker -e NAME init`) seeds a
 Docker-first agent config when the file is absent and never overwrites an
 existing one:
@@ -177,7 +177,7 @@ env_services: [sec, dr, dk, vo, web, tail, sms, and, tg, stt]
 - Absent → the built-in env set (`sidecar secagent director workers
   smsclient telegram voice client tail`).
 
-The default home is `~/.local/share/blue-secretary/<env>`. The dockerized
+The default home is `~/.local/share/blue-director/<env>`. The dockerized
 secagent's provisioning needs `agent.secretary.user.repo` even when the home
 is already a checkout. `bsec` also checks that `branch` exists in a local
 repo. The seeded config points `repo` at the home itself (a *self-sourced*
@@ -207,7 +207,7 @@ no daemons. Live checks cover:
 
 Drift detection works like this: each successful `up` records a fingerprint
 of the env's two config files and its home under
-`~/.local/state/blue-secretary/bdocker/<env>.json`. A changed config is
+`~/.local/state/blue-director/bdocker/<env>.json`. A changed config is
 reported as drift. Containers are also checked against their keeper-expected
 published ports: a container publishing a stale keeper port is drifted even
 when its config fingerprint is unchanged. `-r env` recreates the containers,
@@ -316,12 +316,12 @@ an operator's own values always win.
 
 `bdocker env up` works like `bdev up` for Docker-first envs:
 
-1. It calls `env create blue-secretary` on the shared keeper. The keeper
+1. It calls `env create blue-director` on the shared keeper. The keeper
    returns a `dev-<hex>` name, ports in a fresh chunk and an env-scoped
    minter key.
 2. It stores that state in `<worktree>/.bdocker-env/state.json` (mode
    `0600`).
-3. It seeds `~/.config/blue-secretary/dev-<hex>.*` configs.
+3. It seeds `~/.config/blue-director/dev-<hex>.*` configs.
 4. It starts the env. As with fixed envs, the private `pkeeper` HTTP shim
    goes first on `PATH`; for an ephemeral env the minter key is also passed
    for the launch only.

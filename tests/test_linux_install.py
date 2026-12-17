@@ -211,7 +211,7 @@ class LinuxScriptsTest(unittest.TestCase):
                 "screen_stack_session_kind() { :; }\n"
                 "screen_stack_daemon_window_pid() { :; }\n"
             )
-            workspace = home / ".local/share/blue-secretary/dev"
+            workspace = home / ".local/share/blue-director/dev"
             workspace.mkdir(parents=True)
             env = {**os.environ, "HOME": tmp, "PATH": f"{bindir}:/usr/bin:/bin"}
             result = self.run_script("scripts/bdirector", "-dev", "-S", env=env)
@@ -341,9 +341,9 @@ class InstallerRepeatTest(unittest.TestCase):
                 return subprocess.run(["bash", str(repo / "scripts/install"), *args], env=env, cwd=repo, check=False, capture_output=True, text=True, timeout=15)
             first = run()
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-            cfg = home / ".config/blue-secretary/dev.agent_config.yaml"
+            cfg = home / ".config/blue-director/dev.agent_config.yaml"
             cfg.write_text("agent: {runner: {projects_paths: [/custom]}}\n")
-            persona = home / "data/blue-secretary/dev/AGENTS.md"
+            persona = home / "data/blue-director/dev/AGENTS.md"
             persona.write_text("Customized persona\n")
             second = run()
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)

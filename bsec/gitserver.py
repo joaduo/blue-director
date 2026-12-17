@@ -16,7 +16,7 @@ the host's LAN address — a local GitHub with LAN bandwidth. The old
 same-daemon ``gitserver`` network alias is retired. Auth stays
 key-only.
 
-State under ~/.config/blue-secretary/docker/gitserver/:
+State under ~/.config/blue-director/docker/gitserver/:
 
   repos/            the bare store — bind-mounted at /srv/git, so
                     repos are first-class host files (inspectable,
@@ -1195,8 +1195,8 @@ def _tag_local(
         )
     sh([
         "git", "-C", str(repo),
-        "-c", "user.name=blue-secretary",
-        "-c", "user.email=blue-secretary@localhost",
+        "-c", "user.name=blue-director",
+        "-c", "user.email=blue-director@localhost",
         "tag", "-a", "-m", message or f"session tag {tag}", tag, sha,
     ])
     return {"repo": repo.name, "tag": tag, "sha": sha,

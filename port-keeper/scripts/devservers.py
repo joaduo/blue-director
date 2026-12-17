@@ -396,7 +396,7 @@ def _short(path: str) -> str:
 
 
 def _shortcwd(path: str) -> str:
-    """Fish-style CWD (`prompt_pwd`): ~myuser/src/blue-secretary/port-keeper
+    """Fish-style CWD (`prompt_pwd`): ~myuser/src/blue-director/port-keeper
     -> ~j/s/b/port-keeper. The last component stays whole; ~user is
     compressed to ~first-letter."""
     p = _tilde(path)

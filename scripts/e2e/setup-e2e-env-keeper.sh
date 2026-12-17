@@ -5,14 +5,14 @@
 #
 # What it does:
 #   1. Extends the secretary's existing scoped minter key
-#      (identity blue-secretary/dev/launcher, already sitting in
+#      (identity blue-director/dev/launcher, already sitting in
 #      ~/.config/port-keeper/port_keeper.yaml's master_key:) with a
-#      mint grant for blue-secretary/dev_e2e/* — same key, new scope.
+#      mint grant for blue-director/dev_e2e/* — same key, new scope.
 #   2. Creates the e2e client user for dev_e2e
 #      (vault key dev_e2e/e2e, scoped to the env's services).
 #      Re-type the same password used for dev/e2e — the wire
 #      credential is the same H1, so
-#      ~/.config/blue-secretary/e2e-auth.json keeps working as-is.
+#      ~/.config/blue-director/e2e-auth.json keeps working as-is.
 #   3. Seeds the service grants for dev_e2e — the same pairs
 #      run_blue_director.sh seed_grants writes for a fixed env. The
 #      launcher seeds them into the *caller's* registry, which only
@@ -35,7 +35,7 @@ else
 fi
 echo "using: ${PK[*]}"
 
-GROUP=blue-secretary
+GROUP=blue-director
 NEW_ENV=dev_e2e
 MINTER_ID="$GROUP/dev/launcher"
 

@@ -63,7 +63,7 @@ class ProbeTest(unittest.TestCase):
             return_value=(
                 None,
                 "no registration for "
-                "blue-secretary/shared/blue-gitserver",
+                "blue-director/shared/blue-gitserver",
             ),
         ):
             self.assertEqual(
@@ -72,7 +72,7 @@ class ProbeTest(unittest.TestCase):
                     "unresolved",
                     None,
                     "no registration for "
-                    "blue-secretary/shared/blue-gitserver",
+                    "blue-director/shared/blue-gitserver",
                 ),
             )
             self.assertFalse(gitserver.reachable())

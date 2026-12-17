@@ -12,7 +12,7 @@
 #   scripts/e2e/e2e-live.sh -- --ui       # raw playwright args (UI mode…)
 #
 # E2E_ENV overrides the positional env; E2E_AUTH_FILE relocates
-# ~/.config/blue-secretary/e2e-auth.json (the e2e client's
+# ~/.config/blue-director/e2e-auth.json (the e2e client's
 # {"user","h1","password"} — see docs/operations/dev-as-secretary.md).
 set -euo pipefail
 
@@ -32,17 +32,15 @@ die() { echo "e2e-live: $*" >&2; exit 1; }
 command -v pkeeper >/dev/null 2>&1 \
   || die "'pkeeper' not on PATH — run scripts/install (links ~/.local/bin/pkeeper)"
 
-pkget() { pkeeper get "blue-secretary/$ENV/$1" -f port 2>/dev/null || true; }
+pkget() { pkeeper get "blue-director/$ENV/$1" -f port 2>/dev/null || true; }
 
 CLIENT_PORT="$(pkget blue-web-client)"
 AGENT_PORT="$(pkget blue-director)"
-# The director registered as role 'blue-secretary' before the rename.
-[ -z "$AGENT_PORT" ] && AGENT_PORT="$(pkget blue-secretary)"
 
 [ -n "$CLIENT_PORT" ] \
-  || die "no Port Keeper record for blue-secretary/$ENV/blue-web-client — wrong env? (pkeeper list)"
+  || die "no Port Keeper record for blue-director/$ENV/blue-web-client — wrong env? (pkeeper list)"
 [ -n "$AGENT_PORT" ] \
-  || die "no Port Keeper record for blue-secretary/$ENV/blue-director — wrong env? (pkeeper list)"
+  || die "no Port Keeper record for blue-director/$ENV/blue-director — wrong env? (pkeeper list)"
 
 curl -sf -o /dev/null --max-time 3 "http://127.0.0.1:$CLIENT_PORT/" \
   || die "web client not answering on :$CLIENT_PORT — is the '$ENV' env running? (bdirector -$ENV -S)"

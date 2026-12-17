@@ -94,11 +94,11 @@ detail (wire protocol, `__hdr` header grammar, config, quick start):
 - Lifecycle: `bsec smsclient up|down|status --env <env>`
   (`bsec/smsclient.py`) — per-env like the director: one
   `blue-sms-<env>` container in its own compose project and one
-  `blue-secretary/<env>/blue-sms-client` keeper record per env, whose
+  `blue-director/<env>/blue-sms-client` keeper record per env, whose
   port is the app's listen port (localhost-published — the phone's
   only path in is `adb reverse`, never the LAN). `up` is the opt-in:
   it seeds
-  `~/.config/blue-secretary/<env>.sms-client.yaml` on first run
+  `~/.config/blue-director/<env>.sms-client.yaml` on first run
   (migrating a legacy shared `sms-client.yaml`/`sms-gateway.yaml`),
   resolves the director URL + access token from Port Keeper and
   injects them as env vars — never written into the config file.
@@ -114,7 +114,7 @@ detail (wire protocol, `__hdr` header grammar, config, quick start):
   serving env's `blue-sms-client` keeper port, re-resolved each
   reconcile so reallocations re-issue the reverse. One device port
   maps to one host port, so the env is picked by the `env:` pin in
-  `~/.config/blue-secretary/android.yaml` or by the sole registered
+  `~/.config/blue-director/android.yaml` or by the sole registered
   env (several unpinned envs is an operator error; `shared`-era
   leftover records never count); cadence is
   `poll_interval_s` (20 s default) in the same file, overridable via

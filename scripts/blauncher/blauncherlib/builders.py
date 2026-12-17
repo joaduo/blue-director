@@ -26,7 +26,7 @@ class BuildersMixin:
         # PKEEPER_* lets tools spawned inside a window resolve ports via
         # Port Keeper without config plumbing. Deliberately absent from
         # the shared sidecar — it is env-agnostic and canonical-dev.
-        self.win_pk_env = f"PKEEPER_GROUP=blue-secretary PKEEPER_ENV='{env}'"
+        self.win_pk_env = f"PKEEPER_GROUP=blue-director PKEEPER_ENV='{env}'"
         # BLUE_REPO_*: the checkout each window's code comes from.
         self.win_repo_env = self.repo_version_env(self.root)
         self.win_sidecar_repo_env = self.repo_version_env(self.sidecar_dir)
@@ -148,9 +148,9 @@ class BuildersMixin:
         if self.tg_resolved:
             return
         self.tg_resolved = "1"
-        g = "blue-secretary"
+        g = "blue-director"
         env = self.env or "dev"
-        self.tg_config = f"{self.home}/.config/blue-secretary/{env}.telegram-client.yaml"
+        self.tg_config = f"{self.home}/.config/blue-director/{env}.telegram-client.yaml"
         if not self.pk_client(wait=0.3).available():
             return
         id_ = self.ident_telegram
@@ -192,7 +192,7 @@ class BuildersMixin:
         if not self.tg_token:
             print(f"telegram: no TELEGRAM_BOT_TOKEN for env '{env}' — "
                   f"store it: port-keeper secret set "
-                  f"blue-secretary/{env}/blue-telegram-client "
+                  f"blue-director/{env}/blue-telegram-client "
                   f"TELEGRAM_BOT_TOKEN; window skipped", file=sys.stderr)
             return ""
         self.seed_telegram_config()
@@ -220,9 +220,9 @@ class BuildersMixin:
         if self.sms_resolved:
             return
         self.sms_resolved = "1"
-        g = "blue-secretary"
+        g = "blue-director"
         env = self.env or "dev"
-        self.sms_config = f"{self.home}/.config/blue-secretary/{env}.sms-client.yaml"
+        self.sms_config = f"{self.home}/.config/blue-director/{env}.sms-client.yaml"
         if not self.pk_client(wait=0.3).available():
             return
         id_ = self.ident_smsclient
@@ -248,8 +248,8 @@ class BuildersMixin:
         # The retired shared config migrates onto the first env that
         # opts in.
         if not os.path.isfile(self.sms_config):
-            for legacy in (f"{self.home}/.config/blue-secretary/sms-client.yaml",
-                           f"{self.home}/.config/blue-secretary/sms-gateway.yaml"):
+            for legacy in (f"{self.home}/.config/blue-director/sms-client.yaml",
+                           f"{self.home}/.config/blue-director/sms-gateway.yaml"):
                 if os.path.isfile(legacy):
                     shutil.copyfile(legacy, self.sms_config)
                     print(f"smsclient: migrated {os.path.basename(legacy)} "

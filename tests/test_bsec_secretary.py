@@ -1,5 +1,5 @@
 """bsec secretary-user machinery — config resolution (--config >
-$BSEC_AGENT_CONFIG > ~/.config/blue-secretary/[<env>.]agent_config.yaml),
+$BSEC_AGENT_CONFIG > ~/.config/blue-director/[<env>.]agent_config.yaml),
 --is-secretary fail-closed checks, secretary_spec resolution, and the
 `bsec config --for secagent` export."""
 
@@ -58,7 +58,7 @@ class ConfigResolutionTest(unittest.TestCase):
                 p = users._resolve_config_path(None)
             self.assertEqual(
                 p,
-                Path(td) / ".config" / "blue-secretary"
+                Path(td) / ".config" / "blue-director"
                 / "agent_config.yaml",
             )
 
@@ -85,7 +85,7 @@ class InitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.dict("os.environ", {"HOME": td}, clear=True):
                 users.cmd_init()
-                d = Path(td) / ".config" / "blue-secretary"
+                d = Path(td) / ".config" / "blue-director"
                 agent = d / "agent_config.yaml"
                 base = d / "config.yaml"
                 self.assertTrue(agent.is_file())
@@ -98,7 +98,7 @@ class InitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.dict("os.environ", {"HOME": td}, clear=True):
                 users.cmd_init(env="dev")
-                d = Path(td) / ".config" / "blue-secretary"
+                d = Path(td) / ".config" / "blue-director"
                 self.assertTrue((d / "dev.agent_config.yaml").is_file())
                 self.assertTrue((d / "dev.config.yaml").is_file())
                 self.assertFalse((d / "agent_config.yaml").exists())
@@ -106,7 +106,7 @@ class InitTest(unittest.TestCase):
     def test_init_never_overwrites(self):
         import tempfile
         with tempfile.TemporaryDirectory() as td:
-            d = Path(td) / ".config" / "blue-secretary"
+            d = Path(td) / ".config" / "blue-director"
             d.mkdir(parents=True)
             (d / "agent_config.yaml").write_text("keep: me\n")
             with mock.patch.dict("os.environ", {"HOME": td}, clear=True):

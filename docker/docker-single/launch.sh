@@ -13,7 +13,7 @@
 #
 # The daemon supervisor backend owns lifecycle (no systemd, no screen
 # session needed — detached setsid windows + pidfiles under
-# ~/.cache/blue-secretary). NO_AUTH opens every gate — the inner env is
+# ~/.cache/blue-director). NO_AUTH opens every gate — the inner env is
 # a sandbox with no secrets; BLUE_WEB_CLIENT_BIND publishes the vite
 # dev server on the container interface so the host's publish forward
 # reaches it.
@@ -23,10 +23,10 @@ export PATH="/root/.local/bin:/usr/local/bin:$PATH"
 export BLUEDIRECTOR_NO_AUTH=1
 export BLUE_WEB_CLIENT_BIND=0.0.0.0
 
-CONF=/root/.config/blue-secretary
+CONF=/root/.config/blue-director
 ENV_NAME="${DS_ENV:-leg}"
 MODE=single
-HOME_DIR="/root/.local/share/blue-secretary/$ENV_NAME"
+HOME_DIR="/root/.local/share/blue-director/$ENV_NAME"
 if [ -f "$CONF/docker-single.env" ]; then
   . "$CONF/docker-single.env"
   ENV_NAME="${DOCKER_SINGLE_ENV:-$ENV_NAME}"

@@ -127,7 +127,7 @@ if [ -n "$SEED_CONFIG" ] && [ ! -f "$SEED_CONFIG" ]; then
 fi
 
 NAME="blue-ds-$ENV"
-IN_HOME="/root/.local/share/blue-secretary/$ENV"
+IN_HOME="/root/.local/share/blue-director/$ENV"
 # The store port as seen from inside the container: the in-container
 # gitserver lane pins a fixed 8011; `shared` rides host.docker.internal
 # to the host's keeper port.
@@ -230,7 +230,7 @@ wait_health() {
 
 lane_var() {
   dexec bash -c \
-    ". /root/.config/blue-secretary/docker-single.env 2>/dev/null; echo \"\${$1:-}\""
+    ". /root/.config/blue-director/docker-single.env 2>/dev/null; echo \"\${$1:-}\""
 }
 
 # ----------------------------------------------------------------------
@@ -392,7 +392,7 @@ cmd_logs() {
   if [ $# -gt 0 ]; then
     pat="bluebutton-$ENV-${1%%:*}.log"
   fi
-  dexec bash -c "tail -F /root/.cache/blue-secretary/logs/$pat"
+  dexec bash -c "tail -F /root/.cache/blue-director/logs/$pat"
 }
 
 case "$CMD" in

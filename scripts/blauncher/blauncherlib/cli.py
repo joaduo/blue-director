@@ -104,10 +104,10 @@ USAGE_TEXT = """
                             window gets its log followed instead
                             (docker logs -f / tail -f; Ctrl-C exits).
                             Daemon backend: tails the session logs
-                            (~/.cache/blue-secretary/logs/$SESSION-*.log)
+                            (~/.cache/blue-director/logs/$SESSION-*.log)
       --supervisor MODE     auto|screen|daemon (default auto — screen if it
                             can create sessions, else detached processes
-                            with pidfiles + ~/.cache/blue-secretary/logs)
+                            with pidfiles + ~/.cache/blue-director/logs)
   -v,  --version            Print the checkout version stamp
   -h,  --help               Show this help
 
@@ -128,7 +128,7 @@ agent_config.yaml `env_services` list replaces that built-in set
 UP with the env; env teardown stays shared-safe and never stops
 them). Servers run detached
 inside screen — attach with: screen -r $SESSION
-(or, daemon backend: tail -f ~/.cache/blue-secretary/logs/$SESSION-*.log)
+(or, daemon backend: tail -f ~/.cache/blue-director/logs/$SESSION-*.log)
 """
 
 
@@ -204,7 +204,7 @@ class CliMixin:
         # Voice is an optional satellite — RUN_STT stands on its own.
 
         # The secretary home holds the runtime state and becomes the
-        # servers' cwd; configs live in ~/.config/blue-secretary/.
+        # servers' cwd; configs live in ~/.config/blue-director/.
         if not self.home_dir:
             self.home_dir = f"{self.root}/secretary-home"
         # `cd && pwd` semantics — absolute logical path, symlinks kept
@@ -214,7 +214,7 @@ class CliMixin:
         self.home_dir = os.path.abspath(self.home_dir)
         if not os.path.isdir(self.home_dir):
             die(f"--home not found: {given}")
-        self.ports_dir = f"{self.home}/.cache/blue-secretary/screen-sessions"
+        self.ports_dir = f"{self.home}/.cache/blue-director/screen-sessions"
 
         if self.env:
             if self.env == "e2e":

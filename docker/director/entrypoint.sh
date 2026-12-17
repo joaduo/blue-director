@@ -75,9 +75,9 @@ EOF
 fi
 
 # Per-developer secrets — the config dir is mounted read-only at
-# $USER_HOME/.config/blue-secretary; local.env feeds the same vars
+# $USER_HOME/.config/blue-director; local.env feeds the same vars
 # the host launcher's load_local_env() sources.
-CFG_ENV="$USER_HOME/.config/blue-secretary/local.env"
+CFG_ENV="$USER_HOME/.config/blue-director/local.env"
 if [ -f "$CFG_ENV" ]; then
     set -a
     . "$CFG_ENV"

@@ -14,7 +14,7 @@ shared infrastructure owned by `bsec gitserver` (a peer of
 Port Keeper, started once; see `docs/operations/gitserver.md`). Env `up`
 probe-and-reuses it and fails fast when it isn't running.
 `bsec docker up --env dev` renders `compose.yaml` + `.env` under
-`~/.config/blue-secretary/docker/` and runs `docker compose -p <env>
+`~/.config/blue-director/docker/` and runs `docker compose -p <env>
 up -d`. Which services exist is config-driven:
 
 - `agent.runner.agent_users.<u>.runtime: docker` →
@@ -220,7 +220,7 @@ envs — envs are inherited by child processes and readable via
 Seeding works for **non-owner launchers** too: each read tries the
 file-owner `pkeeper credential` first, then falls back to minting the
 *reading* role's identity (`pkeeper identity` — a scoped minter such
-as `blue-secretary/<env>/launcher` is enough, no registry ownership)
+as `blue-director/<env>/launcher` is enough, no registry ownership)
 and presenting it to the running daemon's `POST /credentials`.
 Self-reads need no grant: the own token is read as the role, each
 peer token as that peer, secrets as the role (the `shared/<role>`
@@ -249,12 +249,12 @@ Each service's `credentials.json` carries:
   any foreign mirror, because the host's `GITHUB_TOKEN`/`GH_TOKEN` is
   usually the operator's own token. There are two:
   - `GITHUB_TOKEN` (director only) is the repo-creation PAT. It goes
-    in `blue-secretary/<env>/blue-director`. `bsec/projects.py` uses
+    in `blue-director/<env>/blue-director`. `bsec/projects.py` uses
     it when `agent.projects.github.token_file` is unset (token_file >
     `$GITHUB_TOKEN` > authed `gh`).
   - `GH_TOKEN` (secagent only, never in the worker `AGENT_SECRETS`)
     is the secretary's push identity. It goes in
-    `blue-secretary/<env>/blue-agent-secretary`, and `gh` reads it
+    `blue-director/<env>/blue-agent-secretary`, and `gh` reads it
     natively.
   Both are self-reads, so they need no grant:
   `port-keeper secret set <group>/<env>/<role> <NAME>`.
@@ -289,7 +289,7 @@ The authenticated client is then reused for capability checks, repo status,
 and dispatch. An HTTP 401 does not by itself mean the sidecar image is old.
 
 The seed is host-readable state under
-`~/.config/blue-secretary/docker/seed-*` — treat it like
+`~/.config/blue-director/docker/seed-*` — treat it like
 `registry.yaml` (0600 files).
 
 ## What each container sees
@@ -299,7 +299,7 @@ The seed is host-readable state under
 | Mount | Purpose |
 |---|---|
 | `<home>:<home>` (same path) | secretary home — plans/, memory/, `.storage/` stay host-visible |
-| Resolved active config files → `/home/secretary/.config/blue-secretary/<name>` | `<env>.config.yaml` read-only, `<env>.agent_config.yaml` read-write, optional `local.env` read-only |
+| Resolved active config files → `/home/secretary/.config/blue-director/<name>` | `<env>.config.yaml` read-only, `<env>.agent_config.yaml` read-write, optional `local.env` read-only |
 | `blue-director-<env>-git` → `/srv/blue/git` | scratch clones (`BLUE_GIT_WORKSPACE`) for merge detection |
 | `seed-director-<env>:ro` → `/run/blue-seed` | credentials.json + gitserver key |
 
@@ -317,7 +317,7 @@ agent configuration mount.
 Rerun `bsec docker up` after changing a symlink target. If an editor replaces
 a mounted file atomically, recreate the director container to refresh its
 file bind (for example, `docker-compose -p dev -f
-~/.config/blue-secretary/docker/dev/compose.yaml up -d --force-recreate director`).
+~/.config/blue-director/docker/dev/compose.yaml up -d --force-recreate director`).
 In-place edits remain visible through the existing bind.
 
 The director normally runs as `secretary` using the workspace's container-side
@@ -338,7 +338,7 @@ blue-director port>:8766`.
 **Secagent** (`blue-secagent-<env>`): agent image + `AGENT_USER=<name>`
 + home bind mount same-path + `BLUE_AGENT_CONFIG=/run/blue-seed/
 secagent-config.json` + dedicated state volume + seeded
-`secretary_url` in `home/.config/blue-secretary/` so
+`secretary_url` in `home/.config/blue-director/` so
 `secretary-tools` inside reaches the sibling server. **No gitserver
 key, no `blue-agent` network.**
 
@@ -412,7 +412,7 @@ case; only the download caches are lost.
 Rendered files (inspect, don't edit):
 
 ```
-~/.config/blue-secretary/docker/
+~/.config/blue-director/docker/
   gitserver/                      the shared store's state — repos/
                                   (the /srv/git bind mount),
                                   authorized_keys (enrollment file),
@@ -450,7 +450,7 @@ host-mode secretary; the container resolves sidecars by name.
 
 Secagent dockerized: `agent.secretary.user.path` is authoritative
 (must live inside the invoking user's home — the VM share boundary).
-Server-only dockerized: `--home` > `BLUE_SECRETARY_<ENV>_HOME` >
+Server-only dockerized: `--home` > `BLUE_DIRECTOR_<ENV>_HOME` >
 keeper launch profile `home_dir`. `bsec docker home` prints the
 effective value; `bdirector` aligns its `--home` with it.
 
@@ -474,7 +474,7 @@ effective value; `bdirector` aligns its `--home` with it.
 
 - `no compose implementation` → install the compose plugin or
   `docker-compose` (setup scripts cover it).
-- `secretary home unknown` → `--home` / `BLUE_SECRETARY_<ENV>_HOME` /
+- `secretary home unknown` → `--home` / `BLUE_DIRECTOR_<ENV>_HOME` /
   launch-profile `home_dir`.
 - `… outside the invoking user's home` → the Docker VM only shares
   `$HOME`; repoint `agent.secretary.user.path`.

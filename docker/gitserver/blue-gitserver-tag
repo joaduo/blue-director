@@ -72,7 +72,7 @@ if [ -n "$existing" ]; then
     exit 1
 fi
 git -C "$dir" \
-    -c user.name="blue-secretary" \
-    -c user.email="blue-secretary@localhost" \
+    -c user.name="blue-director" \
+    -c user.email="blue-director@localhost" \
     tag -a -m "$message" "$tag" "$sha"
 echo "tagged $tag $sha"

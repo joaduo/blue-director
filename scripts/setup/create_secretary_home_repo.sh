@@ -8,8 +8,8 @@
 # Default DIR: ~/src/secretary-home (the repo of record).
 #
 # YAML configs are caller-side — seed them once per unix user with
-# `bsec init [--env dev|beta]` (~/.config/blue-secretary/), and drop
-# API keys in ~/.config/blue-secretary/local.env. Launch with
+# `bsec init [--env dev|beta]` (~/.config/blue-director/), and drop
+# API keys in ~/.config/blue-director/local.env. Launch with
 # run_blue_director.sh --home DIR (or bdirector's HOME_DIR /
 # Port Keeper home_dir key).
 
@@ -31,6 +31,6 @@ if [ ! -d "$DEST/.git" ]; then
 fi
 
 echo "home ready: $DEST"
-echo "  next: bsec init [--env dev|beta]  # ~/.config/blue-secretary/ yamls"
-echo "        add ~/.config/blue-secretary/local.env (GROQ_API_KEY, ...)"
+echo "  next: bsec init [--env dev|beta]  # ~/.config/blue-director/ yamls"
+echo "        add ~/.config/blue-director/local.env (GROQ_API_KEY, ...)"
 echo "  launch: scripts/run_blue_director.sh --home $DEST"

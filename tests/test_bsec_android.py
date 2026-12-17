@@ -200,10 +200,10 @@ class SmsPortsTest(unittest.TestCase):
     only; `shared`-env leftovers never count as candidates."""
 
     LIST = (
-        "blue-secretary/dev/blue-sms-client\tport 8029\ttoken -\n"
-        "blue-secretary/shared/blue-sms-client\tport 8013\ttoken -\n"
-        "blue-secretary/shared/blue-sms-gateway\tport 8012\ttoken -\n"
-        "blue-secretary/beta/blue-director\tport 8031\ttoken -\n"
+        "blue-director/dev/blue-sms-client\tport 8029\ttoken -\n"
+        "blue-director/shared/blue-sms-client\tport 8013\ttoken -\n"
+        "blue-director/shared/blue-sms-gateway\tport 8012\ttoken -\n"
+        "blue-director/beta/blue-director\tport 8031\ttoken -\n"
     )
 
     def test_shared_env_records_are_skipped(self):

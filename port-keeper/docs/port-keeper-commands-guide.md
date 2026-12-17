@@ -22,7 +22,7 @@ file (`flock`-protected), so **no server needs to be running**.
 Every service is identified by three strings:
 
 ```
-group  — the project,        e.g. blue-secretary
+group  — the project,        e.g. blue-director
 env    — the environment,    e.g. dev, beta
 role   — what the process is, e.g. voice-server, blue-web-client
 ```
@@ -61,17 +61,17 @@ command substitution: `PORT=$(pkeeper get G E R -f port)`.
 
 ## Example: reaching Blue Director
 
-Blue Director is registered under group `blue-secretary`, envs `dev`
+Blue Director is registered under group `blue-director`, envs `dev`
 and `beta`, with roles `voice-server`, `blue-director`,
 `blue-web-client`, `blue-agent`.
 
 ```sh
-$ pkeeper get blue-secretary dev voice-server -f port
+$ pkeeper get blue-director dev voice-server -f port
 8020
 
-$ pkeeper get blue-secretary dev blue-director
+$ pkeeper get blue-director dev blue-director
 {
-  "group": "blue-secretary",
+  "group": "blue-director",
   "env": "dev",
   "role": "blue-director",
   "port": 8021,
@@ -82,7 +82,7 @@ $ pkeeper get blue-secretary dev blue-director
 So an agent that needs Blue Voice's server URL runs:
 
 ```sh
-PORT=$(pkeeper get blue-secretary dev voice-server -f port)
+PORT=$(pkeeper get blue-director dev voice-server -f port)
 curl "http://127.0.0.1:${PORT}/some-endpoint"
 ```
 
@@ -155,7 +155,7 @@ port-keeper minter g/dev/launcher "g/dev/*"            # any role in g/dev
 ### Tokens
 
 `token` is `null` for services that never requested one — currently all
-`blue-secretary` entries. In that case send no `Authorization` header.
+`blue-director` entries. In that case send no `Authorization` header.
 When a token exists, `get` returns it and `-f token` prints it bare:
 
 ```sh
@@ -177,8 +177,8 @@ Always check the exit status — do not parse stderr text.
 | 2 | — | usage error | bad arguments (Typer) |
 
 ```sh
-$ pkeeper get blue-secretary dev nope
-blue-secretary/dev/nope: not found     # stderr, exit 1
+$ pkeeper get blue-director dev nope
+blue-director/dev/nope: not found     # stderr, exit 1
 ```
 
 Treat "not found" as: the service is not registered (yet) — either it
@@ -201,10 +201,10 @@ pkeeper register GROUP/ENV/ROLE -f port
 ```
 
 ```sh
-$ pkeeper launch blue-secretary dev
-FOLDER=/Users/myuser/src/blue-secretary
-SIDECAR_DIR=/Users/myuser/src/blue-secretary/blue-agent
-PKEEPER_DIR=/Users/myuser/src/blue-secretary/port-keeper
+$ pkeeper launch blue-director dev
+FOLDER=/Users/myuser/src/blue-director
+SIDECAR_DIR=/Users/myuser/src/blue-director/blue-agent
+PKEEPER_DIR=/Users/myuser/src/blue-director/port-keeper
 ROLES='voice-server blue-director blue-agent blue-web-client'
 ```
 

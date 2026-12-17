@@ -668,7 +668,7 @@ def minter_cmd(
     """Allow CALLER's identity key to mint within SCOPE.
 
     Scoped minters let a per-env launcher mint its own stack's
-    identities (e.g. ``blue-secretary/dev/*``) without holding the
+    identities (e.g. ``blue-director/dev/*``) without holding the
     global master key — store the minter's identity key in the
     launcher's ``master_key:`` slot of its own port_keeper.yaml, like
     any other service credential."""

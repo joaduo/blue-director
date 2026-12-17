@@ -78,7 +78,7 @@
 #
 # -e/--env names a parallel environment: the screen session becomes
 # 'bluebutton-<env>', window titles get the env label, and the servers
-# read ~/.config/blue-secretary/<env>.config.yaml +
+# read ~/.config/blue-director/<env>.config.yaml +
 # <env>.agent_config.yaml (BLUEDIRECTOR_ENV — strict: the prefixed
 # files must exist). `e2e` aliases dev_e2e. Ports are per-env —
 # -p svc=port supplies them (bdirector resolves them from Port
@@ -107,7 +107,7 @@
 # transcription fall back to their groq config meanwhile).
 #
 # Secrets live outside the shared home now:
-# ~/.config/blue-secretary/local.env is sourced (set -a) before the
+# ~/.config/blue-director/local.env is sourced (set -a) before the
 # session is created — GROQ_API_KEY, ... The legacy
 # $HOME_DIR/.local.env still works with a deprecation warning.
 #
@@ -145,7 +145,7 @@
 # screen where it works; where it can't create sessions (macOS's
 # /usr/bin/screen for service users like 'secretary' — no login
 # session) every window becomes a detached setsid process instead,
-# output appended to ~/.cache/blue-secretary/logs/<session>-<svc>.log
+# output appended to ~/.cache/blue-director/logs/<session>-<svc>.log
 # and its PID kept in screen-sessions/<session>@<svc>.pid. -k, -S and
 # the shared-service reuse work the same; there is no attach —
 # `tail -f` the logs (see docs/operations/dev-as-secretary.md).
@@ -237,14 +237,14 @@ DOCKER_DIRECTOR=""      # "1" when agent.secretary.runtime: docker —
                         # the host agent window
 DENV="dev"
 
-SHARED_PORTS_DIR="$HOME/.cache/blue-secretary/screen-sessions"
+SHARED_PORTS_DIR="$HOME/.cache/blue-director/screen-sessions"
 PORTS_DIR=""          # resolved under HOME_DIR in validate_options
 SUPERVISOR=""         # --supervisor: auto|screen|daemon ("" = env/auto)
 # Daemon-backend state for screen_stack.sh — pidfiles next to the
 # .hist/port records, logs in their own dir. Not exported: the
 # port-keeper launcher keeps its own lib defaults.
 SCREEN_STACK_RUN_DIR="$SHARED_PORTS_DIR"
-SCREEN_STACK_LOG_DIR="$HOME/.cache/blue-secretary/logs"
+SCREEN_STACK_LOG_DIR="$HOME/.cache/blue-director/logs"
 
 RESTART_WAIT="${RESTART_WAIT:-30}"   # seconds to wait for a relaunched port
 
@@ -507,7 +507,7 @@ usage_text() {
                             (daemon backend: prints the log paths)
       --supervisor MODE     auto|screen|daemon (default auto — screen if it
                             can create sessions, else detached processes
-                            with pidfiles + ~/.cache/blue-secretary/logs)
+                            with pidfiles + ~/.cache/blue-director/logs)
   -v,  --version            Print the checkout version stamp
   -h,  --help               Show this help
 
@@ -528,7 +528,7 @@ agent_config.yaml `env_services` list replaces that built-in set
 UP with the env; env teardown stays shared-safe and never stops
 them). Servers run detached
 inside screen — attach with: screen -r $SESSION
-(or, daemon backend: tail -f ~/.cache/blue-secretary/logs/$SESSION-*.log)
+(or, daemon backend: tail -f ~/.cache/blue-director/logs/$SESSION-*.log)
 EOF
 }
 
@@ -987,13 +987,13 @@ validate_options() {
   # on its own (Linux still defaults it off above).
 
   # The secretary home holds the runtime state and becomes the
-  # servers' cwd; configs live in ~/.config/blue-secretary/ (env
+  # servers' cwd; configs live in ~/.config/blue-director/ (env
   # selects the <env>.-prefixed files). Default: <repo>/secretary-home
   # while the home still lives inside the repo.
   [ -z "$HOME_DIR" ] && HOME_DIR="$ROOT/secretary-home"
   HOME_DIR="$(cd "$HOME_DIR" 2>/dev/null && pwd)" \
     || { echo "--home not found: $HOME_DIR" >&2; exit 1; }
-  PORTS_DIR="$HOME/.cache/blue-secretary/screen-sessions"
+  PORTS_DIR="$HOME/.cache/blue-director/screen-sessions"
 
   if [ -n "$ENV" ]; then
     case "$ENV" in e2e) ENV=dev_e2e ;; esac
@@ -1055,7 +1055,7 @@ sync_home_tools() {
 # Per-developer secrets — owner-private XDG path wins; the in-home
 # .local.env is a deprecated fallback (the agent home is shared).
 load_local_env() {
-  local xdg="$HOME/.config/blue-secretary/local.env"
+  local xdg="$HOME/.config/blue-director/local.env"
   if [ -f "$xdg" ]; then
     set -a
     . "$xdg"
@@ -1071,7 +1071,7 @@ load_local_env() {
 # Per-service PortKeeper identities — minted through the launcher's
 # mint key ($PKEEPER_MASTER_KEY or `master_key:` in the launcher's own
 # port_keeper.yaml — either the keeper's master key or a scoped
-# minter identity covering these roles, e.g. blue-secretary/dev/*)
+# minter identity covering these roles, e.g. blue-director/dev/*)
 # and injected into each service window as
 # PKEEPER_IDENTITY (group/env/role) + PKEEPER_IDENTITY_KEY. The mint
 # key itself never enters a service process. Empty vars → the service
@@ -1089,7 +1089,7 @@ mint_identities() {
     1|true|yes) export BLUE_AGENT_NO_AUTH=1 ;;
   esac
   command -v pkeeper >/dev/null 2>&1 || return 0
-  local g=blue-secretary env="${ENV:-dev}"
+  local g=blue-director env="${ENV:-dev}"
   SIDECAR_IDENT_ENV="$env"
   [ "$SIDECAR_MODE" = shared ] && SIDECAR_IDENT_ENV=dev
   IDENT_VOICE=$(pkeeper identity "$g" "$env" voice-server 2>/dev/null) || true
@@ -1117,7 +1117,7 @@ mint_identities() {
 # prefix for a service window, or "" without a minted key.
 pk_id_env() {
   [ -z "$3" ] && return 0
-  printf "PKEEPER_IDENTITY='blue-secretary/%s/%s' PKEEPER_IDENTITY_KEY='%s' PKEEPER_SERVER_URL='http://127.0.0.1:%s' " \
+  printf "PKEEPER_IDENTITY='blue-director/%s/%s' PKEEPER_IDENTITY_KEY='%s' PKEEPER_SERVER_URL='http://127.0.0.1:%s' " \
     "$2" "$1" "$3" "$PKEEPER_PORT"
 }
 
@@ -1132,7 +1132,7 @@ seed_grants() {
   # keeper-provisioned envs).
   pk_client_mode && return 0
   [ -d "$PKEEPER_DIR" ] || return 0
-  local g=blue-secretary env="${ENV:-dev}"
+  local g=blue-director env="${ENV:-dev}"
   local pairs=(
     "$g/$env/voice-server $g/$env/blue-director"
     "$g/$env/voice-server $g/shared/stt-server"
@@ -1249,7 +1249,7 @@ window_env() {
   # Keeper without config plumbing (secretary-tools defaults
   # group/role; only env varies per stack). Deliberately absent from
   # the shared sidecar — it is env-agnostic and canonical-dev.
-  WIN_PK_ENV="PKEEPER_GROUP=blue-secretary PKEEPER_ENV='${ENV:-dev}'"
+  WIN_PK_ENV="PKEEPER_GROUP=blue-director PKEEPER_ENV='${ENV:-dev}'"
   # BLUE_REPO_*: the checkout each window's code comes from — $ROOT
   # for the bluedirector services and vite, $SIDECAR_DIR for the
   # blue-agent sidecars (a separate repo).
@@ -1329,8 +1329,8 @@ TG_RESOLVED="" TG_TOKEN="" TG_DIR_TOKEN="" TG_STT_TOKEN="" TG_CONFIG=""
 resolve_telegram_env() {
   [ -n "$TG_RESOLVED" ] && return 0
   TG_RESOLVED=1
-  local g=blue-secretary env="${ENV:-dev}"
-  TG_CONFIG="$HOME/.config/blue-secretary/${env}.telegram-client.yaml"
+  local g=blue-director env="${ENV:-dev}"
+  TG_CONFIG="$HOME/.config/blue-director/${env}.telegram-client.yaml"
   command -v pkeeper >/dev/null 2>&1 || return 0
   local id="$IDENT_TELEGRAM"
   [ -z "$id" ] && \
@@ -1368,7 +1368,7 @@ seed_telegram_config() {
 build_cmd_telegram() {
   resolve_telegram_env
   if [ -z "$TG_TOKEN" ]; then
-    echo "telegram: no TELEGRAM_BOT_TOKEN for env '${ENV:-dev}' — store it: port-keeper secret set blue-secretary/${ENV:-dev}/blue-telegram-client TELEGRAM_BOT_TOKEN; window skipped" >&2
+    echo "telegram: no TELEGRAM_BOT_TOKEN for env '${ENV:-dev}' — store it: port-keeper secret set blue-director/${ENV:-dev}/blue-telegram-client TELEGRAM_BOT_TOKEN; window skipped" >&2
     return 0
   fi
   seed_telegram_config
@@ -1393,8 +1393,8 @@ SMS_RESOLVED="" SMS_CONFIG="" SMS_DIR_TOKEN=""
 resolve_sms_env() {
   [ -n "$SMS_RESOLVED" ] && return 0
   SMS_RESOLVED=1
-  local g=blue-secretary env="${ENV:-dev}"
-  SMS_CONFIG="$HOME/.config/blue-secretary/${env}.sms-client.yaml"
+  local g=blue-director env="${ENV:-dev}"
+  SMS_CONFIG="$HOME/.config/blue-director/${env}.sms-client.yaml"
   command -v pkeeper >/dev/null 2>&1 || return 0
   local id="$IDENT_SMSCLIENT"
   [ -z "$id" ] && \
@@ -1419,8 +1419,8 @@ seed_sms_config() {
   # The retired shared config migrates onto the first env that opts in.
   if [ ! -f "$SMS_CONFIG" ]; then
     local legacy
-    for legacy in "$HOME/.config/blue-secretary/sms-client.yaml" \
-                  "$HOME/.config/blue-secretary/sms-gateway.yaml"; do
+    for legacy in "$HOME/.config/blue-director/sms-client.yaml" \
+                  "$HOME/.config/blue-director/sms-gateway.yaml"; do
       if [ -f "$legacy" ]; then
         cp "$legacy" "$SMS_CONFIG"
         echo "smsclient: migrated $(basename "$legacy") -> $(basename "$SMS_CONFIG")"
@@ -2212,7 +2212,7 @@ ops_prereqs() {
     [ "$SINGLE_USER" = 0 ] || env_args+=(--single-user)
     if ! "$ROOT/scripts/bsec" config --for secagent "${env_args[@]}" \
         -o "$HOME_DIR/temp/secagent-config.json"; then
-      echo "secagent config generation failed — review ~/.config/blue-secretary/${ENV:+$ENV.}agent_config.yaml" >&2
+      echo "secagent config generation failed — review ~/.config/blue-director/${ENV:+$ENV.}agent_config.yaml" >&2
       echo "Host-single mode (--single-user) requires a config without isolated accounts; otherwise declare agent.secretary.user." >&2
       exit 1
     fi
@@ -2945,7 +2945,7 @@ launch_stack() {
     [ "$SINGLE_USER" = 0 ] || env_args+=(--single-user)
     if ! "$ROOT/scripts/bsec" config --for secagent "${env_args[@]}" \
         -o "$HOME_DIR/temp/secagent-config.json"; then
-      echo "secagent config generation failed — review ~/.config/blue-secretary/${ENV:+$ENV.}agent_config.yaml" >&2
+      echo "secagent config generation failed — review ~/.config/blue-director/${ENV:+$ENV.}agent_config.yaml" >&2
       echo "Host-single mode (--single-user) requires a config without isolated accounts; otherwise declare agent.secretary.user." >&2
       exit 1
     fi

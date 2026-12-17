@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""migrate-to-blue-director — rename a pre-rename install's local state.
+
+Hard-cut companion to the blue-secretary→blue-director rename: a dumb
+search-replace, deliberately NOT wired into bsec/blauncher/provision —
+run it once by hand on machines that still have blue-secretary dirs.
+
+Scope (current user only):
+  * moves ~/.config/blue-secretary      -> blue-director
+         ~/.local/share/blue-secretary  -> blue-director
+         ~/.local/state/blue-secretary  -> blue-director
+         ~/.cache/blue-secretary        -> blue-director
+  * rewrites 'blue-secretary' -> 'blue-director' and
+    'BLUE_SECRETARY' -> 'BLUE_DIRECTOR' inside every text file under
+    the moved dirs (agent_config.yaml, config.yaml, secretary_url,
+    docker state, local.env, …) and inside the Port Keeper vault
+    (~/.config/port-keeper/{registry.yaml,port_keeper.yaml}).
+  * path-valued yaml keys (folder:/home_dir:/… checkout paths) are
+    reported as 'review' instead of rewritten — renaming a checkout on
+    disk is the operator's call, not the script's.
+  * warns about minted client credentials: H1s embed the old
+    'blue-secretary:1' realm — they must be re-entered, not migrated.
+
+Dry-run by default; --yes applies. Idempotent.
+"""
+
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+
+TOKENS = (
+    (re.compile(r"blue-secretary"), "blue-director"),
+    (re.compile(r"BLUE_SECRETARY"), "BLUE_DIRECTOR"),
+)
+
+PRODUCT_DIRS = (
+    (".config", "blue-secretary", "blue-director"),
+    (".local/share", "blue-secretary", "blue-director"),
+    (".local/state", "blue-secretary", "blue-director"),
+    (".cache", "blue-secretary", "blue-director"),
+)
+
+KEEPER_FILES = (
+    ".config/port-keeper/registry.yaml",
+    ".config/port-keeper/port_keeper.yaml",
+)
+
+# Yaml keys whose values are filesystem paths (checkouts, homes) —
+# renamed checkouts are an operator decision; the script reports them.
+PATH_KEY = re.compile(
+    r"^\s*-?\s*(folder|home_dir|path|dir|root|repo|source|clone|"
+    r"checkout|workdir|workspace|repo_dir|projects_root)\s*:"
+)
+
+BAK_SUFFIX = ".pre-blue-director.bak"
+
+
+def _rewrite_line(line: str) -> str:
+    for pat, repl in TOKENS:
+        line = pat.sub(repl, line)
+    return line
+
+
+def _hit(line: str) -> bool:
+    return line != _rewrite_line(line)
+
+
+def _scan_file(path: Path, key_aware: bool):
+    """Return (changed_lines, review_lines) or None for non-text."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if BAK_SUFFIX in path.name:
+        return ([], [])
+    changed, review = [], []
+    for n, line in enumerate(text.splitlines(keepends=True), 1):
+        if not _hit(line):
+            continue
+        if key_aware and PATH_KEY.match(line):
+            review.append((n, line.rstrip("\n")))
+        else:
+            changed.append((n, line.rstrip("\n"),
+                            _rewrite_line(line).rstrip("\n")))
+    return changed, review
+
+
+def _write_file(path: Path, changed: list) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    for n, _old, new in changed:
+        lines[n - 1] = new + "\n"
+    bak = path.with_name(path.name + BAK_SUFFIX)
+    if not bak.exists():
+        bak.write_bytes(path.read_bytes())
+    path.write_text("".join(lines), encoding="utf-8")
+
+
+def _h1_warn(path: Path) -> bool:
+    try:
+        return '"h1"' in path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        prog="migrate-to-blue-director",
+        description="Rename pre-rename blue-secretary user state to "
+        "blue-director (dry-run unless --yes).",
+    )
+    ap.add_argument("--yes", action="store_true",
+                    help="apply the moves/rewrites (default: dry-run)")
+    args = ap.parse_args()
+    apply = args.yes
+    home = Path.home()
+    tag = "APPLY" if apply else "DRY-RUN"
+    moved, edited, reviewed, warned = 0, 0, 0, 0
+
+    def report_file(path: Path, key_aware: bool) -> None:
+        nonlocal edited, reviewed, warned
+        scan = _scan_file(path, key_aware)
+        if scan is None:
+            print(f"review {path}  (not utf-8 text)")
+            reviewed += 1
+            return
+        if _h1_warn(path):
+            print(f"warn   {path}  stored h1 was minted under the "
+                  f"'blue-secretary:1' realm — re-enter the password")
+            warned += 1
+        changed, review = scan
+        for n, line in review:
+            print(f"review {path}:{n}  {line.strip()}")
+        reviewed += len(review)
+        if not changed:
+            return
+        print(f"{'edit ' if apply else 'would edit '} {path}")
+        for n, old, new in changed:
+            print(f"    {n}: - {old.strip()}")
+            print(f"    {n}: + {new.strip()}")
+        if apply:
+            _write_file(path, changed)
+        edited += 1
+
+    # Content first, dir moves after — the scan walks the legacy dirs.
+    for base, old, new in PRODUCT_DIRS:
+        legacy = home / base / old
+        target = home / base / new
+        if legacy.is_symlink():
+            print(f"review {legacy}  symlink — repoint it at "
+                  f"'{new}' by hand")
+            reviewed += 1
+        elif legacy.is_dir():
+            for dirpath, dirnames, filenames in os.walk(legacy):
+                dirnames.sort()
+                for name in sorted(filenames):
+                    p = Path(dirpath) / name
+                    if p.is_symlink() or not p.is_file():
+                        continue
+                    report_file(p, key_aware=name.endswith((".yaml", ".yml")))
+            if target.exists():
+                print(f"review {legacy}  BOTH dirs exist — merge by "
+                      f"hand into {target}")
+                reviewed += 1
+            else:
+                print(f"{'move ' if apply else 'would move '} "
+                      f"{legacy} -> {target}")
+                if apply:
+                    legacy.rename(target)
+                moved += 1
+
+    for rel in KEEPER_FILES:
+        p = home / rel
+        if p.is_file():
+            report_file(p, key_aware=True)
+
+    print(f"{tag}: {moved} dir move(s), {edited} file(s) with rewrites, "
+          f"{reviewed} line(s) for manual review"
+          + (f", {warned} credential warning(s)" if warned else ""))
+    if not apply:
+        print("re-run with --yes to apply")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -6,15 +6,15 @@ import { execSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const GROUP = 'blue-secretary'
+const GROUP = 'blue-director'
 /** `E2E_ENV` points the suite at another keeper env (e.g. an
- * ephemeral `pkeeper env create blue-secretary` one) when the test
+ * ephemeral `pkeeper env create blue-director` one) when the test
  * env's ports are taken by a foreign process. */
 const ENV = process.env.E2E_ENV ?? 'test'
 
 /** Throwaway secretary home — recreated per run by globalSetup; the
  * agent server also runs with HOME pointed here so user-level
- * ~/.config/blue-secretary never leaks in. */
+ * ~/.config/blue-director never leaks in. */
 export const E2E_HOME = join(tmpdir(), 'blueclient-e2e-home')
 
 function pkeeper(args: string): string {

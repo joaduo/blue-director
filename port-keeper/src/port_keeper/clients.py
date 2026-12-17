@@ -21,8 +21,11 @@ import secrets
 # Domain separator for the client-side hash: the realm + scheme
 # version so H1 is never a bare SHA-256 of the user's password (no
 # rainbow-table lookup, no reuse of the same hash across services,
-# and the scheme can rotate as :2, :3, …).
-CREDENTIAL_CONTEXT = "blue-secretary:1"
+# and the scheme can rotate as :2, :3, …). The realm moved with the
+# product rename (was "blue-secretary:1") — every stored H2 embeds
+# it, so clients minted under the old realm must re-authenticate
+# (re-enter the password; H1s are not portable).
+CREDENTIAL_CONTEXT = "blue-director:1"
 
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
 _SCRYPT_MAXMEM = 64 * 1024 * 1024

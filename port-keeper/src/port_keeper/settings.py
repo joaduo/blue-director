@@ -68,7 +68,7 @@ class EphemeralSettings:
 # services fall back to them when their own role has no such secret.
 # A config `ephemeral.templates` block replaces the built-ins wholesale.
 DEFAULT_ENV_TEMPLATES: dict[str, EnvTemplate] = {
-    "blue-secretary": EnvTemplate(
+    "blue-director": EnvTemplate(
         prefix="dev",
         roles=(
             "voice-server",
@@ -79,18 +79,18 @@ DEFAULT_ENV_TEMPLATES: dict[str, EnvTemplate] = {
         ),
         grants=(
             ("voice-server", "blue-director"),
-            ("voice-server", "blue-secretary/shared/stt-server"),
+            ("voice-server", "blue-director/shared/stt-server"),
             # The director owns the uploaded-take intake now — it
             # calls the shared STT service itself (detect-speech
             # preflight + transcribe).
-            ("blue-director", "blue-secretary/shared/stt-server"),
+            ("blue-director", "blue-director/shared/stt-server"),
             ("blue-director", "blue-agent"),
             ("blue-director", "blue-agent-secretary"),
-            ("voice-server", "blue-secretary/shared/voice-server:*"),
-            ("blue-director", "blue-secretary/shared/blue-director:*"),
-            ("blue-agent", "blue-secretary/shared/blue-agent:*"),
+            ("voice-server", "blue-director/shared/voice-server:*"),
+            ("blue-director", "blue-director/shared/blue-director:*"),
+            ("blue-agent", "blue-director/shared/blue-agent:*"),
             # Same package as blue-agent — reads the same canonical copy.
-            ("blue-agent-secretary", "blue-secretary/shared/blue-agent:*"),
+            ("blue-agent-secretary", "blue-director/shared/blue-agent:*"),
             # The env's secrets UI brokers writes through the director —
             # on the env's own roles only, never the shared mirror.
             (

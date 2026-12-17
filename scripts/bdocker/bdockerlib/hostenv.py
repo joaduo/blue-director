@@ -91,12 +91,12 @@ class HostStack:
         return self.repo
 
     def folder(self) -> Path:
-        """The selected env's code checkout — BLUE_SECRETARY_<ENV>_DIR
+        """The selected env's code checkout — BLUE_DIRECTOR_<ENV>_DIR
         or the launch profile's ``folder`` when readable (a profile
         pointing at another user's checkout falls back, like
         bdirector)."""
         env = self.spec.name
-        explicit = os.environ.get(f"BLUE_SECRETARY_{env.upper()}_DIR")
+        explicit = os.environ.get(f"BLUE_DIRECTOR_{env.upper()}_DIR")
         if explicit:
             return Path(explicit).expanduser()
         prof = self.launch_profile(env).get("folder")
@@ -146,12 +146,12 @@ class HostStack:
         return self._sidecar_mode
 
     def home(self) -> Path:
-        """--home > BLUE_SECRETARY_<ENV>_HOME > the profile's home_dir >
+        """--home > BLUE_DIRECTOR_<ENV>_HOME > the profile's home_dir >
         the config-resolved home (agent.secretary.user.path or the
         default data dir)."""
         if self.spec.home_explicit:
             return self.spec.home
-        env_var = os.environ.get(f"BLUE_SECRETARY_{self.spec.name.upper()}_HOME")
+        env_var = os.environ.get(f"BLUE_DIRECTOR_{self.spec.name.upper()}_HOME")
         if env_var:
             return Path(env_var).expanduser()
         prof = self.launch_profile(self.spec.name).get("home_dir")

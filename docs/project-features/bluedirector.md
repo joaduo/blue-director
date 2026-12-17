@@ -1,7 +1,7 @@
 # bluedirector — secretary server
 
 The secretary server (`bluedirector serve`, Port Keeper role
-`blue-secretary/<env>/blue-director`, dev :8766) owns conversations,
+`blue-director/<env>/blue-director`, dev :8766) owns conversations,
 turns, the event bus, the REST surface and the secretary's own agent
 session. This file summarizes capabilities and locations; the bus
 contract is canonical in `docs/reference/event-bus.md` and the operator
@@ -176,7 +176,7 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
 
 ## Configuration and secretary home
 
-- Config: `~/.config/blue-secretary/config.yaml` + `agent_config.yaml`
+- Config: `~/.config/blue-director/config.yaml` + `agent_config.yaml`
   (`<env>.`-prefixed variants via `--env`/`BLUEDIRECTOR_ENV`, strict).
   Canonical key reference: `docs/config.example.yaml` +
   `docs/agent_config.example.yaml`.
@@ -192,7 +192,7 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
   server-managed state (`conversations/`, `recordings/`, `voices/`).
   Resolution: `--home` > `BLUEDIRECTOR_HOME` > cwd;
   `scripts/setup/create_secretary_home_repo.sh` mints new homes.
-- Secrets: `~/.config/blue-secretary/local.env` (in-home `.local.env` is
+- Secrets: `~/.config/blue-director/local.env` (in-home `.local.env` is
   a deprecated fallback).
 
 ## Module map — who owns what

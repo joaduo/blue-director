@@ -4,12 +4,12 @@ Blue Telegram Client (``blue-telegram/client/``) is env-scope like
 blue-director, not shared infra: one bot per environment
 (``blue-telegram-<env>`` in its own compose project), one bot token
 per environment on the keeper role
-``blue-secretary/<env>/blue-telegram-client`` — that record's only
+``blue-director/<env>/blue-telegram-client`` — that record's only
 payload is the ``TELEGRAM_BOT_TOKEN`` named secret (the client
 long-polls; nothing listens on the "port").
 
 ``bsec telegram up --env <env>`` is an idempotent reconcile: seeds
-``~/.config/blue-secretary/<env>.telegram-client.yaml`` from the repo
+``~/.config/blue-director/<env>.telegram-client.yaml`` from the repo
 example on first run, registers the env's keeper role, resolves the
 whole wiring from Port Keeper — the bot token, the env director's URL
 (``host.docker.internal:<blue-director port>`` — the same keeper

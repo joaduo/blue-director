@@ -1,7 +1,7 @@
 """Request authentication for the blue-agent sidecar.
 
 Internal service: only Bearer auth — callers (the secretary, via the
-PortKeeper ``blue-secretary/<env>/blue-agent`` grant) present the
+PortKeeper ``blue-director/<env>/blue-agent`` grant) present the
 sidecar's access token. Resolution order is file → env → keeper: a
 seeded ``credentials.json`` (``/run/blue-seed/`` in docker, overridable
 via ``BLUE_CREDENTIALS_FILE``), then ``PKEEPER_ACCESS_TOKEN``, then the

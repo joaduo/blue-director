@@ -18,7 +18,7 @@ from port_keeper.settings import (
 from port_keeper.storage import Storage
 
 PORT_RANGE = (39100, 39199)
-G = "blue-secretary"  # keeper group (the built-in env template)
+G = "blue-director"  # keeper group (the built-in env template)
 
 
 def make_settings(tmp_path, **eph):

@@ -9,10 +9,10 @@ command guide: `port-keeper/docs/port-keeper-commands-guide.md`.
 
 ## What Blue Director uses it for
 
-- Port ownership: every service port is a `blue-secretary/<env>/<role>`
+- Port ownership: every service port is a `blue-director/<env>/<role>`
   record (`dev`: voice 8765, director 8766, worker sidecar 8767, secagent
   8771, vite 5177; `beta` and `test` get their own chunks; shared roles
-  live under `blue-secretary/shared/`). Launchers resolve ports via
+  live under `blue-director/shared/`). Launchers resolve ports via
   `pkeeper get` — there is no fallback table; a keeper outage aborts the
   launch.
 - Launch profiles: a role record can carry `home_dir`, checkout dirs and
@@ -31,8 +31,8 @@ command guide: `port-keeper/docs/port-keeper-commands-guide.md`.
 - `scripts/blauncher` mints each service's identity key via
   the launcher's mint key (master or a scoped minter — `minters:` maps a
   caller to `g/e/r` scope patterns) and seeds the grants
-  (`voice-server`→`blue-secretary`+`stt-server`, `blue-secretary`→
-  `blue-agent*` sidecars, each role→`blue-secretary/shared/<role>:*`);
+  (`voice-server`→`blue-director`+`stt-server`, `blue-director`→
+  `blue-agent*` sidecars, each role→`blue-director/shared/<role>:*`);
   `PKEEPER_IDENTITY`/`PKEEPER_IDENTITY_KEY` go per window — the mint key
   itself never enters a service process.
 - Services read peer access tokens and named secrets (`GROQ_API_KEY`,
@@ -40,14 +40,14 @@ command guide: `port-keeper/docs/port-keeper-commands-guide.md`.
   `CLAUDE_CODE_OAUTH_TOKEN`) from `POST /credentials` — `export_secrets`
   in `bluedirector/keeper.py` + `blue-agent/blue_agent/netaccess.py` (kept aligned
   by `tests/test_keeper_secrets.py`): `local.env` wins, then the
-  service's own role, then `blue-secretary/shared/<role>`; a `g/e/r:*`
+  service's own role, then `blue-director/shared/<role>`; a `g/e/r:*`
   wildcard grant serves every named secret of the target, never its
   access token.
 - Incoming requests pass `bluedirector/net_access.py` `AuthGate` (ASGI,
   HTTP+WS) with exactly two credential kinds: services send
   `Authorization: Bearer <target's access token>`; human clients send
   `user:H1` (Basic or `?user=&password=` on the WS) where
-  `H1 = sha256("blue-secretary:1:" + user + ":" + password)` — servers
+  `H1 = sha256("blue-director:1:" + user + ":" + password)` — servers
   forward H1 to `POST /clients/verify` (registry `clients:` stores
   `scrypt(H1)`; keys may be env-namespaced). `/health*`/`/docs`/
   `/openapi.json`/`/version` stay public; `GET /auth/check` is the

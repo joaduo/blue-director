@@ -15,10 +15,10 @@ export PATH="/root/.local/bin:/usr/local/bin:$PATH"
 export BLUE_WEB_CLIENT_BIND=0.0.0.0
 
 SRC=/opt/blue
-CONF=/root/.config/blue-secretary
+CONF=/root/.config/blue-director
 ENV_NAME="${BLUE_ENV:-prod}"
 MODE=single
-HOME_DIR="/root/.local/share/blue-secretary/$ENV_NAME"
+HOME_DIR="/root/.local/share/blue-director/$ENV_NAME"
 TS_PORT=""
 if [ -f "$CONF/release.env" ]; then
   . "$CONF/release.env"

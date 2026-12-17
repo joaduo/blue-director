@@ -15,7 +15,7 @@ summarized in `docs/project-features/docker-runtime.md`.
   `bsec`, `bagent`, `bdocker`, `blauncher`, `bdirector`, `bdev`,
   `devservers`) + `git-*` copies,
   `~/.local/lib/screen_stack.sh`, `bsec init` (seeds
-  `~/.config/blue-secretary/` configs), `blueclient` `npm ci`.
+  `~/.config/blue-director/` configs), `blueclient` `npm ci`.
   `--check` verifies; `--check-local-bin`/`--install-local-bin` manage
   shell PATHs; `--setup-linux`/`--with-android` invoke consented
   prerequisite setup.
@@ -53,7 +53,7 @@ summarized in `docs/project-features/docker-runtime.md`.
   `bdockerlib.services` table — one `SVC_TABLE` view drives
   `-s/-b/-r/-k/-S` ops, group expansion (`env`/`shared`/`all`) and
   dispatch order.
-- Ports come from Port Keeper (`blue-secretary/<env>/<role>`) —
+- Ports come from Port Keeper (`blue-director/<env>/<role>`) —
   mandatory, no fallback table. For host envs `bdocker` resolves them
   itself and passes `-p vo=…,dr=…,wk=…,sec=…,web=…,stt=…,sms=…`
   plus `--home` + the launch-profile dirs (the keeper `groups:` launch
@@ -66,14 +66,14 @@ summarized in `docs/project-features/docker-runtime.md`.
   that service — `screen -x -p <window>` when it has a screen window,
   `docker logs -f` for container-backed services (a dockerized
   secagent/director, `git` → `blue-gitserver`), `tail -f` for file
-  logs (`and` → `~/.config/blue-secretary/android-reverse.log`) and
+  logs (`and` → `~/.config/blue-director/android-reverse.log`) and
   daemon-backend window logs. Ctrl-C exits the follow. A bare `-x` on
   the daemon backend tails `$SESSION-*.log`. `-S` lists `git`/`and`
   among the shared probes (report-only; `-S and`/`-S git` echo the
   `bsec` reports).
 - Supervisor backend `--supervisor auto|screen|daemon`
   (`SCREEN_STACK_BACKEND`): `auto` probes screen, else detached `setsid`
-  processes + pidfiles + `~/.cache/blue-secretary/logs/`.
+  processes + pidfiles + `~/.cache/blue-director/logs/`.
 - Per-env wiring rides env vars exported per window:
   `BLUEBUTTON_AGENT_URL`, `BLUEBUTTON_RUNNER_URL`,
   `BLUEBUTTON_SECAGENT_URL`, `BLUEBUTTON_STT_URL`,
@@ -113,8 +113,19 @@ summarized in `docs/project-features/docker-runtime.md`.
   `bsec docker|gitserver|smsclient|android` (see docker-runtime +
   `docs/operations/gitserver.md`; `android`/`and` is the SMS phone's
   adb-reverse supervisor — `docs/project-features/blue-sms.md`).
+- `scripts/migrate-to-blue-director` — one-shot rename for machines
+  that still carry pre-rename `blue-secretary` state (no runtime
+  compat exists: the code only ever reads `blue-director`). Dry-run by
+  default, `--yes` applies: moves `blue-secretary` dirs under
+  `~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache` to
+  `blue-director` and rewrites `blue-secretary`/`BLUE_SECRETARY`
+  tokens inside them plus the Port Keeper vault
+  (`registry.yaml`/`port_keeper.yaml` — path-valued keys like
+  `folder:`/`home_dir:` are reported for manual review). Client
+  credentials don't survive: the H1 realm moved to
+  `blue-director:1`, so stored passwords get re-entered once.
 - Config resolution: `--config` > `BSEC_AGENT_CONFIG` >
-  `~/.config/blue-secretary/[<env>.]agent_config.yaml`.
+  `~/.config/blue-director/[<env>.]agent_config.yaml`.
 - Isolation design: `docs/reference/devin-acp-second-user.md`; macOS
   node/pnpm provisioning for agent users is shared machine-level
   (Homebrew + group pnpm store).

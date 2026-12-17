@@ -25,15 +25,15 @@ runs the checkout it points to; use `--repo DIR` (or the worktree's own
 
 ## What `up` does
 
-1. **`env create blue-secretary`** on the shared Port Keeper daemon
+1. **`env create blue-director`** on the shared Port Keeper daemon
    (`POST /envs`). The keeper:
    - names the env `dev-<6 hex>`, so callers can't take `dev`, `beta`
      or another worker's env;
    - gives a port in a fresh chunk to each of `voice-server`,
      `blue-director`, `blue-agent`, `blue-agent-secretary` and
      `blue-web-client`;
-   - creates the launcher identity `blue-secretary/<env>/launcher`, with
-     mint scope `blue-secretary/<env>/*` only;
+   - creates the launcher identity `blue-director/<env>/launcher`, with
+     mint scope `blue-director/<env>/*` only;
    - seeds the stack's grants (the same pairs as the launcher's
      `seed_grants`) plus `<env>/voice-server → shared/stt-server`,
      `<env>/blue-director → shared/stt-server` (the director owns the
@@ -55,10 +55,10 @@ runs the checkout it points to; use `--repo DIR` (or the worktree's own
    (gitignored, created by `scripts/setup/create_secretary_home_repo.sh`). It is kept
    across `up`/`down`, so memory persists. It also seeds per-env
    configs with `bsec init --env <env> --single-user` (in
-   `~/.config/blue-secretary/<env>.{config,agent_config}.yaml`). These
+   `~/.config/blue-director/<env>.{config,agent_config}.yaml`). These
    names are unique per env, so they never collide across worktrees.
    API keys come from the keeper's [shared secrets](#shared-secrets)
-   (values already set in `~/.config/blue-secretary/local.env` win).
+   (values already set in `~/.config/blue-director/local.env` win).
 5. **Runs `scripts/blauncher/blauncher -e <env>`** with the env's ports and
    `--single-user --sidecar private --stt-reuse-only --no-seed-grants`
    (host-single: every process runs as this user — no accounts, no
@@ -68,7 +68,7 @@ runs the checkout it points to; use `--repo DIR` (or the worktree's own
 ### Shared STT: reuse only
 
 An ephemeral env never starts the shared `blue-stt` service, because of
-its RAM cost. If `blue-secretary/shared/stt-server` answers, the
+its RAM cost. If `blue-director/shared/stt-server` answers, the
 director's take intake (and the voice satellite, when present) uses it.
 If it is registered but down, the launch warns and continues
 transcription-degraded: uploads and mic takes fail until the service is
@@ -84,9 +84,9 @@ granted read access to that copy:
 
 | Canonical role                      | Secrets                                                          | Read by                                  |
 |-------------------------------------|------------------------------------------------------------------|------------------------------------------|
-| `blue-secretary/shared/blue-agent`     | `DEVIN_API_KEY`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` | `<env>/blue-agent`, `<env>/blue-agent-secretary` |
-| `blue-secretary/shared/blue-director`  | `GITHUB_TOKEN`, `GROQ_API_KEY`                                 | `<env>/blue-director`                    |
-| `blue-secretary/shared/voice-server`   | `GROQ_API_KEY`                                                 | `<env>/voice-server`                     |
+| `blue-director/shared/blue-agent`     | `DEVIN_API_KEY`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` | `<env>/blue-agent`, `<env>/blue-agent-secretary` |
+| `blue-director/shared/blue-director`  | `GITHUB_TOKEN`, `GROQ_API_KEY`                                 | `<env>/blue-director`                    |
+| `blue-director/shared/voice-server`   | `GROQ_API_KEY`                                                 | `<env>/voice-server`                     |
 
 Lookup, per secret name, at service boot (`export_secrets` in
 `bluedirector/keeper.py` and `blue-agent/blue_agent/netaccess.py`):
@@ -94,7 +94,7 @@ Lookup, per secret name, at service boot (`export_secrets` in
 1. a value already in the process env (`local.env`) wins;
 2. then the service's **own role** — set `NAME` on `<env>/<role>` to
    override the shared value for one env;
-3. then `blue-secretary/shared/<role>` (the sidecars use
+3. then `blue-director/shared/<role>` (the sidecars use
    `shared/blue-agent` for both instances). The keeper serves it only
    if the caller holds the grant, so services need no config.
 
@@ -118,7 +118,7 @@ into `secret set`:
 
 ```sh
 pk=port-keeper   # or: uv run --project port-keeper port-keeper
-G=blue-secretary
+G=blue-director
 for n in DEVIN_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN; do
   $pk secret get $G/dev/blue-agent $n | $pk secret set $G/shared/blue-agent $n
 done
@@ -156,14 +156,14 @@ ports and deletes the env's identities, grants and minter. A later
 ## Guardrails
 
 - A leaked minter key controls only its own disposable env. Its scope
-  is exactly `blue-secretary/<env>/*`, so it can't mint `shared/*`,
+  is exactly `blue-director/<env>/*`, so it can't mint `shared/*`,
   `dev`, `beta` or other workers' identities.
 - `env create` is unauthenticated, but the daemon is loopback-only and
   browser origins are gated. Two limits bound abuse: a concurrent-env
   cap (`ephemeral.max_envs`, default 8, otherwise HTTP 429) and the TTL
   sweeper.
 - The env's roles, prefix and grants come from the keeper owner's
-  `ephemeral.templates`, or the built-in `blue-secretary` template.
+  `ephemeral.templates`, or the built-in `blue-director` template.
   The caller picks only the group and the TTL, so a worker can't grant
   itself access to anything else.
 

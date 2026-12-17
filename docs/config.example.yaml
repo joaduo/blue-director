@@ -1,7 +1,7 @@
 # Voice server + shared client config (config.yaml).
 # The voice server reads ONLY this file; the director merges
 # agent_config.yaml on top (see docs/agent_config.example.yaml).
-# Example only — copy to ~/.config/blue-secretary/config.yaml by hand
+# Example only — copy to ~/.config/blue-director/config.yaml by hand
 # (per-env variant: <env>.config.yaml) and adjust.
 
 # Authentication: no `auth:` block exists any more. Human clients

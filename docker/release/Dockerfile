@@ -118,13 +118,13 @@ RUN cd blueclient && npm run build
 # /data — the single state volume. Everything persistent lives under
 # it; these paths are symlinks so nothing ever lands outside:
 #   /data/config    → /root/.config            (env configs + keeper vault)
-#   /data/home      → /root/.local/share/blue-secretary  (env homes)
+#   /data/home      → /root/.local/share/blue-director  (env homes)
 #   /data/ssh       → /root/.ssh               (gitserver client key)
 #   /data/git       → /srv/git                 (bare store + `git` home)
 #   /data/etc-blue  → /etc/blue                (authorized_keys enrollment)
 #   /data/tailscale → /var/lib/tailscale       (node key + serve config)
 #   /data/homes     → /home                    (multi-lane account homes)
-#   /data/logs      → /root/.cache/blue-secretary/logs   (window logs)
+#   /data/logs      → /root/.cache/blue-director/logs   (window logs)
 # The rest of /root/.cache stays container-local: it holds pidfiles and
 # run-dir state that MUST NOT survive a container restart.
 RUN mkdir -p /data \
@@ -132,10 +132,10 @@ RUN mkdir -p /data \
     else mkdir -p /data/config; fi \
  && ln -sfn /data/config /root/.config \
  && mkdir -p /root/.local/share \
- && if [ -d /root/.local/share/blue-secretary ]; then \
-      mv /root/.local/share/blue-secretary /data/home ; \
+ && if [ -d /root/.local/share/blue-director ]; then \
+      mv /root/.local/share/blue-director /data/home ; \
     else mkdir -p /data/home ; fi \
- && ln -sfn /data/home /root/.local/share/blue-secretary \
+ && ln -sfn /data/home /root/.local/share/blue-director \
  && if [ -d /root/.ssh ]; then mv /root/.ssh /data/ssh; \
     else mkdir -p /data/ssh; fi \
  && chmod 700 /data/ssh \
@@ -151,8 +151,8 @@ RUN mkdir -p /data \
  && if [ -d /home ]; then mv /home /data/homes; \
     else mkdir -p /data/homes; fi \
  && ln -sfn /data/homes /home \
- && mkdir -p /root/.cache/blue-secretary /data/logs \
- && ln -sfn /data/logs /root/.cache/blue-secretary/logs
+ && mkdir -p /root/.cache/blue-director /data/logs \
+ && ln -sfn /data/logs /root/.cache/blue-director/logs
 
 # In-container orchestration (kept in the repo so the image tracks it;
 # also copied onto PATH for `docker exec` ergonomics).

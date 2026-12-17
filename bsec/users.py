@@ -1842,7 +1842,7 @@ def _doctor_secretary(name: str, cfg: dict) -> None:
 
 
 def _config_dir() -> Path:
-    return Path("~/.config/blue-secretary").expanduser()
+    return Path("~/.config/blue-director").expanduser()
 
 
 def _resolve_env(env: str | None) -> str:
@@ -1852,7 +1852,7 @@ def _resolve_env(env: str | None) -> str:
 
 def _resolve_config_path(path: str | None, env: str | None = None) -> Path:
     """--config > $BSEC_AGENT_CONFIG >
-    ~/.config/blue-secretary/[<env>.]agent_config.yaml."""
+    ~/.config/blue-director/[<env>.]agent_config.yaml."""
     if path:
         return Path(path).expanduser()
     if os.environ.get("BSEC_AGENT_CONFIG"):
@@ -1925,7 +1925,7 @@ def _repo_root() -> Path:
 
 
 def cmd_init(env: str | None = None, *, single_user: bool = False) -> None:
-    """Seed ~/.config/blue-secretary/ for the current user —
+    """Seed ~/.config/blue-director/ for the current user —
     [<env>.]agent_config.yaml from the repo example + a minimal
     [<env>.]config.yaml. Existing files are never overwritten."""
     e = _resolve_env(env)

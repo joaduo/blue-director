@@ -50,11 +50,11 @@ allowed chat to *its env's* director event bus. Canonical detail
   one "private bot" reply per hour, then silence.
 - Lifecycle: `bsec telegram up|down|status --env <env>`
   (`bsec/telegramclient.py`) seeds
-  `~/.config/blue-secretary/<env>.telegram-client.yaml` and composes
+  `~/.config/blue-director/<env>.telegram-client.yaml` and composes
   the `blue-telegram-<env>` container on the `blue-agent` network —
   outbound to `api.telegram.org` only, no published ports. The bot
   token lives on the env's keeper role
-  `blue-secretary/<env>/blue-telegram-client` as the
+  `blue-director/<env>/blue-telegram-client` as the
   `TELEGRAM_BOT_TOKEN` named secret; `up` resolves the rest of the
   wiring (env director + shared STT URLs and access tokens) from Port
   Keeper and injects it as env vars — the config file holds policy

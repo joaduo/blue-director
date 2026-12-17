@@ -4,7 +4,7 @@
 # host_sleep tool.
 #
 # `pmset schedule` is root-only, so this installs an args-pinned
-# fragment /etc/sudoers.d/blue-secretary-wake-<user> covering just the
+# fragment /etc/sudoers.d/blue-director-wake-<user> covering just the
 # wake-family verbs (wake / wakeorpoweron scheduling, cancels) plus
 # `pmset sleepnow` — the tool's last-resort sleep path for a service
 # user with no GUI session (the dev-as-secretary layout). Shutdown/
@@ -39,10 +39,10 @@ fi
 
 for user in "${users[@]}"; do
     id "$user" >/dev/null 2>&1 || { echo "no such user: $user" >&2; exit 1; }
-    frag="$SUDOERS_DIR/blue-secretary-wake-$user"
-    tmp="$(mktemp -t blue-secretary-wake)"
+    frag="$SUDOERS_DIR/blue-director-wake-$user"
+    tmp="$(mktemp -t blue-director-wake)"
     cat > "$tmp" <<EOF
-# blue-secretary host_sleep: $user may schedule/cancel wake-family
+# blue-director host_sleep: $user may schedule/cancel wake-family
 # power events and sleep the host via pmset — nothing else. Installed
 # by scripts/setup/setup_wake_schedule.sh; delete this file to revoke.
 $user ALL=(root) NOPASSWD: $PMSET schedule wake *, $PMSET schedule wakeorpoweron *, $PMSET schedule cancel *, $PMSET sched cancelall, $PMSET sleepnow

@@ -415,7 +415,7 @@ def test_env_template_seeds_director_write_grant(tmp_path):
     seed["grants"] = {}
     reg = make_registry(tmp_path, seed)
     entry, key = reg.create_env(
-        "blue-secretary",
+        "blue-director",
         "dev",
         ("voice-server", "blue-director"),
         (
@@ -429,13 +429,13 @@ def test_env_template_seeds_director_write_grant(tmp_path):
         ttl=3600,
         max_envs=4,
     )
-    director = f"blue-secretary/{entry.env}/blue-director"
+    director = f"blue-director/{entry.env}/blue-director"
     assert (
-        reg.write_secret(director, "blue-secretary", entry.env,
+        reg.write_secret(director, "blue-director", entry.env,
                          "voice-server", "K", "v")
         == "created"
     )
     with pytest.raises(GrantDeniedError):
         reg.write_secret(
-            director, "blue-secretary", "shared", "voice-server", "K", "v"
+            director, "blue-director", "shared", "voice-server", "K", "v"
         )

@@ -1722,7 +1722,7 @@ def main(argv=None):
     if not wiring.bot_token:
         LOG.error(
             "no bot token — %s is resolved from the environment's "
-            "Port Keeper secret (blue-secretary/<env>/"
+            "Port Keeper secret (blue-director/<env>/"
             "blue-telegram-client %s); export it for manual runs",
             TOKEN_ENV, TOKEN_ENV,
         )

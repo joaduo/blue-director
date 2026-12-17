@@ -39,7 +39,7 @@ bdirector -dev -k env    # stop
 `bdirector -dev --echo` runs an agent-free smoke test.
 
 Configs seed into
-`~/.config/blue-secretary/` (`config.yaml` + `agent_config.yaml`,
+`~/.config/blue-director/` (`config.yaml` + `agent_config.yaml`,
 `<env>.`-prefixed per env).
 Secrets go in `local.env` (mode 600).
 The secretary home (the agent's workspace repo) is provisioned by

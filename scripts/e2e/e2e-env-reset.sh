@@ -35,7 +35,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BSEC="$ROOT/scripts/bsec"
-GROUP=blue-secretary
+GROUP=blue-director
 
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
@@ -69,10 +69,10 @@ case "$PROFILE" in fresh|fixture) ;; *) die "unknown profile '$PROFILE' (fresh|f
 # ----------------------------------------------------------------------
 # Home resolution — same precedence bdirector applies: explicit flag,
 # then the dockerized secagent's configured path, then the
-# BLUE_SECRETARY_<ENV>_HOME override, the launch profile's home_dir
+# BLUE_DIRECTOR_<ENV>_HOME override, the launch profile's home_dir
 # key, and finally <user>/projects/<env>.
 # ----------------------------------------------------------------------
-ENV_VAR="BLUE_SECRETARY_$(printf '%s' "$ENV" | tr 'a-z-' 'A-Z_')_HOME"
+ENV_VAR="BLUE_DIRECTOR_$(printf '%s' "$ENV" | tr 'a-z-' 'A-Z_')_HOME"
 
 resolve_home() {
   if [ -n "$HOME_ARG" ]; then
@@ -95,7 +95,7 @@ resolve_home() {
   if [ -n "$hd" ]; then
     printf '%s\n' "$hd"
   elif [ "$(uname -s)" = Linux ]; then
-    printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/blue-secretary/$ENV"
+    printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/blue-director/$ENV"
   else
     printf '%s\n' "$HOME/projects/$ENV"
   fi

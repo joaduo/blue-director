@@ -44,7 +44,7 @@ def write_registry(tmp_path, clients=None):
 
 def test_client_credential_is_context_sha256():
     h1 = clients_mod.client_credential("ana", "pw")
-    assert h1 == hashlib.sha256(b"blue-secretary:1:ana:pw").hexdigest()
+    assert h1 == hashlib.sha256(b"blue-director:1:ana:pw").hexdigest()
     # User and context are part of the preimage — no cross-user reuse.
     assert h1 != clients_mod.client_credential("bo", "pw")
 
@@ -217,7 +217,7 @@ def test_scope_patterns(tmp_path):
         clients={
             "ana": {
                 "hash": clients_mod.hash_credential(h1),
-                "scopes": ["blue-secretary/*/*"],
+                "scopes": ["blue-director/*/*"],
             }
         },
     )
@@ -226,7 +226,7 @@ def test_scope_patterns(tmp_path):
     ok = {"user": "ana", "credential": h1}
     assert client.post(
         "/clients/verify",
-        json={**ok, "group": "blue-secretary", "env": "beta",
+        json={**ok, "group": "blue-director", "env": "beta",
               "role": "voice-server"},
         headers=bearer,
     ).json() == {"ok": True}

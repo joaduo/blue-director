@@ -39,8 +39,8 @@ def _seed_agent_config(secagent_port: int) -> None:
     """The ``agent_config.yaml`` seed ``blueclient/e2e/agent.sh``
     writes — conversations run on the echo ACP agent through the
     sidecar. HOME is already the throwaway dir, so
-    ``~/.config/blue-secretary`` lands inside it."""
-    cfg_dir = Path.home() / ".config" / "blue-secretary"
+    ``~/.config/blue-director`` lands inside it."""
+    cfg_dir = Path.home() / ".config" / "blue-director"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     (cfg_dir / "agent_config.yaml").write_text(
         "agent:\n"

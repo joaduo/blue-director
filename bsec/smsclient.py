@@ -3,7 +3,7 @@
 Blue SMS Client (``blue-sms/client/``) is env-scope like the
 director, not shared infra: one client per environment
 (``blue-sms-<env>`` in its own compose project), one keeper record
-per environment — ``blue-secretary/<env>/blue-sms-client``, which
+per environment — ``blue-director/<env>/blue-sms-client``, which
 carries the app's listen port. The port publishes on ``127.0.0.1``
 only — the server phone reaches it over USB through the `bsec
 android` adb-reverse supervisor (``adb reverse tcp:PHONE tcp:P`` →
@@ -14,7 +14,7 @@ director through the host gateway
 the director runs in.
 
 ``bsec smsclient up --env <env>`` is an idempotent reconcile AND the
-opt-in: it seeds ``~/.config/blue-secretary/<env>.sms-client.yaml``
+opt-in: it seeds ``~/.config/blue-director/<env>.sms-client.yaml``
 from the repo example on first run (migrating the legacy shared
 ``sms-client.yaml`` / ``sms-gateway.yaml``), registers the env's
 keeper port, resolves the wiring from Port Keeper — the env

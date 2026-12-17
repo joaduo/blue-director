@@ -214,32 +214,32 @@ class SecretaryHomeTest(unittest.TestCase):
 
     def test_flag_wins_when_config_absent(self):
         with mock.patch.dict(
-            os.environ, {"BLUE_SECRETARY_DEV_HOME": "/env/home"}
+            os.environ, {"BLUE_DIRECTOR_DEV_HOME": "/env/home"}
         ):
             home = docker._secretary_home("dev", "/flag/home", None)
         self.assertEqual(str(home), "/flag/home")
 
     def test_env_var_second(self):
         with mock.patch.dict(
-            os.environ, {"BLUE_SECRETARY_DEV_HOME": "/env/home"}
+            os.environ, {"BLUE_DIRECTOR_DEV_HOME": "/env/home"}
         ):
             home = docker._secretary_home("dev", None, None)
         self.assertEqual(str(home), "/env/home")
 
     def test_keeper_launch_last(self):
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("BLUE_SECRETARY_")}
+               if not k.startswith("BLUE_DIRECTOR_")}
         pk = mock.Mock()
         pk.launch.return_value = {"home_dir": "/keeper/home"}
         with mock.patch.dict(os.environ, env, clear=True), \
              mock.patch.object(docker, "_keeper", return_value=pk):
             home = docker._secretary_home("dev", None, None)
         self.assertEqual(str(home), "/keeper/home")
-        pk.launch.assert_called_once_with("blue-secretary", "dev")
+        pk.launch.assert_called_once_with("blue-director", "dev")
 
     def test_unresolvable_errors(self):
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("BLUE_SECRETARY_")}
+               if not k.startswith("BLUE_DIRECTOR_")}
         with mock.patch.dict(os.environ, env, clear=True), \
              mock.patch.object(docker, "_keeper",
                                return_value=None):
@@ -264,7 +264,7 @@ class SecretaryHomeTest(unittest.TestCase):
         with self.assertRaisesRegex(users.BsecError, "conflict"):
             docker._secretary_home("dev", "/other/home", cfg)
         with mock.patch.dict(
-            os.environ, {"BLUE_SECRETARY_DEV_HOME": "/other/home"}
+            os.environ, {"BLUE_DIRECTOR_DEV_HOME": "/other/home"}
         ):
             with self.assertRaisesRegex(users.BsecError, "conflict"):
                 docker._secretary_home("dev", None, cfg)
@@ -403,7 +403,7 @@ class SecagentSeedTest(unittest.TestCase):
                 (out / docker.SECAGENT_CONFIG).read_text()
             )
             url_text = (
-                out / "home/.config/blue-secretary/secretary_url"
+                out / "home/.config/blue-director/secretary_url"
             ).read_text()
         block = conf["agent_users"]["secretary"]
         # `~`-relative projects root rewritten to the mounted home's
@@ -567,7 +567,7 @@ class SecagentUpTest(unittest.TestCase):
             env["PKEEPER_SERVER_URL"],
             "http://host.docker.internal:3000",
         )
-        self.assertEqual(env["PKEEPER_GROUP"], "blue-secretary")
+        self.assertEqual(env["PKEEPER_GROUP"], "blue-director")
         self.assertEqual(env["PKEEPER_ENV"], "dev")
 
     def test_root_mapped_share_runs_as_root(self):

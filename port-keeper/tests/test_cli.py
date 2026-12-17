@@ -413,24 +413,24 @@ def test_minter_and_minters_commands(tmp_path):
         app,
         [
             "minter",
-            "blue-secretary/dev/launcher",
-            "blue-secretary/dev/*",
+            "blue-director/dev/launcher",
+            "blue-director/dev/*",
             "--config",
             str(cfg),
         ],
     )
     assert r.exit_code == 0
     assert (
-        "mint-granted: blue-secretary/dev/launcher → "
-        "blue-secretary/dev/*" in r.stdout
+        "mint-granted: blue-director/dev/launcher → "
+        "blue-director/dev/*" in r.stdout
     )
     # Idempotent second grant.
     r = runner.invoke(
         app,
         [
             "minter",
-            "blue-secretary/dev/launcher",
-            "blue-secretary/dev/*",
+            "blue-director/dev/launcher",
+            "blue-director/dev/*",
             "--config",
             str(cfg),
         ],
@@ -440,7 +440,7 @@ def test_minter_and_minters_commands(tmp_path):
     r = runner.invoke(app, ["minters", "--config", str(cfg)])
     assert r.exit_code == 0
     assert (
-        "blue-secretary/dev/launcher → blue-secretary/dev/*" in r.stdout
+        "blue-director/dev/launcher → blue-director/dev/*" in r.stdout
     )
 
 

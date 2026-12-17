@@ -1,7 +1,7 @@
 # Voice server, STT and TTS
 
 The voice server (`bluedirector voice serve`, Port Keeper role
-`blue-secretary/<env>/voice-server`, dev :8765) is an **optional
+`blue-director/<env>/voice-server`, dev :8765) is an **optional
 satellite**: it records the Mac mic, transcribes through the shared STT
 service, forwards transcripts to the secretary bus and speaks assigned
 replies. Remote-mic intake (browser/phone uploads) belongs to the
@@ -59,7 +59,7 @@ service -> transcript -> secretary bus prompt -> reply chunks -> TTS
   `local_mic_vad_silence_stop_ms` auto-ends the turn.
 - `stt_app.py` `create_stt_app()` + the production `api` — the shared
   STT service (`bluedirector voice stt`, Port Keeper role
-  `blue-secretary/shared/stt-server`): one whisper model copy for every
+  `blue-director/shared/stt-server`): one whisper model copy for every
   env's voice server — and, since the intake moved, the director itself.
   The service surface is split by responsibility: `whisper_engine.py`
   (`WhisperEngine` — lazy model use, the idle reaper and unload

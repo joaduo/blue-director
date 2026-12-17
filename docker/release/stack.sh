@@ -205,7 +205,7 @@ cmd_smoke() {
   echo "smoke: vault round-trip (secret set/get/del on the env role)"
   dexec bash -c '
     set -e
-    id="blue-secretary/'"$ENV_NAME"'/blue-agent"
+    id="blue-director/'"$ENV_NAME"'/blue-agent"
     echo release-smoke-value | port-keeper secret set "$id" RELEASE_SMOKE >/dev/null
     [ "$(port-keeper secret get "$id" RELEASE_SMOKE)" = release-smoke-value ]
     port-keeper secret del "$id" RELEASE_SMOKE >/dev/null

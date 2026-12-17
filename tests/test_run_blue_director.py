@@ -676,7 +676,7 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(l.pk_id_env("blue-director", "dev", ""), "")
         self.assertEqual(
             l.pk_id_env("blue-director", "dev", "KEY"),
-            "PKEEPER_IDENTITY='blue-secretary/dev/blue-director' "
+            "PKEEPER_IDENTITY='blue-director/dev/blue-director' "
             "PKEEPER_IDENTITY_KEY='KEY' "
             "PKEEPER_SERVER_URL='http://127.0.0.1:3000' ")
 
@@ -885,7 +885,7 @@ class TestAttachService(unittest.TestCase):
     def test_android_tails_supervisor_log(self):
         home = tempfile.mkdtemp()
         l = launcher(home=home)
-        log = Path(home) / ".config/blue-secretary/android-reverse.log"
+        log = Path(home) / ".config/blue-director/android-reverse.log"
         log.parent.mkdir(parents=True)
         log.write_text("x")
         argv = self.exec_capture(l, "android")

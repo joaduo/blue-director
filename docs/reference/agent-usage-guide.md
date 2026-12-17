@@ -234,7 +234,7 @@ on success). Restart-only: `agent.port`, `agent.sessions.*`,
   installs the helper and registers whatever is missing. Details:
   `docs/reference/devin-acp-second-user.md`.
 - Full annotated example: `docs/agent_config.example.yaml` — `bsec init`
-  seeds it to `~/.config/blue-secretary/agent_config.yaml`
+  seeds it to `~/.config/blue-director/agent_config.yaml`
   (`--env` seeds the `<env>.`-prefixed variant).
 
 ### blue-agent backend (secagent)
@@ -279,7 +279,7 @@ bsec config --for secagent               # the JSON the launcher feeds
 name without it is refused with a hint, `--is-secretary` on an
 undeclared name errors, and an unresolvable `agent_config.yaml`
 (`--config` flag > `BSEC_AGENT_CONFIG` env >
-`~/.config/blue-secretary/[<env>.]agent_config.yaml` — `--env` or
+`~/.config/blue-director/[<env>.]agent_config.yaml` — `--env` or
 `BLUEDIRECTOR_ENV` picks the `<env>.`-prefixed file, strictly) is a hard
 error for every user command.
 

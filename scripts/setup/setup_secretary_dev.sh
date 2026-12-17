@@ -6,9 +6,9 @@
 #   setup_secretary_dev.sh [--source REPO] [--clone DIR] [--home DIR]
 #
 # Defaults:
-#   --source  /Users/myuser/projects/blue-secretary  (agents' checkout,
+#   --source  /Users/myuser/projects/blue-director  (agents' checkout,
 #             where dispatched agents commit — becomes 'origin')
-#   --clone   ~/src/blue-secretary-dev                 (own checkout)
+#   --clone   ~/src/blue-director-dev                 (own checkout)
 #   --home    ~/projects/dev                           (secretary home)
 #
 # Steps (each skipped when already done — rerun freely):
@@ -17,18 +17,18 @@
 #   3. ~/.local/lib/screen_stack.sh, ~/.local/bin/{pkeeper,bdirector}
 #      → symlinks into the clone (pkeeper = the stdlib HTTP client)
 #   4. secretary home at HOME_DIR (home-skel + git init)
-#   5. ~/.config/blue-secretary/dev.{config,agent_config}.yaml
+#   5. ~/.config/blue-director/dev.{config,agent_config}.yaml
 #      (bsec init --env dev --single-user) + local.env stub (chmod 600)
 #   6. ~/.config/port-keeper/port_keeper.yaml — server_url + a stub
 #      master_key: slot for the scoped minter key (the keeper owner
-#      mints blue-secretary/dev/launcher and hands over its key —
+#      mints blue-director/dev/launcher and hands over its key —
 #      never the keeper's global master key)
 set -euo pipefail
 
-SOURCE="/Users/myuser/projects/blue-secretary"
-CLONE="$HOME/src/blue-secretary-dev"
+SOURCE="/Users/myuser/projects/blue-director"
+CLONE="$HOME/src/blue-director-dev"
 HOME_DIR="$HOME/projects/dev"
-CONFIG_DIR="$HOME/.config/blue-secretary"
+CONFIG_DIR="$HOME/.config/blue-director"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -73,8 +73,8 @@ chmod +x "$CLONE/port-keeper/src/port_keeper/client.py"
 ln -sfn "$CLONE/port-keeper/src/port_keeper/client.py" "$HOME/.local/bin/pkeeper"
 ln -sfn "$CLONE/scripts/bdirector" "$HOME/.local/bin/bdirector"
 echo "ok   ~/.local/lib/screen_stack.sh, ~/.local/bin/{pkeeper,bdirector} → $CLONE"
-if ! "$HOME/.local/bin/pkeeper" get blue-secretary dev voice-server -f port >/dev/null 2>&1; then
-  echo "WARN pkeeper can't resolve blue-secretary/dev/voice-server — is the keeper up on :3000?" >&2
+if ! "$HOME/.local/bin/pkeeper" get blue-director dev voice-server -f port >/dev/null 2>&1; then
+  echo "WARN pkeeper can't resolve blue-director/dev/voice-server — is the keeper up on :3000?" >&2
 fi
 
 # 4. secretary home -----------------------------------------------------------
@@ -102,14 +102,14 @@ chmod 600 "$CONFIG_DIR/local.env"
 # run_blue_director.sh mints per-service identities at stack boot via
 # `pkeeper identity`, which authenticates with `master_key:` from this
 # user's own port_keeper.yaml. For the dev stack that slot holds the
-# scoped minter identity blue-secretary/dev/launcher — minted once by
+# scoped minter identity blue-director/dev/launcher — minted once by
 # the keeper owner (registry.yaml stays theirs):
 #
-#   port-keeper identity blue-secretary dev launcher   # prints the key
-#   port-keeper minter blue-secretary/dev/launcher \
-#       blue-secretary/dev/* blue-secretary/shared/stt-server
+#   port-keeper identity blue-director dev launcher   # prints the key
+#   port-keeper minter blue-director/dev/launcher \
+#       blue-director/dev/* blue-director/shared/stt-server
 #
-# …then paste the key below. `blue-secretary/dev/*` covers every role
+# …then paste the key below. `blue-director/dev/*` covers every role
 # the dev launcher mints; the shared stt-server needs its own exact
 # scope. The keeper's global master key must NOT live here — it would
 # re-expose minting for every group/env.
@@ -120,11 +120,11 @@ if [ ! -f "$PK_YAML" ]; then
   cat > "$PK_YAML" <<'EOF'
 # PortKeeper client config for the dev stack launcher.
 server_url: http://127.0.0.1:3000
-# Scoped minter key — the identity key of blue-secretary/dev/launcher.
+# Scoped minter key — the identity key of blue-director/dev/launcher.
 # Provision once as the keeper owner (registry.yaml owner):
-#   port-keeper identity blue-secretary dev launcher
-#   port-keeper minter blue-secretary/dev/launcher \
-#       blue-secretary/dev/* blue-secretary/shared/stt-server
+#   port-keeper identity blue-director dev launcher
+#   port-keeper minter blue-director/dev/launcher \
+#       blue-director/dev/* blue-director/shared/stt-server
 # and paste the printed key here (NOT the keeper's master key).
 master_key:
 EOF
