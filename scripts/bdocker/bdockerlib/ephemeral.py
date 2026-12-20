@@ -1,4 +1,5 @@
-"""Ephemeral (keeper-allocated) envs — the Docker-first `bdev`.
+"""Ephemeral (keeper-allocated) envs — `bdocker env`, reachable from the
+`blue env` front door (the retired `bdev` shim aliases here).
 
     bdocker env up [--ttl 24h] [--home DIR] [-br] [--echo]
     bdocker env status

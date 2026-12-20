@@ -24,6 +24,7 @@ links=(
     pkeeper:port-keeper/scripts/pkeeper
     bsec:scripts/bsec
     bagent:blue-agent/scripts/bagent
+    blue:scripts/blue
     bdocker:scripts/bdocker/bdocker
     blauncher:scripts/blauncher/blauncher
     bdirector:scripts/bdirector

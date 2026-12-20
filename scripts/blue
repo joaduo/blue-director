@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""blue — one front door over every Blue Director boot mode.
+
+A thin shim: it parses ONE selection surface and delegates. It owns no
+service logic — host/docker modes route to `bdocker -e <env>` (the env's
+agent_config.yaml decides the shape; --mode only adds the
+--single-user/--multi-user override), `release` routes to
+docker/release/stack.sh, `test` routes to the scripts/e2e/ lanes and
+`env` routes to `bdocker env` (the ephemeral keeper envs — `bdev` is a
+deprecated alias). Canonical vocabulary:
+docs/operations/deployment-modes.md.
+
+    blue [selection] up|down|status|doctor|logs|restart|reload|init
+    blue [selection] shell|exec|build|smoke|smoke-multi|setup|clean|reset
+    blue sync [stage]                 release dev-mode → stack.sh dev-sync
+    blue test fast|live|leg|live-env|reset
+    blue env up|down|status|list      ephemeral keeper envs → bdocker env
+
+Selection flags (consumed by the shim; everything else forwards
+verbatim — including `--`):
+
+    -e, --env NAME     env name → `bdocker -e` / release `--env` (BLUE_ENV)
+    --mode MODE        host-single | host-multi | docker-multi |
+                       docker-single | release
+    --users single|multi   uid lane → --single-user/--multi-user (host),
+                       --multi (docker-single), --inner-users (release)
+    --dev              release only → `stack.sh dev` (checkout mounted at
+                       /opt/blue); recorded in the lane file so `sync`,
+                       `status` and `restart` follow without re-stating it
+    --name NAME        release container name (default blue-director)
+    --image IMG        release image ref (default blue-director:local)
+    --state-dir DIR    release durable-state binds base
+    --config-dir DIR   release config/vault binds base
+    -n, --dry-run      print the delegation command(s), run nothing
+    -h, --help         this help + the mode/ownership matrix
+
+Examples:
+
+    blue up -e dev --echo                  → bdocker -e dev up --echo
+    blue up --mode host-multi -e beta      → bdocker -e beta --multi-user up
+    blue up --mode release --dev           → stack.sh dev (live /opt/blue)
+    blue status --mode release             → container + inner blue-launch -S
+    blue restart --mode release            → docker exec … blue-launch -r env
+    blue sync web --mode release           → stack.sh dev-sync web
+    blue test fast --mode docker-single    → leg lane: up + smoke + down
+    blue test fast --mode release          → release-e2e.sh fast
+    blue test live -e dev_e2e              → e2e-live.sh dev_e2e
+    blue env up --ttl 24h                  → bdocker env up --ttl 24h
+
+Who owns what:
+
+    host-single | host-multi | docker-multi | docker-single
+        → bdocker -e <env> (scripts/bdocker); blauncher is the host engine
+    release → docker/release/stack.sh (a distribution: host-single /
+        host-multi inside one image — never a fifth mode)
+    test    → scripts/e2e/*.sh (Playwright + container lanes)
+    env     → bdocker env (keeper-allocated throwaway envs)
+
+Per-scope details stay in docs/operations/{bdocker,deployment-modes,
+release-image,docker-single-testbed,ephemeral-dev-envs}.md.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(os.path.realpath(__file__)).parent          # scripts/
+REPO = HERE.parent
+VENV_PY = REPO / ".venv" / "bin" / "python"
+
+BDOCKER = REPO / "scripts" / "bdocker" / "bdocker"
+RELEASE_STACK = REPO / "docker" / "release" / "stack.sh"
+E2E_DIR = REPO / "scripts" / "e2e"
+
+MODES = ("host-single", "host-multi", "docker-multi",
+         "docker-single", "release")
+
+# Flags the shim consumes (translate or select). Everything else —
+# including a literal `--` tail — forwards to the delegate unchanged.
+VALUE_FLAGS = {
+    "--mode": "mode", "--users": "users",
+    "-e": "env", "--env": "env", "--environment": "env",
+    "--name": "name", "--image": "image",
+    "--state-dir": "state_dir", "--config-dir": "config_dir",
+    "--e2e": "e2e",
+}
+BOOL_FLAGS = {"--dev": "dev", "-n": "dry_run", "--dry-run": "dry_run"}
+
+# Actions that pass through to bdocker unchanged (docker-single-only
+# actions error clearly inside bdocker when the env isn't one).
+BDOCKER_ACTIONS = ("up", "down", "status", "doctor", "logs", "init",
+                   "shell", "exec", "build", "smoke", "smoke-multi",
+                   "reload", "reset", "clean")
+
+RELEASE_COMMANDS = {
+    "up": "up", "down": "down", "status": "status", "logs": "logs",
+    "reload": "reload", "shell": "shell", "exec": "exec",
+    "build": "build", "smoke": "smoke", "setup": "setup",
+    "clean": "clean",
+}
+# Actions that exist only on the host/docker engines.
+HOST_ONLY = {"doctor", "init", "smoke-multi", "reset", "env"}
+
+TEST_LANES = ("fast", "live", "leg", "live-env", "reset")
+
+
+class BlueError(Exception):
+    pass
+
+
+def _in_repo_venv() -> bool:
+    try:
+        return Path(sys.prefix).resolve() == (REPO / ".venv").resolve()
+    except OSError:
+        return False
+
+
+def parse(argv: list[str]) -> tuple[dict, str | None, list[str]]:
+    """Split argv into (selection, command, forwarded tokens).
+
+    The first bare token is the command; every token the shim does not
+    consume keeps its place in `fwd` so delegation is verbatim.
+    """
+    sel = {"mode": "", "users": "", "env": "", "name": "", "image": "",
+           "state_dir": "", "config_dir": "", "e2e": "", "dev": False,
+           "dry_run": False, "help": False}
+    command, fwd = None, []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--":
+            fwd.extend(argv[i + 1:])
+            break
+        if tok in ("-h", "--help"):
+            sel["help"] = True
+        elif tok in BOOL_FLAGS:
+            sel[BOOL_FLAGS[tok]] = True
+        elif tok in VALUE_FLAGS:
+            if i + 1 >= len(argv):
+                raise BlueError(f"{tok} needs a value")
+            sel[VALUE_FLAGS[tok]] = argv[i + 1]
+            i += 1
+        elif tok.startswith("--") and "=" in tok:
+            flag, _, val = tok.partition("=")
+            if flag in VALUE_FLAGS:
+                sel[VALUE_FLAGS[flag]] = val
+            else:
+                fwd.append(tok)
+        elif command is None and not tok.startswith("-"):
+            command = tok
+        else:
+            fwd.append(tok)
+        i += 1
+    return sel, command, fwd
+
+
+def split_positionals(fwd: list[str]) -> tuple[list[str], list[str]]:
+    """Leading bare tokens (service lists, lanes) vs. the flag tail."""
+    pos, i = [], 0
+    while i < len(fwd) and not fwd[i].startswith("-"):
+        pos.append(fwd[i])
+        i += 1
+    return pos, fwd[i:]
+
+
+# ---------------------------------------------------------------- lane file
+def lane_dir() -> Path:
+    """Per-user shim state — mirrors bdockerlib.paths.state_dir."""
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / "blue-director" / "blue"
+
+
+def lane_path(name: str) -> Path:
+    return lane_dir() / f"release-{name}.json"
+
+
+def load_lane(sel: dict) -> dict:
+    """Defaults for release commands: the named lane file, or the only
+    one on disk when --name wasn't given."""
+    if sel["name"]:
+        p = lane_path(sel["name"])
+        return json.loads(p.read_text()) if p.is_file() else {}
+    files = sorted(lane_dir().glob("release-*.json"))
+    if len(files) == 1:
+        return json.loads(files[0].read_text())
+    return {}
+
+
+def save_lane(lane: dict) -> None:
+    lane_dir().mkdir(parents=True, exist_ok=True)
+    lane_path(lane["name"]).write_text(json.dumps(lane, indent=2) + "\n")
+
+
+def drop_lane(name: str) -> None:
+    lane_path(name).unlink(missing_ok=True)
+
+
+# ----------------------------------------------------------------- routing
+def bdocker_argv(sel: dict, command: str | None, fwd: list[str]) -> list[str]:
+    argv = [str(BDOCKER)]
+    if sel["env"]:
+        argv += ["-e", sel["env"]]
+    mode, users = sel["mode"], sel["users"]
+    if mode == "host-single":
+        argv.append("--single-user")
+    elif mode == "host-multi":
+        argv.append("--multi-user")
+    if users:
+        if mode == "docker-single":
+            if users == "multi":
+                argv.append("--multi")
+        elif mode == "docker-multi":
+            raise BlueError("--users does not apply to docker-multi "
+                            "(containers are the isolation unit)")
+        else:
+            flag = "--single-user" if users == "single" else "--multi-user"
+            if flag not in argv:        # --mode may already imply it
+                argv.append(flag)
+    if command is None:
+        return argv + fwd                       # bdocker's own default: up
+    if command == "env":
+        return argv + ["env"] + fwd
+    if command == "restart":
+        pos, flags = split_positionals(fwd)
+        return argv + ["-r", ",".join(pos) if pos else "env"] + flags
+    if command == "build" and fwd and not fwd[0].startswith("-"):
+        pos, flags = split_positionals(fwd)
+        return argv + ["-b", ",".join(pos)] + flags
+    if command in BDOCKER_ACTIONS:
+        argv += [command]
+        if command == "init" and mode == "docker-single":
+            argv.append("--docker-single")
+        return argv + fwd
+    if command == "setup":
+        raise BlueError("setup is a release-image command — use --mode release")
+    if command == "sync":
+        raise BlueError("sync is release dev-mode only — "
+                        "use `blue --mode release sync`")
+    raise BlueError(f"unknown command '{command}' (see `blue --help`)")
+
+
+def release_argv(sel: dict, command: str | None, fwd: list[str],
+                 lane: dict) -> list[str]:
+    argv = ["bash", str(RELEASE_STACK)]
+    name = sel["name"] or lane.get("name") or "blue-director"
+    argv += ["--name", name]
+    for key, flag in (("image", "--image"), ("state_dir", "--state-dir"),
+                      ("config_dir", "--config-dir")):
+        val = sel[key] or lane.get(key, "")
+        if val:
+            argv += [flag, val]
+    env = sel["env"] or lane.get("env", "")
+    if env:
+        argv += ["--env", env]
+    if sel["users"]:
+        argv += ["--inner-users", sel["users"]]
+    if command is None:
+        return argv + fwd
+    if command == "sync":
+        if lane and lane.get("lane") != "dev":
+            raise BlueError(f"container {name} is not a dev container — "
+                            "boot with `blue --mode release --dev up`")
+        return argv + ["dev-sync"] + fwd
+    if command in HOST_ONLY:
+        raise BlueError(f"'{command}' has no release-image route — "
+                        "stack.sh commands: up dev smoke setup reload down "
+                        "clean shell exec status logs")
+    if command == "up" and sel["dev"]:
+        mapped = "dev"
+    elif command == "restart":
+        mapped = "reload"
+    else:
+        mapped = RELEASE_COMMANDS.get(command)
+    if mapped is None:
+        raise BlueError(f"unknown command '{command}' (see `blue --help`)")
+    return argv + [mapped] + fwd
+
+
+def leg_steps(fwd: list[str]) -> tuple[list[list[str]], list[str]]:
+    """The pinned docker-single `leg` lane: boot, gate, always tear down.
+    Forwarded tokens ride on `up` (stack.sh flags like --multi)."""
+    leg = str(E2E_DIR / "e2e-docker-single.sh")
+    return [[leg, "up", *fwd], [leg, "smoke"]], [leg, "down"]
+
+
+def test_steps(sel: dict, fwd: list[str]) -> tuple[list[list[str]], list[str] | None]:
+    lane, lane_args = (fwd[0], fwd[1:]) if fwd else ("", [])
+    if not lane:
+        raise BlueError("test needs a lane: " + "|".join(TEST_LANES))
+    if lane not in TEST_LANES:
+        raise BlueError(f"unknown test lane '{lane}' "
+                        f"(expected {'|'.join(TEST_LANES)})")
+    mode = sel["mode"]
+    if lane == "fast":
+        if mode == "release":
+            return [[str(E2E_DIR / "release-e2e.sh"), *lane_args, "fast"]], None
+        if mode == "docker-single":
+            return leg_steps(lane_args)
+        return [[str(E2E_DIR / "e2e.sh"), "--fast", *lane_args]], None
+    if lane == "live":
+        if mode == "release":
+            return [[str(E2E_DIR / "release-e2e.sh"), *lane_args, "live"]], None
+        env = sel["env"] or "dev"
+        return [[str(E2E_DIR / "e2e-live.sh"), env, *lane_args]], None
+    if lane == "leg":
+        if mode == "release":
+            raise BlueError("the leg lane is docker-single — "
+                            "release's deep gate is `blue test live|fast --mode release`")
+        if lane_args:
+            return [[str(E2E_DIR / "e2e-docker-single.sh"), *lane_args]], None
+        return leg_steps([])
+    if lane == "live-env":
+        if mode == "release":
+            raise BlueError("the release image has no live-env lane — "
+                            "use `blue test live --mode release`")
+        env = sel["env"] or "dev"
+        return [[str(E2E_DIR / "e2e-live.sh"), env, *lane_args]], None
+    # reset — wipe + relaunch a disposable live-e2e env (dev_e2e)
+    if mode == "release":
+        raise BlueError("reset applies to live host envs, not the release image")
+    env = sel["env"] or "dev_e2e"
+    return [[str(E2E_DIR / "e2e-env-reset.sh"), env, *lane_args]], None
+
+
+def e2e_steps(sel: dict) -> list[list[str]]:
+    """`blue up --e2e fast|live` — the in-place post-boot gate for the
+    env just brought up (unlike `blue test`, which boots its own lane)."""
+    lane, mode, env = sel["e2e"], sel["mode"], sel["env"] or "dev"
+    if mode == "release":
+        if lane == "fast":
+            return [release_argv(sel, "smoke", [], load_lane(sel))]
+        raise BlueError("release has no in-place live gate — the deep lane "
+                        "boots its own container: `blue test live --mode release`")
+    if mode == "docker-single":
+        gate = "smoke" if lane == "fast" else "smoke-multi"
+        if lane == "live" and sel["users"] != "multi":
+            raise BlueError("docker-single's live gate is the host-multi lane "
+                            "— boot with `--users multi` first")
+        return [bdocker_argv(sel, gate, [])]
+    live = str(E2E_DIR / "e2e-live.sh")
+    return [[live, env] + (["--fast"] if lane == "fast" else [])]
+
+
+def validate(sel: dict, command: str | None) -> None:
+    mode = sel["mode"]
+    if mode and mode not in MODES:
+        raise BlueError(f"unknown --mode '{mode}' (expected {'|'.join(MODES)})")
+    if sel["users"] and sel["users"] not in ("single", "multi"):
+        raise BlueError("--users expects single|multi")
+    if mode == "host-single" and sel["users"] == "multi" or \
+            mode == "host-multi" and sel["users"] == "single":
+        raise BlueError(f"--mode {mode} contradicts --users {sel['users']}")
+    if mode != "release":
+        if sel["dev"]:
+            raise BlueError("--dev only applies to --mode release")
+        for key in ("name", "image", "state_dir", "config_dir"):
+            if sel[key]:
+                raise BlueError(f"--{key.replace('_', '-')} only applies to "
+                                "--mode release")
+    if command == "test" and sel["e2e"]:
+        raise BlueError("--e2e pairs with `up`, not `test`")
+    if sel["e2e"] and command != "up":
+        raise BlueError("--e2e only applies to `blue up`")
+    if sel["e2e"] and sel["e2e"] not in ("fast", "live"):
+        raise BlueError("--e2e expects fast|live")
+
+
+def lane_record(sel: dict) -> dict:
+    return {"name": sel["name"] or "blue-director",
+            "lane": "dev" if sel["dev"] else "prod",
+            **{k: sel[k] for k in ("env", "image", "state_dir", "config_dir")
+               if sel[k]}}
+
+
+def run(argv: list[str], dry_run: bool) -> int:
+    if dry_run:
+        print("+ " + " ".join(argv))
+        return 0
+    try:
+        return subprocess.run(argv).returncode
+    except FileNotFoundError:
+        print(f"blue: delegation target missing: {argv[0]}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        sel, command, fwd = parse(argv)
+        validate(sel, command)
+    except BlueError as e:
+        print(f"blue: {e}", file=sys.stderr)
+        return 2
+    if sel["help"] or (command is None and not fwd and not sel["env"]
+                       and not sel["mode"]):
+        print(__doc__)
+        return 0
+
+    try:
+        if command == "test":
+            steps, teardown = test_steps(sel, fwd)
+            rc = 0
+            for step in steps:
+                rc = run(step, sel["dry_run"])
+                if rc:
+                    break
+            if teardown is not None:
+                rc = run(teardown, sel["dry_run"]) or rc
+            return rc
+
+        if sel["mode"] == "release":
+            lane = load_lane(sel)
+            argv2 = release_argv(sel, command, fwd, lane)
+            rc = run(argv2, sel["dry_run"])
+            if sel["dry_run"]:
+                return rc
+            if command == "up" and rc == 0:
+                save_lane(lane_record(sel))
+                if sel["e2e"]:
+                    for step in e2e_steps(sel):
+                        rc = run(step, False)
+                        if rc:
+                            break
+            elif command in ("down", "clean") and rc == 0:
+                drop_lane(sel["name"] or lane.get("name")
+                          or "blue-director")
+            return rc
+
+        argv2 = bdocker_argv(sel, command, fwd)
+        if sel["dry_run"]:
+            return run(argv2, True)
+        rc = run(argv2, False)
+        if rc == 0 and command == "up" and sel["e2e"]:
+            for step in e2e_steps(sel):
+                rc = run(step, False)
+                if rc:
+                    break
+        return rc
+    except BlueError as e:
+        print(f"blue: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    if not _in_repo_venv() and not os.environ.get("BLUE_NO_REEXEC"):
+        os.environ["BLUE_NO_REEXEC"] = "1"
+        argv = [str(Path(os.path.realpath(__file__))), *sys.argv[1:]]
+        if VENV_PY.exists():
+            os.execv(str(VENV_PY), [str(VENV_PY), *argv])
+        os.execvp("uv", ["uv", "run", "--project", str(REPO), "python", *argv])
+    sys.exit(main())

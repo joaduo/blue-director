@@ -328,7 +328,7 @@ class InstallerRepeatTest(unittest.TestCase):
                 (repo / folder).mkdir(parents=True)
             (repo / "scripts/install").write_text((ROOT / "scripts/install").read_text())
             (repo / "home-skel/AGENTS.md").write_text("Original persona\n")
-            targets = ["port-keeper/scripts/pkeeper", "blue-agent/scripts/bagent", "scripts/bdirector", "scripts/bdev", "scripts/bdocker/bdocker", "scripts/blauncher/blauncher", "port-keeper/scripts/devservers.py", "blue-utils/scripts/git-example", "port-keeper/scripts/screen_stack.sh"]
+            targets = ["port-keeper/scripts/pkeeper", "blue-agent/scripts/bagent", "scripts/bdirector", "scripts/bdev", "scripts/blue", "scripts/bdocker/bdocker", "scripts/blauncher/blauncher", "port-keeper/scripts/devservers.py", "blue-utils/scripts/git-example", "port-keeper/scripts/screen_stack.sh"]
             for target in targets:
                 path = repo / target
                 path.parent.mkdir(parents=True, exist_ok=True)

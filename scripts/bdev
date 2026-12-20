@@ -1,249 +1,48 @@
 #!/usr/bin/env bash
-# bdev — self-serve ephemeral dev stack for workers (agent users, any
-# git worktree). The fixed `dev`/`beta` stacks stay with bdirector;
-# bdev asks Port Keeper for a throwaway env instead:
+# bdev — DEPRECATED alias for `blue env` (the ephemeral, keeper-allocated
+# per-worktree stacks). The Docker-first `bdocker env` lifecycle owns
+# them now; bdev remains only as a forwarding shim for old muscle memory:
 #
-#   bdev up [--ttl 24h] [--home DIR] [--repo DIR] [--browser] [-- ARGS]
-#   bdev down        # stop the stack, release the env, drop its configs
-#   bdev status      # blauncher -S for this worktree's env
-#   bdev env         # env name, ports, expiry
+#   bdev up [--ttl 24h] [--home DIR] [--repo DIR] [--browser]  → blue env up
+#   bdev down                                                 → blue env down
+#   bdev status                                               → blue env status
+#   bdev env                                                  → blue env list
 #
-# `up` calls the keeper's `env create blue-director`: the keeper names
-# the env (dev-<hex>), allocates the five role ports in a fresh chunk,
-# creates a minter scoped to exactly blue-director/<env>/* and seeds
-# the stack's grants (plus read grants on the shared STT token and on
-# the canonical shared secrets — see docs/operations/ephemeral-dev-envs.md). The
-# stack then boots host-single (--single-user) as this user via the
-# host launcher,
-# with every identity minted through that env key:
-#
-# - The minter key rides in PKEEPER_MASTER_KEY for the launch only
-#   (blauncher unsets it after minting) and is kept, with the
-#   env name, in <repo>/.dev-env/state (0600) so `down` can release
-#   the env. Nothing is written to ~/.config/port-keeper/.
-# - Port Keeper is reached over HTTP through the stdlib client
-#   (a `pkeeper` shim in .dev-env/bin shadows any full CLI on PATH,
-#   which would otherwise act on this user's own registry file).
-# - The secretary home defaults to <repo>/.dev-home (kept across
-#   up/down — memory survives); configs are ~/.config/blue-director/
-#   <env>.{config,agent_config}.yaml, seeded by `bsec init --single-user`
-#   and removed by `down`.
-# - The shared STT service is reused, never started (--stt-reuse-only);
-#   nothing is published on the tailnet.
-# - Envs expire after --ttl (default 24h, keeper-clamped); the keeper
-#   reaps an expired env even if `down` never runs.
-#
-# See docs/operations/ephemeral-dev-envs.md.
+# Differences from the old host-single bdev: the stack boots through
+# `bdocker env` (state in <repo>/.bdocker-env/, home default
+# <repo>/.bdocker-home) — see docs/operations/ephemeral-dev-envs.md.
 set -euo pipefail
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 REAL_FILE="$(readlink -f "${BASH_SOURCE[0]}")"
 REPO="$(cd "$(dirname "$REAL_FILE")/.." && pwd)"
-GROUP=blue-director
-TTL=""
-HOME_DIR=""
-BROWSER=0
-PASS=()
 
 die() { echo "bdev: $*" >&2; exit 1; }
-
-usage() {
-  sed -n '2,10p' "$REAL_FILE" | sed 's/^# \{0,1\}//'
-}
-
-# ttl_seconds 24h|90m|2d|3600 → seconds
-ttl_seconds() {
-  case "$1" in
-    *[!0-9smhd]*|"") return 1 ;;
-    *d) echo $(( ${1%d} * 86400 )) ;;
-    *h) echo $(( ${1%h} * 3600 )) ;;
-    *m) echo $(( ${1%m} * 60 )) ;;
-    *s) echo "${1%s}" ;;
-    *)  echo "$1" ;;
-  esac
-}
+usage() { sed -n '2,12p' "$REAL_FILE" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"
 [ $# -gt 0 ] && shift
+args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ttl)     TTL="$(ttl_seconds "${2:?--ttl needs a duration}")" \
-                 || die "invalid --ttl '$2' (e.g. 24h, 90m, 2d, 3600)"; shift ;;
-    --home)    HOME_DIR="${2:?--home needs a directory}"; shift ;;
     --repo)    REPO="$(cd "${2:?--repo needs a directory}" && pwd)" \
                  || die "--repo not found: $2"; shift ;;
-    --browser) BROWSER=1 ;;
-    --)        shift; PASS=("$@"); break ;;
+    --browser) args+=(-br) ;;
     -h|--help) usage; exit 0 ;;
-    *)         die "unknown option '$1' (see bdev -h)" ;;
+    --)        shift; args+=("$@"); break ;;
+    *)         args+=("$1") ;;
   esac
   shift
 done
 
-STATE_DIR="$REPO/.dev-env"
-STATE="$STATE_DIR/state"
-CLIENT_PY="$REPO/port-keeper/src/port_keeper/client.py"
-[ -f "$CLIENT_PY" ] || die "port-keeper client not found: $CLIENT_PY"
-
-# HTTP-only pkeeper for this worktree's launches.
-pk() { python3 "$CLIENT_PY" "$@"; }
-
-install_shim() {
-  mkdir -p "$STATE_DIR/bin"
-  printf '#!/bin/sh\nexec python3 %q "$@"\n' "$CLIENT_PY" > "$STATE_DIR/bin/pkeeper"
-  chmod 755 "$STATE_DIR/bin/pkeeper"
-}
-
-load_state() {
-  [ -f "$STATE" ] || return 1
-  # shellcheck disable=SC1090
-  . "$STATE"
-  [ -n "${ENV:-}" ] && [ -n "${MINTER_KEY:-}" ]
-}
-
-write_state() {
-  mkdir -p "$STATE_DIR"
-  chmod 700 "$STATE_DIR"
-  ( umask 077
-    {
-      printf 'ENV=%q\nMINTER_KEY=%q\nHOME_DIR=%q\nEXPIRES_AT=%q\n' \
-        "$ENV" "$MINTER_KEY" "$HOME_DIR" "$EXPIRES_AT"
-      printf 'VOICE_PORT=%q\nAGENT_PORT=%q\nSIDECAR_PORT=%q\n' \
-        "$VOICE_PORT" "$AGENT_PORT" "$SIDECAR_PORT"
-      printf 'SECAGENT_PORT=%q\nCLIENT_PORT=%q\n' "$SECAGENT_PORT" "$CLIENT_PORT"
-    } > "$STATE" )
-}
-
-# The keeper must already run — bdev never starts the shared daemon.
-require_keeper() {
-  pk list >/dev/null 2>&1 \
-    || die "Port Keeper unreachable (${PKEEPER_SERVER_URL:-127.0.0.1:${PORT_KEEPER_PORT:-3000}}) — it is a shared service; ask its owner to start it"
-}
-
-env_alive() { pk env get "$GROUP" "$ENV" >/dev/null 2>&1; }
-
-remove_configs() {
-  local d="$HOME/.config/blue-director"
-  rm -f "$d/$ENV.config.yaml" "$d/$ENV.agent_config.yaml"
-}
-
-# blauncher args shared by up/down/status.
-stack_args() {
-  STACK=(
-    -e "$ENV" --home "$HOME_DIR"
-    --sidecar-dir "$REPO/blue-agent" --pkeeper-dir "$REPO/port-keeper"
-    --sidecar private --single-user --stt-reuse-only --no-seed-grants
-  )
-  PORTS_ARG="vo=$VOICE_PORT,dr=$AGENT_PORT,wk=$SIDECAR_PORT,sec=$SECAGENT_PORT,web=$CLIENT_PORT"
-  local stt
-  if stt="$(pk get "$GROUP" shared stt-server -f port 2>/dev/null)"; then
-    PORTS_ARG="$PORTS_ARG,stt=$stt"
-    NO_VOICE=0
-  else
-    echo "bdev: no shared stt-server record — running without the voice server" >&2
-    NO_VOICE=1
-  fi
-  STACK+=(-p "$PORTS_ARG")
-}
-
-# The env lifecycle launcher — blauncher is the only host engine; its
-# absence is a broken checkout, not a downgrade path.
-LAUNCHER="$REPO/scripts/blauncher/blauncher"
-[[ -x $LAUNCHER ]] || die "launcher missing: $LAUNCHER"
-
-run_stack() {
-  PATH="$STATE_DIR/bin:$PATH" "$LAUNCHER" "$@"
-}
-
-create_env() {
-  local json
-  json="$(pk env create "$GROUP" ${TTL:+--ttl "$TTL"})" \
-    || die "env create failed (keeper env cap reached? see 'pkeeper env list')"
-  eval "$(printf '%s' "$json" | python3 -c '
-import json, shlex, sys
-d = json.load(sys.stdin)
-p = d["ports"]
-for k, v in (("ENV", d["env"]), ("MINTER_KEY", d["minter_key"]),
-             ("EXPIRES_AT", d["expires_at"]),
-             ("VOICE_PORT", p["voice-server"]), ("AGENT_PORT", p["blue-director"]),
-             ("SIDECAR_PORT", p["blue-agent"]),
-             ("SECAGENT_PORT", p["blue-agent-secretary"]),
-             ("CLIENT_PORT", p["blue-web-client"])):
-    print(f"{k}={shlex.quote(str(v))}")
-')"
-  write_state
-  echo "bdev: env $GROUP/$ENV created (expires $(date -r "$EXPIRES_AT" 2>/dev/null || date -d "@$EXPIRES_AT"))"
-}
-
-cmd_up() {
-  local home_arg="$HOME_DIR"
-  require_keeper
-  install_shim
-  if load_state; then
-    if env_alive; then
-      echo "bdev: reusing env $GROUP/$ENV"
-      [ -n "$home_arg" ] && [ "$home_arg" != "$HOME_DIR" ] \
-        && die "env $ENV runs with home $HOME_DIR — 'bdev down' first to change it"
-    else
-      echo "bdev: env $ENV is gone (released or expired) — creating a new one" >&2
-      remove_configs
-      rm -f "$STATE"
-      unset ENV MINTER_KEY
-      HOME_DIR="$home_arg"
-    fi
-  fi
-  if [ -z "${ENV:-}" ]; then
-    HOME_DIR="${home_arg:-$REPO/.dev-home}"
-    mkdir -p "$HOME_DIR"
-    HOME_DIR="$(cd "$HOME_DIR" && pwd)"
-    create_env
-  fi
-
-  [ -d "$HOME_DIR/.git" ] || "$REPO/scripts/setup/create_secretary_home_repo.sh" "$HOME_DIR" >/dev/null
-  "$REPO/scripts/bsec" init --env "$ENV" --single-user >/dev/null
-
-  stack_args
-  [ "$BROWSER" = 1 ] && STACK+=(-br)
-  if [ "$NO_VOICE" = 1 ]; then
-    # "Everything but voice/stt" = an explicit start list (the boot
-    # set has no per-service exclusion flag anymore).
-    PKEEPER_MASTER_KEY="$MINTER_KEY" run_stack "${STACK[@]}" -s wk,sec,dr,web,dk ${PASS[@]+"${PASS[@]}"}
-  else
-    PKEEPER_MASTER_KEY="$MINTER_KEY" run_stack "${STACK[@]}" ${PASS[@]+"${PASS[@]}"}
-  fi
-  echo "bdev: $GROUP/$ENV up — client http://localhost:$CLIENT_PORT (bdev down to release)"
-}
-
-cmd_down() {
-  load_state || die "no env for this worktree ($STATE)"
-  install_shim
-  stack_args 2>/dev/null || true
-  run_stack "${STACK[@]}" -k env || echo "bdev: stack teardown reported errors" >&2
-  PKEEPER_MASTER_KEY="$MINTER_KEY" pk env release "$GROUP" "$ENV" >/dev/null 2>&1 \
-    && echo "bdev: env $GROUP/$ENV released" \
-    || echo "bdev: env $GROUP/$ENV already gone (expired or released)"
-  remove_configs
-  rm -rf "$STATE_DIR"
-}
-
-cmd_status() {
-  load_state || die "no env for this worktree"
-  install_shim
-  stack_args
-  run_stack "${STACK[@]}" -S
-}
-
-cmd_env() {
-  load_state || die "no env for this worktree"
-  pk env get "$GROUP" "$ENV" || die "env $ENV is gone (expired or released) — bdev down to clean up"
-  echo "home: $HOME_DIR"
-}
+BLUE="$REPO/scripts/blue"
+[ -x "$BLUE" ] || die "blue shim missing: $BLUE"
+echo "bdev: deprecated — use 'blue env …' (routes to bdocker env)" >&2
 
 case "$CMD" in
-  up)              cmd_up ;;
-  down|--kill)     cmd_down ;;
-  status|-S)       cmd_status ;;
-  env)             cmd_env ;;
+  up)              exec "$BLUE" env up ${args[@]+"${args[@]}"} ;;
+  down|--kill)     exec "$BLUE" env down ${args[@]+"${args[@]}"} ;;
+  status|-S)       exec "$BLUE" env status ${args[@]+"${args[@]}"} ;;
+  env)             exec "$BLUE" env list ${args[@]+"${args[@]}"} ;;
   -h|--help|"")    usage ;;
   *)               die "unknown command '$CMD' (up|down|status|env)" ;;
 esac

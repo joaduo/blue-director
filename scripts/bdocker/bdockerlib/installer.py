@@ -224,7 +224,8 @@ Done. Docker-first install (no sudo, no OS accounts).
      Doctor:       bdocker -e dev doctor
      Stop:         bdocker -e dev -k env
   3. Throwaway env: bdocker env up --ttl 24h   (release: bdocker env down)
-The host launchers (scripts/install, bdirector, bdev) keep working.
+The host launchers (scripts/install, bdirector) keep working; `blue env`
+and the deprecated `bdev` alias route here too.
 """
 
 
