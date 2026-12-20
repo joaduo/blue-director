@@ -83,7 +83,9 @@ summarized in `docs/project-features/docker-runtime.md`.
   env's voice server points at via `BLUEBUTTON_STT_URL`.
 - `scripts/blue` — the unified front door: one flag surface routing to
   `bdocker` (host/docker modes), `docker/release/stack.sh` (release),
-  the `scripts/e2e/` lanes (`blue test`) and `bdocker env` (`blue env`).
+  the `scripts/e2e/` lanes (`blue test`) and `bdocker env` (`blue env`);
+  any unrecognized command forwards verbatim to `bsec` (`blue user
+  add` is `bsec user add`; `blue bsec …` is the explicit hatch).
   Routing matrix: `docs/operations/deployment-modes.md`.
 - `scripts/bdev` — DEPRECATED alias for `blue env`: ephemeral
   per-worktree stacks allocated from Port
@@ -97,7 +99,9 @@ summarized in `docs/project-features/docker-runtime.md`.
 
 ## `bsec` — agent-user CLI
 
-- `bsec/` (`~/.local/bin/bsec` → `uv run python -m bsec`).
+- `bsec/` (`~/.local/bin/bsec` → `uv run python -m bsec`). Every noun
+  is also reachable through the `blue` front door — `blue user list`
+  is `bsec user list`; automation keeps calling `bsec` directly.
 - `bsec user add` creates dedicated agent OS users (hidden, nologin,
   `blueagents` primary group, `/usr/local/libexec/blue-agent/` libexec,
   args-pinned sudoers); `--is-secretary` marks secretary users;

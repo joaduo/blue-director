@@ -5,9 +5,10 @@ A thin shim: it parses ONE selection surface and delegates. It owns no
 service logic — host/docker modes route to `bdocker -e <env>` (the env's
 agent_config.yaml decides the shape; --mode only adds the
 --single-user/--multi-user override), `release` routes to
-docker/release/stack.sh, `test` routes to the scripts/e2e/ lanes and
+docker/release/stack.sh, `test` routes to the scripts/e2e/ lanes,
 `env` routes to `bdocker env` (the ephemeral keeper envs — `bdev` is a
-deprecated alias). Canonical vocabulary:
+deprecated alias) and every unrecognized command falls through to
+`bsec` verbatim. Canonical vocabulary:
 docs/operations/deployment-modes.md.
 
     blue [selection] up|down|status|doctor|logs|restart|reload|init
@@ -15,6 +16,9 @@ docs/operations/deployment-modes.md.
     blue sync [stage]                 release dev-mode → stack.sh dev-sync
     blue test fast|live|leg|live-env|reset
     blue env up|down|status|list      ephemeral keeper envs → bdocker env
+    blue <noun> …                     anything else → `bsec` verbatim
+    blue bsec …                       explicit bsec hatch — for a noun a
+                                      blue verb shadows (`blue bsec init`)
 
 Selection flags (consumed by the shim; everything else forwards
 verbatim — including `--`):
@@ -32,7 +36,13 @@ verbatim — including `--`):
     --state-dir DIR    release durable-state binds base
     --config-dir DIR   release config/vault binds base
     -n, --dry-run      print the delegation command(s), run nothing
-    -h, --help         this help + the mode/ownership matrix
+    -h, --help         this help + the mode/ownership matrix (forwards
+                       to bsec when the command routes there)
+
+Boundary: blue owns the verbs above (lifecycle, test, env, sync). Any
+other command is bsec provisioning/admin, forwarded verbatim — shim
+selection flags don't apply there except `-e` (mapped onto bsec's own
+$BLUEDIRECTOR_ENV) and `-n`.
 
 Examples:
 
@@ -46,6 +56,10 @@ Examples:
     blue test fast --mode release          → release-e2e.sh fast
     blue test live -e dev_e2e              → e2e-live.sh dev_e2e
     blue env up --ttl 24h                  → bdocker env up --ttl 24h
+    blue user add work                     → bsec user add work
+    blue gitserver up                      → bsec gitserver up
+    blue -e dev docker status              → BLUEDIRECTOR_ENV=dev
+                                             bsec docker status
 
 Who owns what:
 
@@ -55,6 +69,9 @@ Who owns what:
         host-multi inside one image — never a fifth mode)
     test    → scripts/e2e/*.sh (Playwright + container lanes)
     env     → bdocker env (keeper-allocated throwaway envs)
+    all else → bsec (scripts/bsec) — provisioning/admin: user, project,
+        gitserver, docker, smsclient, telegram, android, config,
+        env-services, env-mode
 
 Per-scope details stay in docs/operations/{bdocker,deployment-modes,
 release-image,docker-single-testbed,ephemeral-dev-envs}.md.
@@ -72,6 +89,7 @@ REPO = HERE.parent
 VENV_PY = REPO / ".venv" / "bin" / "python"
 
 BDOCKER = REPO / "scripts" / "bdocker" / "bdocker"
+BSEC = REPO / "scripts" / "bsec"
 RELEASE_STACK = REPO / "docker" / "release" / "stack.sh"
 E2E_DIR = REPO / "scripts" / "e2e"
 
@@ -105,6 +123,15 @@ RELEASE_COMMANDS = {
 HOST_ONLY = {"doctor", "init", "smoke-multi", "reset", "env"}
 
 TEST_LANES = ("fast", "live", "leg", "live-env", "reset")
+
+# Commands the shim itself routes. Anything else — `user`, `project`,
+# `gitserver`, `docker`, `config`, `env-services`, `env-mode`, … —
+# forwards to `bsec` verbatim; `blue bsec …` is the explicit hatch for
+# a noun a blue verb shadows (`init` → bdocker, `blue bsec init` →
+# bsec init).
+BLUE_COMMANDS = frozenset(BDOCKER_ACTIONS) | {
+    "restart", "env", "test", "sync", "setup",
+}
 
 
 class BlueError(Exception):
@@ -242,6 +269,35 @@ def bdocker_argv(sel: dict, command: str | None, fwd: list[str]) -> list[str]:
     raise BlueError(f"unknown command '{command}' (see `blue --help`)")
 
 
+def bsec_argv(sel: dict, command: str, fwd: list[str]
+              ) -> tuple[list[str], dict[str, str]]:
+    """Passthrough route — `blue <noun> …` → `bsec <noun> …` verbatim.
+
+    `-e` maps onto bsec's own env selection ($BLUEDIRECTOR_ENV) rather
+    than joining the argv, so options can't land inside a positional
+    tail (`bsec user runas <name> CMD…` swallows every trailing token
+    as the command to run). The other selection flags are rejected —
+    silently dropping them would mislead."""
+    bad = [flag for flag, key in
+           (("--mode", "mode"), ("--users", "users"), ("--dev", "dev"),
+            ("--name", "name"), ("--image", "image"),
+            ("--state-dir", "state_dir"), ("--config-dir", "config_dir"),
+            ("--e2e", "e2e")) if sel[key]]
+    if bad:
+        raise BlueError(
+            f"{', '.join(bad)} {'does' if len(bad) == 1 else 'do'} not "
+            f"apply to '{command}' — it forwards to bsec verbatim; "
+            "selection flags are for blue's own verbs (see `blue --help`)")
+    argv = [str(BSEC)]
+    if command != "bsec":
+        argv.append(command)
+    argv += fwd
+    if sel["help"]:
+        argv.append("--help")
+    env = {"BLUEDIRECTOR_ENV": sel["env"]} if sel["env"] else {}
+    return argv, env
+
+
 def release_argv(sel: dict, command: str | None, fwd: list[str],
                  lane: dict) -> list[str]:
     argv = ["bash", str(RELEASE_STACK)]
@@ -375,12 +431,15 @@ def lane_record(sel: dict) -> dict:
                if sel[k]}}
 
 
-def run(argv: list[str], dry_run: bool) -> int:
+def run(argv: list[str], dry_run: bool,
+        env: dict[str, str] | None = None) -> int:
     if dry_run:
-        print("+ " + " ".join(argv))
+        prefix = "".join(f"{k}={v} " for k, v in (env or {}).items())
+        print("+ " + prefix + " ".join(argv))
         return 0
     try:
-        return subprocess.run(argv).returncode
+        return subprocess.run(
+            argv, env={**os.environ, **env} if env else None).returncode
     except FileNotFoundError:
         print(f"blue: delegation target missing: {argv[0]}", file=sys.stderr)
         return 1
@@ -392,6 +451,10 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
         sel, command, fwd = parse(argv)
+        if command == "bsec" or (command is not None
+                                 and command not in BLUE_COMMANDS):
+            argv2, env = bsec_argv(sel, command, fwd)
+            return run(argv2, sel["dry_run"], env)
         validate(sel, command)
     except BlueError as e:
         print(f"blue: {e}", file=sys.stderr)

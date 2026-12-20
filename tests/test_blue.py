@@ -13,9 +13,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import io
-import json
 import os
-import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -37,6 +35,7 @@ def load_blue():
 
 blue = load_blue()
 BDOCKER = str(blue.BDOCKER)
+BSEC = str(blue.BSEC)
 STACK = str(blue.RELEASE_STACK)
 E2E = blue.E2E_DIR
 
@@ -129,9 +128,40 @@ class BdockerRouteTest(unittest.TestCase):
         self.assertEqual(a, [BDOCKER, "-e", "leg", "init", "--docker-single"])
 
     def test_setup_and_sync_rejected(self):
+        # bdocker_argv still guards its own surface; main() routes
+        # unrecognized commands to bsec before ever reaching it.
         for c in ("setup", "sync", "frobnicate"):
             with self.assertRaises(blue.BlueError):
                 self.argv(sel(), c, [])
+
+
+class BsecRouteTest(unittest.TestCase):
+    def argv(self, s, command, fwd):
+        return blue.bsec_argv(s, command, fwd)
+
+    def test_passthrough_verbatim(self):
+        a, env = self.argv(sel(), "user", ["add", "work"])
+        self.assertEqual(a, [BSEC, "user", "add", "work"])
+        self.assertEqual(env, {})
+
+    def test_env_maps_to_bluedirector_env(self):
+        a, env = self.argv(sel(env="dev"), "docker", ["status"])
+        self.assertEqual(a, [BSEC, "docker", "status"])
+        self.assertEqual(env, {"BLUEDIRECTOR_ENV": "dev"})
+
+    def test_bsec_hatch_strips_the_noun(self):
+        a, _ = self.argv(sel(), "bsec", ["init", "--single-user"])
+        self.assertEqual(a, [BSEC, "init", "--single-user"])
+
+    def test_help_forwards(self):
+        a, _ = self.argv(sel(help=True), "gitserver", [])
+        self.assertEqual(a, [BSEC, "gitserver", "--help"])
+
+    def test_selection_flags_rejected(self):
+        for s in (sel(mode="release"), sel(users="multi"), sel(dev=True),
+                  sel(name="box"), sel(e2e="fast")):
+            with self.assertRaises(blue.BlueError):
+                self.argv(s, "user", ["list"])
 
 
 class ReleaseRouteTest(unittest.TestCase):
@@ -310,6 +340,16 @@ class MainDryRunTest(unittest.TestCase):
         rc, out = self.dry(["test", "fast", "--mode", "docker-single"])
         self.assertEqual(rc, 0)
         self.assertEqual(out.count("+"), 3)   # up + smoke + down
+
+    def test_bsec_routes(self):
+        rc, out = self.dry(["user", "list", "-e", "dev"])
+        self.assertEqual(rc, 0)
+        self.assertIn(BSEC, out)
+        self.assertIn("BLUEDIRECTOR_ENV=dev", out)
+        rc, out = self.dry(["init"])          # init stays a blue verb
+        self.assertIn(BDOCKER, out)
+        rc, out = self.dry(["bsec", "init"])  # the hatch reaches bsec
+        self.assertIn(BSEC, out)
 
     def test_errors(self):
         err = io.StringIO()

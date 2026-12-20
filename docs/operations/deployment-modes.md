@@ -31,8 +31,12 @@ container — see `docs/operations/release-image.md`.
 
 **One front door, one launcher, four shapes.** `blue` (`scripts/blue`)
 is the user-facing shim: one flag surface over every boot mode — it
-only *routes*, each scope keeps its own engine. `bdocker -e <env>` is
-the single env launcher for every host/docker mode — the env's
+only *routes*, each scope keeps its own engine. `bsec` is the
+provisioning/admin engine (`scripts/bsec`, `python -m bsec`): agent
+OS users, projects, the shared gitserver, the docker-multi compose
+stack, the SMS/Telegram client legs and config seeding/queries.
+`bdocker -e <env>` is the single env launcher for every host/docker
+mode — the env's
 `agent_config.yaml` picks the shape
 (`scripts/bdocker/bdockerlib/modes.py`: `env_mode: docker-single` →
 docker-single; any `runtime: docker` → docker-multi; isolated accounts
@@ -57,12 +61,20 @@ its legacy spellings to `bdocker`; `bdev` is a deprecated alias for
 | `blue test fast|live` | `e2e.sh --fast` / `e2e-live.sh <env>` (host modes) · leg lane up+smoke+down (docker-single) · `release-e2e.sh fast|live` (release) |
 | `blue test leg|live-env|reset` | `e2e-docker-single.sh`, `e2e-live.sh <env>`, `e2e-env-reset.sh <env>` |
 | `blue env up|down|status|list` | `bdocker env` — ephemeral keeper envs (`bdev` aliases here) |
+| `blue <noun> …` (anything unrecognized) | `bsec <noun> …` verbatim — `user`, `project`, `gitserver`, `docker`, `smsclient`, `telegram`, `android`, `config`, `env-services`, `env-mode`. `blue bsec …` is the explicit hatch for a noun a blue verb shadows (`blue bsec init`, since `init` routes to bdocker). |
 
 Mode-specific flags map once: `--users single|multi` →
 `--single-user`/`--multi-user` (host) / `--multi` (docker-single) /
 `--inner-users` (release); `-e` → `bdocker -e` / `stack.sh --env`
 (`BLUE_ENV`); `--name`/`--image`/`--state-dir`/`--config-dir` → the
 stack.sh spellings; `blue -n` prints the delegation without running it.
+On the bsec fallthrough only `-e` is honored — mapped onto bsec's own
+`$BLUEDIRECTOR_ENV` rather than joining the argv (a positional tail
+like `bsec user runas <name> CMD…` would swallow it); the other
+selection flags are rejected, and internal callers (provision
+scripts, container entrypoints, bdocker/blauncher internals) keep
+invoking `bsec`/`python -m bsec` directly — the shim is a front door
+for humans and agents, not a replacement inside automation.
 
 ## Per-mode invariants
 
@@ -116,5 +128,5 @@ stack.sh spellings; `blue -n` prints the delegation without running it.
 | `docker-single` | `tests/test_bdocker.py::TestDockerSingle` (config schema + dispatch, RecordingRunner); `docker/docker-single/stack.sh` — `up` provisions a fat ubuntu:24.04 container + boots the env inside it (`smoke` gate: director `/health`, published web client, one echo turn, gitserver-lane ssh banner); `up --multi` + `smoke-multi` add the host-multi lane (real `bsec user add` accounts, per-uid echo spawn). Driven by `bdocker -e <env>` on `env_mode: docker-single` envs or by the `e2e-docker-single.sh` `leg` lane (`blue test fast --mode docker-single`). Requires a host-side docker daemon; no DinD inside. |
 
 `tests/test_blue.py` covers the `blue` shim itself — flag parsing,
-per-mode delegation argv, the release lane file — with no real
-services.
+per-mode delegation argv, the release lane file and the `bsec`
+passthrough — with no real services.

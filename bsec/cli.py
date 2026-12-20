@@ -28,7 +28,15 @@ from . import (
     users,
 )
 
-app = typer.Typer(help="bsec — blue-director agent-user management")
+app = typer.Typer(
+    help="bsec — blue-director agent-user management",
+    epilog="Every noun is also reachable via `blue` — `blue user list` "
+    "runs `bsec user list` (the shim forwards unrecognized commands "
+    "verbatim). `blue` itself owns the lifecycle verbs "
+    "(up/down/status/test/env/…); use `blue bsec <noun>` when one "
+    "shadows a noun — `blue init` is bdocker's, `blue bsec init` is "
+    "this one.",
+)
 user_app = typer.Typer(help="Agent OS users (devin acp isolation)")
 app.add_typer(user_app, name="user")
 project_app = typer.Typer(help="Dispatchable projects (repo + config registration)")
