@@ -202,14 +202,28 @@ cmd_smoke() {
     sleep 2
   done
 
-  echo "smoke: vault round-trip (secret set/get/del on the env role)"
+  echo "smoke: vault round-trip (secret set/get/del on the shared mirror)"
   dexec bash -c '
     set -e
-    id="blue-director/'"$ENV_NAME"'/blue-agent"
+    id="blue-director/shared/blue-agent"
     echo release-smoke-value | port-keeper secret set "$id" RELEASE_SMOKE >/dev/null
     [ "$(port-keeper secret get "$id" RELEASE_SMOKE)" = release-smoke-value ]
     port-keeper secret del "$id" RELEASE_SMOKE >/dev/null
   ' || die "secret round-trip failed"
+
+  echo "smoke: agent user seeded — project add/rm round-trip"
+  local canon=host
+  [ "$GIT_MODE" = gitserver ] && canon=gitserver
+  dexec bash -c '
+    set -e
+    ! bsec project list --env '"$ENV_NAME"' | grep -q "no agent_users"
+    [ -d /home/agent/projects ]
+    bsec project add smoke-probe --env '"$ENV_NAME"' --canonical '"$canon"' >/dev/null
+    bsec project list --env '"$ENV_NAME"' | grep -q "user=root"
+    bsec project rm smoke-probe --env '"$ENV_NAME"' >/dev/null
+    rm -rf /data/git-local/smoke-probe 2>/dev/null || true
+    su -s /bin/sh git -c "rm -rf /srv/git/smoke-probe.git" 2>/dev/null || true
+  ' || die "agent user / project round-trip failed"
 
   echo "smoke: real auth — vault client + Basic login + one echo turn"
   # The release image runs REAL auth: mint a throwaway human client in

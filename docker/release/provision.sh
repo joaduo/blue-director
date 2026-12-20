@@ -20,6 +20,9 @@
 set -euo pipefail
 
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
+# bsec derives CALLER from $USER/$LOGNAME — entrypoint/`docker exec`
+# contexts don't always set them.
+export USER="${USER:-root}" LOGNAME="${LOGNAME:-root}"
 SRC=/opt/blue
 ENV_NAME="${BLUE_ENV:-prod}"
 INNER="${BLUE_INNER_USERS:-single}"
@@ -91,12 +94,17 @@ fi
 
 if [ ! -f "$CONF/$ENV_NAME.agent_config.yaml" ]; then
   cat > "$CONF/$ENV_NAME.agent_config.yaml" <<YAML
-# blue-director release env — host-single shape: no agent.secretary.user,
-# no agent_users — sessions spawn as the invoking uid (root). The
-# secretary defaults to the echo ACP agent (deterministic verbatim
-# replies — the stack works before any credentials exist); run
-# \`docker exec -it <container> blue-setup\` to authenticate Devin/Claude
-# and switch agent.secretary.agent.
+# blue-director release env — host-single shape: no agent.secretary.user;
+# sessions spawn as the invoking uid (root). The agent_users.root entry
+# is the dispatcher's self-user — project_create/dispatch need a
+# registered agent user to own checkouts, and root matches the
+# everything-runs-as-the-invoking-uid lane. Its path is ABSOLUTE on
+# purpose: ~ would be /root — the container layer, lost on docker rm —
+# while /home is a symlink into the /data volume, so checkouts survive
+# recreation. The secretary defaults to the echo ACP agent
+# (deterministic verbatim replies — the stack works before any
+# credentials exist); run \`docker exec -it <container> blue-setup\` to
+# authenticate Devin/Claude and switch agent.secretary.agent.
 agent:
   sessions:
     dir: .storage/conversations-v2
@@ -109,13 +117,32 @@ agent:
   runner:
     agents: [devin, claude]
     projects_paths: []
+    # blue-agent repo-relative lifecycle scripts (same defaults
+    # docs/agent_config.example.yaml ships).
+    agent_user_setup_scripts:
+      setup_user: scripts/setup_user.sh
+      setup_project: scripts/setup_project.sh
+      setup_plan: scripts/setup_plan.sh
+      teardown_plan: scripts/teardown_plan.sh
+    agent_users:
+      root:
+        path: /home/agent/projects
+        projects: {}
+  # Canonical repo location for --canonical host project adds (the
+  # local git lane; gitserver adds use the store URL) — under /data so
+  # they survive docker rm as well.
+  projects:
+    repos_root: /data/git-local
   # Writable-secrets allowlist behind the director's /secrets endpoints
-  # (Blue Client → Credentials). Same vault slots blue-setup writes —
-  # the director's create/update/delete grant covers this env's roles.
+  # (Blue Client → Credentials). Same vault slots blue-setup writes.
+  # Agent CLI creds live on the shared blue-agent mirror — the one slot
+  # BOTH the wk sidecar and the secagent export at boot (an env-role
+  # copy would only reach the sidecar); the director's provision-seeded
+  # grant covers the writes.
   secrets:
-    - {name: DEVIN_API_KEY, target: blue-agent}
-    - {name: ANTHROPIC_API_KEY, target: blue-agent}
-    - {name: CLAUDE_CODE_OAUTH_TOKEN, target: blue-agent}
+    - {name: DEVIN_API_KEY, target: shared/blue-agent}
+    - {name: ANTHROPIC_API_KEY, target: shared/blue-agent}
+    - {name: CLAUDE_CODE_OAUTH_TOKEN, target: shared/blue-agent}
     - {name: GROQ_API_KEY, target: blue-director}
     - {name: GITHUB_TOKEN, target: blue-director}
     - {name: GH_TOKEN, target: blue-agent-secretary}
@@ -143,6 +170,30 @@ for pin in "${pins[@]}"; do
   pkeeper pin blue-director $pin >/dev/null || \
     { echo "pkeeper pin failed: $pin" >&2; exit 1; }
 done
+
+# -- agent runtime plumbing (both lanes) ------------------------------------
+# The seeded `agent_users.root` self-user spawns through the libexec
+# env-scrubbing wrappers (the same files `bsec user add` installs) and
+# lifecycle scripts chgrp checkouts to the shared agent group — bake
+# the primitives at every boot so project dispatch needs no
+# `bsec user add`. Best-effort: dispatch reports the same missing
+# pieces loudly, a failed copy shouldn't brick the boot.
+groupadd -f blueagents
+mkdir -p /home/agent/projects /data/git-local
+PYTHONPATH="$SRC" "$SRC/.venv/bin/python" - <<'PY' \
+  || warn "agent runtime install failed (libexec/claude) — project dispatch will report it"
+from bsec.users import install_claude_binary, install_libexec
+install_libexec()
+install_claude_binary()
+PY
+
+# The Credentials UI's agent-cred targets are the shared blue-agent
+# mirror (read by both sidecars at boot). The launcher's grant seed
+# only covers env roles, so grant the director read+write on it —
+# file-mode owner op, idempotent.
+port-keeper grant "blue-director/$ENV_NAME/blue-director" \
+  "blue-director/shared/blue-agent:*" \
+  -a read -a create -a update -a delete >/dev/null
 
 # -- git lane -------------------------------------------------------------
 # gitserver (default) — the in-container canonical store: plain sshd +
@@ -260,9 +311,9 @@ path = sys.argv[1]
 cfg = yaml.safe_load(open(path, encoding="utf-8")) or {}
 agent = cfg.setdefault("agent", {})
 agent.setdefault("secrets", [
-    {"name": "DEVIN_API_KEY", "target": "blue-agent"},
-    {"name": "ANTHROPIC_API_KEY", "target": "blue-agent"},
-    {"name": "CLAUDE_CODE_OAUTH_TOKEN", "target": "blue-agent"},
+    {"name": "DEVIN_API_KEY", "target": "shared/blue-agent"},
+    {"name": "ANTHROPIC_API_KEY", "target": "shared/blue-agent"},
+    {"name": "CLAUDE_CODE_OAUTH_TOKEN", "target": "shared/blue-agent"},
     {"name": "GROQ_API_KEY", "target": "blue-director"},
     {"name": "GITHUB_TOKEN", "target": "blue-director"},
     {"name": "GH_TOKEN", "target": "blue-agent-secretary"},

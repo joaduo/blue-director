@@ -52,6 +52,23 @@ class SingleUserConfigTest(unittest.TestCase):
             ):
                 users.cmd_config_export(None, None, "secagent", "dev", single_user=True)
 
+    def test_single_user_export_allows_self_uid(self):
+        # The release image seeds `agent_users: {root: {...}}` — a
+        # self-uid entry is not isolation, so --single-user export
+        # accepts it (foreign names still refuse above).
+        import pwd
+        me = pwd.getpwuid(os.geteuid()).pw_name
+        output = io.StringIO()
+        with (
+            mock.patch.object(
+                users, "_load_agent_config",
+                return_value={"agent": {"runner": {"agent_users": {me: {}}}}},
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            users.cmd_config_export(None, None, "secagent", "dev", single_user=True)
+        self.assertEqual(json.loads(output.getvalue()), {"agent_users": {}})
+
     def test_single_user_export_empty_accounts(self):
         output = io.StringIO()
         with (

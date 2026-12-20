@@ -28,12 +28,14 @@ esac
 
 shutdown() {
   echo ">> stopping blue-director"
+  kill "$WATCHDOG_PID" 2>/dev/null || true
   blue-launch -k env >/dev/null 2>&1 || true
   pkill -x tailscaled 2>/dev/null || true
   kill "$SLEEP_PID" 2>/dev/null || true
   exit 0
 }
 trap shutdown TERM INT
+WATCHDOG_PID="" SLEEP_PID=""
 
 echo ">> provisioning (env $ENV_NAME)"
 blue-provision
@@ -77,6 +79,40 @@ cat <<EOF
 EOF
 curl -sf --max-time 2 http://127.0.0.1:8766/health \
   || echo "warning: director /health not answering yet — see /data/logs/"
+
+# Service watchdog — the daemon supervisor launches each window as a
+# detached process; nothing respawns a dead one (a clean `wk` shutdown
+# once left the env serving 401s with no signal). Every 30s: while the
+# env session lives, probe the API services and relaunch any that
+# dropped (`blue-launch -s` is a no-op for running services and refuses
+# foreign port holders). A deliberate `blue-launch -k env` makes the
+# session vanish — the watchdog exits rather than fight the teardown.
+(
+  export SCREEN_STACK_RUN_DIR="$HOME/.cache/blue-director/screen-sessions"
+  SS_LIB="$HOME/.local/lib/screen_stack.sh"
+  [ -f "$SS_LIB" ] || exit 0
+  . "$SS_LIB"
+  # Resolve the session's env the way launch.sh does — the lane files
+  # can override BLUE_ENV (multi lane).
+  SENV="$ENV_NAME"
+  if [ -f "$CONF/release.env" ]; then
+    . "$CONF/release.env"; SENV="${RELEASE_ENV:-$SENV}"
+  elif [ -f "$CONF/docker-single.env" ]; then
+    . "$CONF/docker-single.env"; SENV="${DOCKER_SINGLE_ENV:-$SENV}"
+  fi
+  while :; do
+    sleep 30
+    screen_stack_session_exists "bluebutton-$SENV" || exit 0
+    for svc in pk dr wk sec web; do
+      if ! blue-launch -S "$svc" >/dev/null 2>&1; then
+        echo "watchdog: $svc down — restarting (blue-launch -s $svc)" >&2
+        blue-launch -s "$svc" >/dev/null 2>&1 \
+          || echo "watchdog: $svc restart failed — see /data/logs/" >&2
+      fi
+    done
+  done
+) &
+WATCHDOG_PID=$!
 
 sleep infinity & SLEEP_PID=$!
 wait "$SLEEP_PID"

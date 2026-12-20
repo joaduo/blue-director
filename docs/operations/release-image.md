@@ -77,6 +77,18 @@ docker/release/stack.sh down | clean | shell
 | agent CLIs | `devin` (pinned manifest-verified bundle), `claude` (npm), ACP agents `devin-acp`/`claude-acp`/`echo-acp` in the repo venv |
 | tailscale | `tailscaled` in **userspace-networking** mode — no `/dev/net/tun`, no `NET_ADMIN`; **opt-in** — only joins the tailnet when picked in `blue-setup`, then `tailscale serve` publishes the stack |
 | Groq STT | not a service — `GROQ_API_KEY` in the vault; `stt.model: groq` makes uploaded-take transcription cloud-only. TTS is client-side. The legacy voice server is excluded |
+| watchdog | entrypoint background loop — every 30s while the `bluebutton-<env>` session lives it probes pk/dr/wk/sec/web and `blue-launch -s`-restarts any that dropped (a dead worker sidecar otherwise fails quietly as 401s); exits with the session so `blue-launch -k env` stays authoritative |
+
+The single lane seeds **one agent user: `root` (the self-user)** —
+dispatch spawns under the same euid, no sudo. Checkouts land at
+`/home/agent/projects`, and `/home` is a symlink to `/data/homes`, so
+project working copies survive `docker rm` + rebuild on the `homes/`
+host bind — they were lost to the container layer before. The
+`sidecar` on :8767 is the *only* sanctioned runner: never hand-start
+`blue-agent serve` (an ad-hoc instance on a different port answers
+401s — it lacks the provisioned service token). `blue-launch` inside
+the container refuses `-p`/`--ports` remaps for the same reason: ports
+are provisioned keeper pins, not suggestions.
 
 ## First-run setup (`blue-setup`)
 
@@ -95,12 +107,13 @@ endpoints and the Credentials UI use — one secrets path:
   --force-manual-token-flow` (prints an auth URL; authorize in any
   browser, paste the code back), then harvests
   `~/.local/share/devin/credentials.toml` → `DEVIN_API_KEY` on
-  `blue-director/<env>/blue-agent`. Paste-token stays as fallback. The
-  ACP backend reads the key from the vault; the CLI's own credentials
-  file is container-local and deliberately unused by spawned sessions.
+  `blue-director/shared/blue-agent` — the shared mirror both agent
+  sidecars export at boot. Paste-token stays as fallback. The ACP
+  backend reads the key from the vault; the CLI's own credentials file
+  is container-local and deliberately unused by spawned sessions.
 - **claude** *(agent)* — guided `claude setup-token` (the supported
   headless path) or a pasted token → `CLAUDE_CODE_OAUTH_TOKEN` /
-  `ANTHROPIC_API_KEY` on the same role.
+  `ANTHROPIC_API_KEY` on the same shared mirror.
 - **groq** — `GROQ_API_KEY` → `blue-director/<env>/blue-director`.
 - **github** — `GITHUB_TOKEN` → `blue-director` (project_create);
   `GH_TOKEN` → `blue-agent-secretary` (secretary pushes only).
@@ -112,6 +125,13 @@ endpoints and the Credentials UI use — one secrets path:
   (only a kernel-tun deployment would need `--device /dev/net/tun`).
 - **agent** — switches `agent.secretary.agent` (`echo` → a configured
   agent); hot-reloaded for new conversations.
+
+After a credential enrolls (devin or claude), the script offers to
+switch `agent.secretary.agent` off the seeded `echo` in one step and
+then restart the agent sidecars (`blue-launch -r sec,wk`) so the fresh
+vault secret is exported into their env — say no and it stays manual:
+`blue-setup --only agent` later, `blue-launch -r sec,wk` to load creds.
+An explicit non-echo choice is never clobbered by a later enrollment.
 
 The agent list is a small registry in `docker/release/setup.sh` — one
 `key|bin|label` entry plus a `step_<key>()` that runs the vendor's own
@@ -132,8 +152,9 @@ is `/data/config/port-keeper/registry.yaml`.
   - `~/.local/share/blue-director/` → `--state-dir`
     (`BLUE_RELEASE_STATE_DIR`): `home/` (env homes — plans, memory,
     conversations; `/data/home`), `git/` (the canonical store's bare
-    repos; `/data/git`), `homes/` (multi-lane OS account homes;
-    `/data/homes`).
+    repos; `/data/git`), `homes/` (account homes — multi-lane OS
+    accounts *and* the single-lane agent user's checkout root
+    `/home/agent/projects`; `/data/homes`).
   - `~/.config/blue-director/` → `--config-dir`
     (`BLUE_RELEASE_CONFIG_DIR`): env configs + the **Port Keeper
     vault** (`port-keeper/registry.yaml`; `/data/config`), plus the
@@ -144,8 +165,10 @@ is `/data/config/port-keeper/registry.yaml`.
     holds secrets — it must stay 0700** (`stack.sh up` enforces it).
   - `--no-mounts` restores the classic all-in-volume layout;
     `--no-volume` drops even that (ephemeral).
-- **`/data` volume** — optional with mounts on; only disposables
-  remain on it (service `logs/`, runtime dirs).
+- **`/data` volume** — optional with mounts on; mostly disposables
+  remain on it (service `logs/`, runtime dirs) — plus `git-local/`,
+  the canonical store for `--canonical host` project adds (the
+  local-only lane; gitserver adds live on the `git/` bind).
 - Linux caveat: files the container writes keep container ownership
   on the host (root for homes/config, the in-image `git` uid for
   `git/`) — read them as root or adjust ownership; on Docker Desktop /
@@ -204,13 +227,17 @@ docker push ghcr.io/<owner>/blue-director:<tag>
 
 1. `GET 127.0.0.1:8766/health` in-container answers `{"ok":true}`.
 2. `GET http://<publish>/` answers the built client page.
-3. Vault round-trip: `port-keeper secret set|get|del` on the env role.
-4. **Real auth**: a throwaway human client is enrolled in the vault,
+3. Vault round-trip: `port-keeper secret set|get|del` on the
+   `blue-director/shared/blue-agent` mirror.
+4. Agent user: `agent_users.root` is seeded, `/home/agent/projects`
+   exists, and `bsec project add`/`rm` round-trips a throwaway project
+   under it.
+5. **Real auth**: a throwaway human client is enrolled in the vault,
    Basic-auth `POST /conversations/new` + `POST /chat` completes one
    echo turn (the marker is echoed verbatim), then the client is
    deleted — proves the login path the web client uses.
-5. `blue-setup --dry-run` exits clean.
-6. `gitserver` lane: the in-container sshd answers on :8011 with an
+6. `blue-setup --dry-run` exits clean.
+7. `gitserver` lane: the in-container sshd answers on :8011 with an
    ssh banner.
 
 ## Honest limits

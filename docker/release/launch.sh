@@ -13,6 +13,27 @@ set -euo pipefail
 
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
 export BLUE_WEB_CLIENT_BIND=0.0.0.0
+# The container's only write-capable identity is root — services and
+# spawned sessions key their self-user checks on this marker.
+export BLUE_AGENT_DOCKER=1
+# Never let an inherited runner/secagent URL leak in — the director's
+# window env pins them to the provisioned ports anyway, but a stale
+# export reaching any hand-run process is how the :8000 ad-hoc
+# blue-agent incident read as a working runner.
+unset BLUEBUTTON_RUNNER_URL BLUEBUTTON_SECAGENT_URL || true
+
+# Ports are provisioned pins (pkeeper pin in provision.sh); remapping
+# breaks the runner/secagent contract. Refuse `-p/--ports` outright —
+# the error message the old ad-hoc :8000 sidecar produced (401) cost a
+# debugging session.
+for a in "$@"; do
+  case "$a" in
+    -p|--ports|-p=*|--ports=*)
+      echo "blue-launch: port remaps (-p/--ports) are not supported in the" >&2
+      echo "release image — the env's ports are provisioned keeper pins." >&2
+      exit 2 ;;
+  esac
+done
 
 SRC=/opt/blue
 CONF=/root/.config/blue-director

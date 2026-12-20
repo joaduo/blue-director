@@ -18,9 +18,11 @@
 #
 # Vault slots (file-mode keeper — writes go straight to registry.yaml;
 # the :3000 daemon hot-reloads it):
-#   blue-director/<env>/blue-agent           DEVIN_API_KEY,
+#   blue-director/shared/blue-agent          DEVIN_API_KEY,
 #                                             ANTHROPIC_API_KEY,
-#                                             CLAUDE_CODE_OAUTH_TOKEN
+#                                             CLAUDE_CODE_OAUTH_TOKEN —
+#                                             the canonical mirror BOTH
+#                                             sidecars export at boot
 #   blue-director/<env>/blue-director        GROQ_API_KEY, GITHUB_TOKEN
 #   blue-director/<env>/blue-agent-secretary GH_TOKEN (secagent push id)
 #   clients:<user>                            web-login credential
@@ -66,15 +68,27 @@ want() { [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]; }
 say()  { echo ">> $*"; }
 note() { echo "   $*"; }
 
-# vault_write ROLE NAME — read a secret from stdin into the keeper.
+# vault_id ID — role shorthand → full keeper identity. `shared/<role>`
+# resolves into the group shared mirror; a bare role into the env; a
+# full g/e/r passes through.
+vault_id() {
+  case "$1" in
+    shared/*) echo "$GROUP/$1" ;;
+    */*)      echo "$1" ;;
+    *)        echo "$GROUP/$ENV_NAME/$1" ;;
+  esac
+}
+
+# vault_write ID NAME — read a secret from stdin into the keeper.
 vault_write() {
-  local role="$1" name="$2"
+  local id name
+  id="$(vault_id "$1")"; name="$2"
   if [ "$DRY" = 1 ]; then
-    say "dry-run: port-keeper secret set $GROUP/$ENV_NAME/$role $name"
+    say "dry-run: port-keeper secret set $id $name"
     cat >/dev/null
     return 0
   fi
-  port-keeper secret set "$GROUP/$ENV_NAME/$role" "$name"
+  port-keeper secret set "$id" "$name"
 }
 
 # prompt_secret VAR LABEL — hidden-echo read (falls back to a plain
@@ -89,7 +103,88 @@ prompt_secret() {
   printf -v "$__var" '%s' "$v"
 }
 
-is_set() { port-keeper secret get "$GROUP/$ENV_NAME/$1" "$2" >/dev/null 2>&1; }
+is_set() { port-keeper secret get "$(vault_id "$1")" "$2" >/dev/null 2>&1; }
+
+AGENT_CFG="$CONF/$ENV_NAME.agent_config.yaml"
+
+# secretary_agent — current agent.secretary.agent value (bare word).
+secretary_agent() {
+  grep -m1 -A6 '^  secretary:' "$AGENT_CFG" 2>/dev/null \
+    | grep -m1 -oE 'agent:[[:space:]]*[A-Za-z_-]+' | cut -d: -f2- \
+    | tr -d ' '
+}
+
+# set_secretary_agent NAME — surgical line-edit of
+# agent.secretary.agent, comments preserved (the director's config
+# watcher hot-reloads it for new conversations).
+set_secretary_agent() {
+  /opt/blue/.venv/bin/python - "$AGENT_CFG" "$1" <<'PY'
+import re, sys
+path, want = sys.argv[1], sys.argv[2]
+lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
+in_sec = False
+for i, line in enumerate(lines):
+    if re.match(r"^  secretary:", line):
+        in_sec = True
+        continue
+    if in_sec and re.match(r"^  \S", line):
+        break
+    if in_sec and re.match(r"^    agent:", line):
+        lines[i] = f"    agent: {want}\n"
+        break
+open(path, "w", encoding="utf-8").writelines(lines)
+print(f"agent.secretary.agent = {want} (hot-reloaded — new conversations use it)")
+PY
+}
+
+# offer_sidecar_restart — a freshly enrolled vault credential only
+# reaches the ACP backends after the sidecars re-export it at boot.
+offer_sidecar_restart() {
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: blue-launch -r sec,wk"
+    return 0
+  fi
+  if [ -t 0 ]; then
+    local yn=""
+    read -rp "   restart the agent sidecars to load it? [Y/n]: " yn || true
+    case "$yn" in
+      n|N) note "skipped — run 'blue-launch -r sec,wk' when ready"; return 0 ;;
+    esac
+    if blue-launch -r sec,wk >/dev/null 2>&1; then
+      note "sidecars restarted — credential live"
+    else
+      note "restart failed — run 'blue-launch -r sec,wk' by hand"
+    fi
+  else
+    note "run 'blue-launch -r sec,wk' — sidecars export vault creds at boot"
+  fi
+}
+
+# offer_agent_apply AGENT — after step_<agent> enrolls a credential:
+# when the secretary still sits on the seeded `echo`, offer to switch it
+# to the enrolled agent (an explicit non-echo choice is never
+# clobbered); then offer the sidecar restart that loads the credential.
+offer_agent_apply() {
+  local agent="$1" cur yn=""
+  cur="$(secretary_agent)"
+  if [ "$cur" = "echo" ]; then
+    if [ "$DRY" = 1 ]; then
+      say "dry-run: offer agent.secretary.agent=$agent"
+    elif [ -t 0 ]; then
+      read -rp "   apply $agent as the secretary agent (currently echo)? [Y/n]: " yn || true
+      case "$yn" in
+        n|N) note "kept echo — 'blue-setup --only agent' switches later" ;;
+        *)   set_secretary_agent "$agent" ;;
+      esac
+    else
+      note "secretary still answers as 'echo' — 'blue-setup --only agent' switches it"
+    fi
+  elif [ "$cur" != "$agent" ]; then
+    note "secretary agent is '$cur' — kept (explicit choice); the"
+    note "credential is still enrolled for worker dispatches"
+  fi
+  offer_sidecar_restart
+}
 
 menu_label() {
   case "$1" in
@@ -194,7 +289,7 @@ step_devin() {
   note "harvested into the vault. The ACP backend reads DEVIN_API_KEY"
   note "from the vault (the CLI's own credentials file is container-"
   note "local and not used by spawned sessions)."
-  is_set blue-agent DEVIN_API_KEY && note "currently set — blank keeps it"
+  is_set shared/blue-agent DEVIN_API_KEY && note "currently set — blank keeps it"
   if [ "$DRY" = 1 ]; then
     say "dry-run: devin auth login --force-manual-token-flow"
     say "dry-run: harvest $HOME/.local/share/devin/credentials.toml → DEVIN_API_KEY"
@@ -207,8 +302,9 @@ step_devin() {
           local harvested=""
           harvested="$(devin_harvest_key)"
           if [ -n "$harvested" ]; then
-            printf '%s' "$harvested" | vault_write blue-agent DEVIN_API_KEY
+            printf '%s' "$harvested" | vault_write shared/blue-agent DEVIN_API_KEY
             note "login token harvested → vault DEVIN_API_KEY"
+            offer_agent_apply devin
             return 0
           fi
           note "no token in credentials.toml — paste one below"
@@ -220,7 +316,8 @@ step_devin() {
   local k=""
   prompt_secret k "   DEVIN_API_KEY"
   [ -n "$k" ] || { note "skipped"; return 0; }
-  printf '%s' "$k" | vault_write blue-agent DEVIN_API_KEY
+  printf '%s' "$k" | vault_write shared/blue-agent DEVIN_API_KEY
+  offer_agent_apply devin
 }
 
 step_claude() {
@@ -237,16 +334,17 @@ step_claude() {
     esac
   fi
   note "if setup-token printed an OAuth token, paste it (or an API key)"
-  is_set blue-agent CLAUDE_CODE_OAUTH_TOKEN && note "oauth token currently set"
-  is_set blue-agent ANTHROPIC_API_KEY && note "api key currently set"
+  is_set shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN && note "oauth token currently set"
+  is_set shared/blue-agent ANTHROPIC_API_KEY && note "api key currently set"
   local k="" which=""
   read -rp "   token type [oauth/api]: " which || true
   prompt_secret k "   token value (blank = skip)"
   [ -n "$k" ] || { note "skipped"; return 0; }
   case "$which" in
-    api|API|anthropic) printf '%s' "$k" | vault_write blue-agent ANTHROPIC_API_KEY ;;
-    *)                 printf '%s' "$k" | vault_write blue-agent CLAUDE_CODE_OAUTH_TOKEN ;;
+    api|API|anthropic) printf '%s' "$k" | vault_write shared/blue-agent ANTHROPIC_API_KEY ;;
+    *)                 printf '%s' "$k" | vault_write shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN ;;
   esac
+  offer_agent_apply claude
 }
 
 step_groq() {
@@ -317,9 +415,9 @@ step_tailscale() {
 
 step_agent() {
   say "agent — which backend drives the secretary's own sessions"
-  local cfg="$CONF/$ENV_NAME.agent_config.yaml" cur="" pick="" opts="echo" a k
+  local cur="" pick="" opts="echo" a k
   for a in "${AGENTS[@]}"; do k="${a%%|*}"; opts="$opts | $k"; done
-  cur="$(grep -m1 -A6 '^  secretary:' "$cfg" | grep -m1 'agent:' || true)"
+  cur="$(secretary_agent)"
   note "current: ${cur:-unknown} ($opts)"
   read -rp "   secretary agent [keep]: " pick || true
   case "$pick" in
@@ -332,26 +430,13 @@ step_agent() {
       [ "$ok" = 1 ] || { note "kept"; return 0; } ;;
   esac
   if [ "$DRY" = 1 ]; then
-    say "dry-run: set agent.secretary.agent=$pick in $cfg"
+    say "dry-run: set agent.secretary.agent=$pick in $AGENT_CFG"
     return 0
   fi
-  /opt/blue/.venv/bin/python - "$cfg" "$pick" <<'PY'
-import re, sys
-path, want = sys.argv[1], sys.argv[2]
-lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
-in_sec = False
-for i, line in enumerate(lines):
-    if re.match(r"^  secretary:", line):
-        in_sec = True
-        continue
-    if in_sec and re.match(r"^  \S", line):
-        break
-    if in_sec and re.match(r"^    agent:", line):
-        lines[i] = f"    agent: {want}\n"
-        break
-open(path, "w", encoding="utf-8").writelines(lines)
-print(f"agent.secretary.agent = {want} (hot-reloaded — new conversations use it)")
-PY
+  set_secretary_agent "$pick"
+  # A real agent needs its credential exported at sidecar boot — offer
+  # the bounce (echo needs nothing).
+  [ "$pick" = "echo" ] || offer_sidecar_restart
 }
 
 # ---------------------------------------------------------------------
