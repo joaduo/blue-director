@@ -101,6 +101,7 @@ class BuildersMixin:
             f"BLUEBUTTON_ENV='{self.env}' "
             f"BLUEBUTTON_VOICE_PORT={self.voice_port} "
             f"BLUEBUTTON_AGENT_PORT={self.agent_port} "
+            f"BLUE_WEB_CLIENT_PORT={self.client_port} "
             f"BLUE_WEB_CLIENT_ALLOW_HOST="
             f"'{self.environ.get('BLUE_WEB_CLIENT_ALLOW_HOST', '')}'")
 
@@ -117,6 +118,24 @@ class BuildersMixin:
             f"{WINMARK}'{self.win_marker(self.session, self.ports_dir, self.svc_title('client'))}'; "
             f"cd '{self.root}/blueclient' && {e} npm run build && "
             f"{e} npm run preview -- --port {self.client_port} --strictPort")
+
+    # Caddy mode — the release image's client window: one static binary
+    # serving the baked dist/ + reverse-proxying /agent and /voice
+    # (WebSocket included) to the inner ports. No Node process, no
+    # rebuild — dist/ must exist (the image bakes it; the launcher's
+    # -b web step covers elsewhere). Bind mirrors vite's
+    # BLUE_WEB_CLIENT_BIND: loopback by default, 0.0.0.0 inside the
+    # release container so the published port reaches it (an IP —
+    # caddy's `bind` takes no hostnames).
+    def build_cmd_client_caddy(self):
+        bind = self.environ.get("BLUE_WEB_CLIENT_BIND", "127.0.0.1")
+        return (
+            f"{WINMARK}'{self.win_marker(self.session, self.ports_dir, self.svc_title('client'))}'; "
+            f"cd '{self.root}/blueclient' && {self.web_client_env()} "
+            f"BLUE_WEB_CLIENT_BIND='{bind}' "
+            f"BLUE_WEB_CLIENT_DIST='{self.root}/blueclient/dist' "
+            f"caddy run --config '{self.root}/docker/release/Caddyfile' "
+            f"--adapter caddyfile")
 
     @staticmethod
     def build_cmd_docker_tail(name):
@@ -285,7 +304,9 @@ class BuildersMixin:
         if key == "secagent":
             return self.build_cmd_secagent()
         if key == "client":
-            if self.client_preview == 1:
+            if self.client_web == "caddy":
+                return self.build_cmd_client_caddy()
+            if self.client_web == "preview":
                 return self.build_cmd_client_preview()
             return self.build_cmd_client()
         if key == "smsclient":

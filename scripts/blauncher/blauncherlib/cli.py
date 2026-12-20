@@ -61,6 +61,11 @@ USAGE_TEXT = """
       --preview             Client serves the built bundle (vite preview)
                             instead of the dev server — applies to any
                             web start/restart of this invocation
+      --web-server MODE     Which server runs the client window:
+                            dev|preview|caddy (default dev; --preview
+                            is shorthand for 'preview'; caddy serves
+                            the baked dist/ and proxies /agent,/voice —
+                            the release image's server)
       --pkeeper-reinstall   Reinstall the port-keeper package + shim
                             from --pkeeper-dir before launching (beta
                             stacks — the shim tracks the launching env)
@@ -235,6 +240,9 @@ class CliMixin:
         if self.sidecar_mode not in ("shared", "private"):
             die(f"Invalid --sidecar '{self.sidecar_mode}' "
                 f"(expected shared|private)")
+        if self.client_web not in ("dev", "preview", "caddy"):
+            die(f"Invalid --web-server '{self.client_web}' "
+                f"(expected dev|preview|caddy)")
 
     # Validate repos/dirs only when the work ahead needs them.
     def validate_dirs(self, wants):
@@ -333,6 +341,7 @@ def _preparse_attach(argv):
 _VALUE_OPTS = {
     "-e", "--env", "--environment", "-p", "--ports", "--sidecar-dir",
     "--pkeeper-dir", "--sidecar", "--home", "--ts-port", "--supervisor",
+    "--web-server",
     "-s", "--start", "-b", "--build", "-r", "--restart",
     "-k", "--kill", "--stop",
 }
@@ -418,6 +427,9 @@ def cli(
         "--echo", help="Secretary echo backend")] = False,
     preview: Annotated[bool, typer.Option(
         "--preview", help="Client serves the built bundle")] = False,
+    web_server: Annotated[Optional[str], typer.Option(
+        "--web-server",
+        help="Client window server: dev|preview|caddy")] = None,
     kill_window: Annotated[bool, typer.Option(
         "--kill-window", help="-k removes the window shell too")] = False,
     pkeeper_reinstall: Annotated[bool, typer.Option(
@@ -460,6 +472,7 @@ class Options:
     reload_: bool = False
     echo: bool = False
     preview: bool = False
+    web_server: Optional[str] = None
     kill_window: bool = False
     pkeeper_reinstall: bool = False
     docker: bool = False
@@ -506,7 +519,12 @@ def apply_options(l, opts: Options, status_lists: List[str],
     if opts.echo:
         l.echo = 1
     if opts.preview:
-        l.client_preview = 1
+        if opts.web_server and opts.web_server != "preview":
+            die(f"--preview conflicts with --web-server "
+                f"'{opts.web_server}'")
+        l.client_web = "preview"
+    if opts.web_server:
+        l.client_web = opts.web_server
     if opts.kill_window:
         l.kill_window = 1
     if opts.pkeeper_reinstall:

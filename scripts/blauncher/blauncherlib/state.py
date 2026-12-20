@@ -90,7 +90,11 @@ class LauncherState:
     kill_window: int = 0
     pk_reinstall: int = 0
     echo: int = 0
-    client_preview: int = 0
+    # Which server runs the client window: "dev" (vite dev, the
+    # default), "preview" (vite preview — --preview), "caddy" (the
+    # release image's static dist/ + /agent,/voice proxy — no Node
+    # process at runtime).
+    client_web: str = "dev"
 
     # Ops — per action, explicit keys vs group tokens (env/shared/all);
     # groups matter because a group restart only touches services

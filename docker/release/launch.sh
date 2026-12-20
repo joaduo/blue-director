@@ -7,8 +7,9 @@
 # REAL AUTH: no BLUEDIRECTOR_NO_AUTH — service identities come from the
 # PortKeeper daemon (master_key: in port_keeper.yaml lets the launcher
 # mint them) and human logins verify against the vault's clients:
-# entries. BLUE_WEB_CLIENT_BIND publishes vite preview on the container
-# interface so the host's port mapping reaches it.
+# entries. BLUE_WEB_CLIENT_BIND publishes the Caddy listener
+# (--web-server caddy) on the container interface so the host's port
+# mapping reaches it.
 set -euo pipefail
 
 # Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): re-exec the mounted
@@ -78,6 +79,6 @@ exec "$SRC/scripts/blauncher/blauncher" -e "$ENV_NAME" \
   --sidecar private \
   "${user_flag[@]}" \
   --supervisor daemon \
-  --preview \
+  --web-server caddy \
   "${ts_flag[@]}" \
   "$@"

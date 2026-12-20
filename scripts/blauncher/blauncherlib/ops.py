@@ -538,13 +538,18 @@ class OpsMixin:
             if self.run(["npm", "run", "build"],
                         cwd=f"{self.root}/blueclient").returncode != 0:
                 return 1
-            # Preview mode is explicit in this invocation: the relaunch
-            # carries the preview command as an override. A plain
-            # -s/-r web without the flag returns to `npm run dev`.
+            # The relaunch carries the built-bundle command as an
+            # override — the server it picks follows --web-server
+            # (caddy serves dist/; preview otherwise, which is also
+            # the historic "-b = run the built bundle" meaning when no
+            # flag was given). A plain -s/-r web returns to the
+            # selected --web-server mode.
+            cmd = (self.build_cmd_client_caddy()
+                   if self.client_web == "caddy"
+                   else self.build_cmd_client_preview())
             if self.svc_env_state("client") == "up":
-                return self.restart_service(
-                    "client", self.build_cmd_client_preview())
-            return self.svc_start("client", self.build_cmd_client_preview())
+                return self.restart_service("client", cmd)
+            return self.svc_start("client", cmd)
         if key == "docker":
             self.docker_up_build = 1
             return self.docker_svc_op("restart")

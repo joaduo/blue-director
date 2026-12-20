@@ -301,8 +301,8 @@ cmd_smoke() {
   pub="$(resolve_publish)"
   [ -n "$pub" ] || die "no 5177 publication on $NAME"
   echo "smoke: web client answers on http://$pub/"
-  # Preview mode rebuilds the bundle on each client start — the
-  # director's /health lands first; give vite a bounded window.
+  # The Caddy client window takes a moment to come up — the director's
+  # /health lands first; give the web listener a bounded window.
   for i in $(seq 1 60); do
     curl -sf --max-time 5 "http://$pub/" 2>/dev/null | grep -q '<div id="app">' \
       && break

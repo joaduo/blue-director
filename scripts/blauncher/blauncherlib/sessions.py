@@ -92,11 +92,16 @@ class SessionsMixin:
     # Port recorded in a window's .hist launch line — the rightmost
     # --port value (uvicorn --reload forks a wrapper that would confuse
     # the lsof walk; the recorded port is what was actually launched).
+    # The caddy client window has no --port flag — its port rides the
+    # BLUE_WEB_CLIENT_PORT env var in the same line.
     @staticmethod
     def restart_cmd_port(recorded):
         import re
         m = re.findall(r"--port[ =]([0-9]+)", recorded)
-        return m[-1] if m else ""
+        if m:
+            return m[-1]
+        m = re.search(r"BLUE_WEB_CLIENT_PORT=([0-9]+)", recorded)
+        return m.group(1) if m else ""
 
     # After a bounce: wait until PORT answers PATH again; report either
     # way (never fatal — a slow uv sync / vite boot is still a

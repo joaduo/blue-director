@@ -4,7 +4,8 @@
 # checkout and NO_AUTH gates) this image bakes the checkout at /opt/blue
 # at build time, runs REAL PortKeeper auth (identities + human clients
 # through the vault), serves the production blueclient bundle via
-# `vite preview`, and keeps all state on the /data volume.
+# Caddy (docker/release/Caddyfile), and keeps all state on the /data
+# volume.
 #
 # In-image services: director (bluedirector), private blue-agent
 # sidecar (workers), secagent (secretary sessions — devin/claude/echo
@@ -29,6 +30,11 @@ ARG PNPM_VERSION=10.20.0
 ARG TAILSCALE_VERSION=""
 ARG DEVIN_VERSION=3000.13.4
 ARG CLAUDE_CODE_PKG=@anthropic-ai/claude-code
+# Caddy — the web client's runtime server (pinned, sha256-verified
+# per arch below).
+ARG CADDY_VERSION=2.11.9
+ARG CADDY_SHA256_AMD64=5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+ARG CADDY_SHA256_ARM64=5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165
 # Release identity — .git is filtered from the context (.dockerignore),
 # so the stamp is carried as build args → ENV (version.py's
 # BLUE_REPO_* freeze); empty = /version reports "unknown".
@@ -98,6 +104,22 @@ RUN bash /opt/blue-stage/install_devin.sh "$DEVIN_VERSION" 0 /dev/null \
 # --build-arg CLAUDE_CODE_PKG=<pkg>@<version> to pin.
 RUN npm install -g "$CLAUDE_CODE_PKG"
 
+# Caddy — official static release tarball, per-arch sha256 verified.
+# The release env's client window runs it (`--web-server caddy`) to
+# serve the baked blueclient/dist and reverse-proxy /agent + /voice —
+# no long-running Node process (vite is build-time only here).
+RUN arch="$(dpkg --print-architecture)" \
+ && case "$arch" in \
+      amd64) sha="$CADDY_SHA256_AMD64" ;; \
+      arm64) sha="$CADDY_SHA256_ARM64" ;; \
+      *) echo "unsupported arch $arch" >&2; exit 1 ;; esac \
+ && curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_${arch}.tar.gz" \
+      -o /tmp/caddy.tgz \
+ && echo "${sha}  /tmp/caddy.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/caddy.tgz -C /tmp caddy \
+ && install -m 755 /tmp/caddy /usr/local/bin/caddy \
+ && rm -f /tmp/caddy.tgz /tmp/caddy
+
 # The checkout, baked at /opt/blue (context = repo root, filtered by
 # the root .dockerignore).
 COPY . /opt/blue
@@ -110,9 +132,10 @@ WORKDIR /opt/blue
 # unused but harmless), blueclient npm ci.
 RUN ./scripts/install
 
-# Production web bundle — the launcher serves it via `vite preview`
-# (--preview flag); building here keeps first boot instant and lets
-# the image run with node_modules pruned if desired.
+# Production web bundle — the launcher serves it via Caddy
+# (`--web-server caddy`, config in docker/release/Caddyfile); building
+# here keeps first boot instant and lets the image run with
+# node_modules pruned if desired.
 RUN cd blueclient && npm run build
 
 # /data — the single state volume. Everything persistent lives under

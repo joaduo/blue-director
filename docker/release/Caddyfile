@@ -1,0 +1,48 @@
+# The release image's web-client server — blauncher `--web-server
+# caddy` runs it in the client window instead of `vite preview`, so no
+# Node process lives at runtime (the vite build is image-build only).
+# Serves the baked blueclient/dist bundle and reverse-proxies /agent +
+# /voice — WebSocket upgrades included — to the inner services.
+#
+# All wiring arrives as env vars from the launcher's window env —
+# {$VAR} placeholders resolve at `caddy run` time, so this one file
+# fits every env.
+#
+# vite-preview parity notes:
+# - `handle` blocks evaluate in written order, so /agent and /voice
+#   win over the static fallback. The client has no router, so
+#   try_files' SPA fallback is a safety net only.
+# - reverse_proxy forwards the client's Authorization header / WS
+#   query token untouched and answers Upgrade natively
+#   (/agent/events, the voice socket). Auth is header/query-based, so
+#   vite's changeOrigin Host rewrite is not needed.
+# - The site address stays port-only (a host part would become a
+#   Host matcher and reject every published/remote request); `bind`
+#   carries the interface the way vite's BLUE_WEB_CLIENT_BIND did —
+#   loopback on host envs, 0.0.0.0 inside the container so the
+#   docker -p publish reaches it. Vite's allowedHosts check is gone —
+#   Tailscale Serve remote access keeps working unchanged.
+
+{
+	admin off
+	auto_https off
+}
+
+:{$BLUE_WEB_CLIENT_PORT} {
+	bind {$BLUE_WEB_CLIENT_BIND}
+	@agent path /agent /agent/*
+	handle @agent {
+		uri strip_prefix /agent
+		reverse_proxy 127.0.0.1:{$BLUEBUTTON_AGENT_PORT}
+	}
+	@voice path /voice /voice/*
+	handle @voice {
+		uri strip_prefix /voice
+		reverse_proxy 127.0.0.1:{$BLUEBUTTON_VOICE_PORT}
+	}
+	handle {
+		root * {$BLUE_WEB_CLIENT_DIST}
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -11,7 +11,10 @@ dispatched agents and projects, and renders assigned speech with
 - Vite dev/preview proxies `/agent/*` → agent port and `/voice/*` →
   voice port (`BLUEBUTTON_AGENT_PORT`/`BLUEBUTTON_VOICE_PORT` env,
   defaults 8766/8765, surfaced via `envPrefix`; `ui/EnvBadge.vue`,
-  `HealthDots.vue`, `ui/VersionBadge.vue` pins `GET /version`).
+  `HealthDots.vue`, `ui/VersionBadge.vue` pins `GET /version`). The
+  release image keeps the same contract via Caddy
+  (`docker/release/Caddyfile`, `blauncher --web-server caddy`) — dist/
+  static + `/agent`,`/voice` reverse proxy, no Node at runtime.
 - `services/ws.ts` — socket + `busSend` (fire-and-forget `prompt`),
   `idAge` (ages from event ids via the `server_time` offset), dev-only
   `window.__busDrop()`.

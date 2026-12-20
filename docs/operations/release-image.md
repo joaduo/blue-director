@@ -78,7 +78,7 @@ docker/release/stack.sh down | clean | shell
 | director | `bluedirector` on :8766 — secretary brain + REST/bus surface |
 | secagent | private `blue-agent serve` on :8771 — hosts the secretary's own sessions |
 | sidecar | private `blue-agent serve` on :8767 — dispatched workers (host uid) |
-| Blue Client | production bundle (`npm run build` at image build) via `vite preview` on :5177 — proxies `/agent`, `/voice` |
+| Blue Client | production bundle (`npm run build` at image build) via **Caddy** on :5177 — one static binary (`docker/release/Caddyfile` + `blauncher --web-server caddy`) serving `dist/` and reverse-proxying `/agent`, `/voice` (WebSocket included); no Node process or RAM footprint at runtime. Rollback stays a flag away (`--preview` / `--web-server preview` → `vite preview`) |
 | Port Keeper | file-mode daemon on :3000 (internal only — never publish); `registry.yaml` is the vault on `/data`. Its project venv is baked at image build and the launcher waits for `/healthz` before minting identities — a fresh-volume first boot comes up with working auth, no manual steps |
 | gitserver | in-container sshd + `git-serve` on :8011 (the shared store's own `docker/gitserver` policy/verbs); bare repos at `/data/git` |
 | agent CLIs | `devin` (pinned manifest-verified bundle), `claude` (npm), ACP agents `devin-acp`/`claude-acp`/`echo-acp` in the repo venv |
@@ -200,7 +200,8 @@ Env vars on `docker run -e`:
 | `BLUE_GIT` | `gitserver` | `local` disables the in-container store |
 | `BLUE_GIT_PORT` | `8011` | store sshd port |
 | `BLUE_USERS_SEED` | `docker/release/users.yaml` | multi-lane account seed (`{env}` placeholders ok) |
-| `BLUE_WEB_CLIENT_ALLOW_HOST` | — | extra hostnames vite's Host check accepts (reverse proxies) |
+| `BLUE_WEB_CLIENT_BIND` | — | client listener bind — `launch.sh` exports `0.0.0.0` so the publish mapping reaches the Caddy listener |
+| `BLUE_WEB_CLIENT_ALLOW_HOST` | — | extra hostnames vite's Host check accepts — only on the `--preview` fallback path; the Caddy listener has no Host check |
 
 Per-env config files are seeded once under `/data/config/blue-director/`
 (`<env>.config.yaml`, `<env>.agent_config.yaml`) — edit them freely;
@@ -330,7 +331,7 @@ How it works:
 - **`blue-sync <stage>`** (in-container; `dev-sync` is the host-side
   one-liner) — compartmentalized, idempotent stages for the repair
   loop: `deps` (uv sync per project + `npm ci`), `web` (`npm run build`
-  → `dist/` for `vite preview`), `tools` (re-install the
+  → `dist/` for Caddy), `tools` (re-install the
   `/usr/local/bin` orchestration scripts + the port-keeper uv tool from
   the mount), `provision` (re-run `blue-provision`), `all` (in order,
   stops naming the failed stage). `blue-sync --check` is the read-only
@@ -354,6 +355,6 @@ pre-publish validation — `stack.sh build && up && smoke`, or
   (`$STATE_DIR/homes` → `/data/homes`), but the OS accounts themselves
   (`/etc/passwd`) live in the container layer — `docker rm` +
   recreate re-provisions them; checkouts survive under `homes/`.
-- `vite preview` rebuilds the bundle on each client (re)start — a few
-  seconds, deliberate (keeps the served bundle in sync with the baked
-  sources).
+- The client window serves `blueclient/dist/` from disk — nothing
+  rebuilds the bundle at runtime, so a dev-mode source edit only goes
+  live after `dev-sync web` (no `web` restart needed).

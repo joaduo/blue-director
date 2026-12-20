@@ -348,7 +348,20 @@ class TestCliParse(unittest.TestCase):
 
     def test_preview_flag(self):
         l = self.parse(["--preview"])
-        self.assertEqual(l.client_preview, 1)
+        self.assertEqual(l.client_web, "preview")
+
+    def test_web_server_flag(self):
+        l = self.parse(["--web-server", "caddy"])
+        self.assertEqual(l.client_web, "caddy")
+        # --preview is shorthand for --web-server preview.
+        l = self.parse(["--web-server", "preview", "--preview"])
+        self.assertEqual(l.client_web, "preview")
+        with self.assertRaises(rbd.LaunchError):
+            self.parse(["--web-server", "caddy", "--preview"])
+        l = self.parse(["--web-server", "nginx"])
+        l.home_dir = tempfile.gettempdir()
+        with self.assertRaises(rbd.LaunchError):
+            l.validate_options()
 
     def test_value_flags(self):
         l = self.parse(["-p", "vo=1111", "--sidecar", "shared",
@@ -664,6 +677,10 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(rbd.Launcher.restart_cmd_port(
             "--port=8765 uv run"), "8765")
         self.assertEqual(rbd.Launcher.restart_cmd_port("no ports"), "")
+        # The caddy client window carries no --port flag.
+        self.assertEqual(rbd.Launcher.restart_cmd_port(
+            "cd /x/blueclient && BLUE_WEB_CLIENT_PORT=5177 "
+            "caddy run --config /x/docker/release/Caddyfile"), "5177")
 
     def test_pk_id_env(self):
         l = launcher()
@@ -1250,10 +1267,24 @@ class TestDockerPlumbing(unittest.TestCase):
 
     def test_preview_flag_selects_preview_command(self):
         l = launcher()
-        l.client_preview = 0
         self.assertIn("npm run dev", l.build_cmd("client"))
-        l.client_preview = 1
+        l.client_web = "preview"
         self.assertIn("npm run preview", l.build_cmd("client"))
+
+    def test_web_server_caddy_selects_caddy_command(self):
+        l = launcher()
+        l.client_web = "caddy"
+        cmd = l.build_cmd("client")
+        self.assertIn("caddy run --config ", cmd)
+        self.assertIn("docker/release/Caddyfile", cmd)
+        self.assertIn("BLUE_WEB_CLIENT_PORT=5177", cmd)
+        self.assertIn("BLUE_WEB_CLIENT_BIND='127.0.0.1'", cmd)
+        self.assertIn(f"BLUE_WEB_CLIENT_DIST='{l.root}/blueclient/dist'",
+                      cmd)
+        # The container lane widens the bind via BLUE_WEB_CLIENT_BIND.
+        l.environ["BLUE_WEB_CLIENT_BIND"] = "0.0.0.0"
+        self.assertIn("BLUE_WEB_CLIENT_BIND='0.0.0.0'",
+                      l.build_cmd("client"))
 
 
 if __name__ == "__main__":

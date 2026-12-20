@@ -10,8 +10,8 @@
 # Boot = provision (idempotent, seeds the /data volume) + tailscaled
 # (userspace networking — no /dev/net/tun needed; harmless when the
 # node isn't logged in yet) + the real launcher (daemon supervisor,
-# vite preview bundle). PID1 then parks and translates SIGTERM into a
-# graceful env teardown.
+# Caddy-served web bundle). PID1 then parks and translates SIGTERM
+# into a graceful env teardown.
 set -euo pipefail
 
 # Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): the checkout is mounted

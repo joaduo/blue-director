@@ -8,7 +8,7 @@
 #   blue-sync deps        uv sync per project (repo, port-keeper,
 #                         echo-acp when present) + npm ci in blueclient
 #   blue-sync web         blueclient npm run build → dist/
-#                         (the vite preview bundle)
+#                         (the bundle Caddy serves)
 #   blue-sync tools       refresh the /usr/local/bin orchestration
 #                         scripts + the port-keeper uv tool from the
 #                         checkout
