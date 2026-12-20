@@ -53,6 +53,7 @@ run_args=(run -d --init --name "$NAME" --hostname blue-director
   -v "$CONFIG_DIR/tailscale:/data/tailscale"
   -v "$VOLUME:/data")
 [ -z "${GIT_PUBLISH:-}" ] || run_args+=(-p "$GIT_PUBLISH")
+run_args+=("$IMAGE")
 docker "${run_args[@]}" >/dev/null
 
 hostport="${PUBLISH%:*}"; hostport="${hostport##*:}"
