@@ -12,7 +12,7 @@ summarized in `docs/project-features/docker-runtime.md`.
 
 - `scripts/install` — non-sudo, idempotent bootstrap: `uv sync`,
   `uv tool install ./port-keeper`, `~/.local/bin` symlinks (`pkeeper`,
-  `bsec`, `bagent`, `bdocker`, `blauncher`, `bdirector`, `bdev`,
+  `bsec`, `bagent`, `blue`, `bdocker`, `blauncher`, `bdirector`, `bdev`,
   `devservers`) + `git-*` copies,
   `~/.local/lib/screen_stack.sh`, `bsec init` (seeds
   `~/.config/blue-director/` configs), `blueclient` `npm ci`.
@@ -81,7 +81,12 @@ summarized in `docs/project-features/docker-runtime.md`.
 - Shared `blue-agent` sidecar session when both envs use the same
   sidecar repo (`--sidecar shared`); shared `blue-stt` session every
   env's voice server points at via `BLUEBUTTON_STT_URL`.
-- `scripts/bdev` — ephemeral per-worktree stacks allocated from Port
+- `scripts/blue` — the unified front door: one flag surface routing to
+  `bdocker` (host/docker modes), `docker/release/stack.sh` (release),
+  the `scripts/e2e/` lanes (`blue test`) and `bdocker env` (`blue env`).
+  Routing matrix: `docs/operations/deployment-modes.md`.
+- `scripts/bdev` — DEPRECATED alias for `blue env`: ephemeral
+  per-worktree stacks allocated from Port
   Keeper `envs` (keeper-generated `dev-<hex>` names, fresh port chunks,
   env-scoped minters, TTL + reap); canonical doc
   `docs/operations/ephemeral-dev-envs.md`.

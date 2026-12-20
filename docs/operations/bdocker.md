@@ -9,10 +9,13 @@
 
 `scripts/bdocker/` is the single env launcher — `bdocker -e <env>`
 brings up, inspects and tears down every env; the config decides the
-mode, not the command. `bdirector` remains as a thin compatibility
+mode, not the command. `blue` (`scripts/blue`) is the user-facing front
+door over every boot mode — its `up`/`down`/`status`/`env` routes land
+here (the routing matrix lives in `docs/operations/deployment-modes.md`).
+`bdirector` remains as a thin compatibility
 alias (its `-dev`/`-beta`/`-e` spellings and service flags forward to
 `bdocker`), `blauncher` is the internal host window engine it delegates
-to, and `bdev` manages ephemeral worktree envs.
+to, and `bdev` is a deprecated alias for `blue env` / `bdocker env`.
 
 ```sh
 scripts/bdocker/install            # idempotent, no sudo; --check verifies
@@ -314,7 +317,8 @@ an operator's own values always win.
 
 ## Ephemeral envs
 
-`bdocker env up` works like `bdev up` for Docker-first envs:
+`bdocker env up` is the ephemeral-env launcher (`blue env` routes here;
+the deprecated `bdev` shim aliases it too):
 
 1. It calls `env create blue-director` on the shared keeper. The keeper
    returns a `dev-<hex>` name, ports in a fresh chunk and an env-scoped

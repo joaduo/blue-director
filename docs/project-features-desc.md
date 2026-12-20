@@ -64,7 +64,8 @@ operations are linked to their canonical deep-dive docs.
   container bridging Telegram chats to the director bus, one follower
   per chat (`blue-telegram/README.md` has commands + config).
 - **Runtime & deployment** — `docs/project-features/agent-runtime-and-deployment.md`:
-  installer, launchers, envs (`bdev`, `dev_e2e`), `bsec`, Tailscale,
+  installer, launchers (`blue` front door, `bdocker`), envs (`bdev`,
+  `dev_e2e`), `bsec`, Tailscale,
   host sleep. Ops: `docs/operations/deployment-modes.md` (mode
   vocabulary), `docs/operations/dev-as-secretary.md`,
   `docs/operations/ephemeral-dev-envs.md`.

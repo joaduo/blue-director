@@ -14,7 +14,8 @@ can start, restart and stop it without sudo and without touching the
 infra owner's processes.
 
 Workers who need their own throwaway stack (one per worktree) use
-`bdev` instead — see `docs/operations/ephemeral-dev-envs.md`.
+`blue env` (`bdocker env`; `bdev` is a deprecated alias) — see
+`docs/operations/ephemeral-dev-envs.md`.
 
 ## Layout
 
@@ -251,6 +252,9 @@ $REPO/scripts/e2e/e2e-env-reset.sh dev_e2e --profile fixture  # restore canned h
 $REPO/scripts/e2e/e2e-env-reset.sh dev_e2e --no-launch        # kill + wipe only
 $REPO/scripts/e2e/e2e-live.sh dev_e2e                         # run the suite
 ```
+
+Via the `blue` front door: `blue test reset -e dev_e2e` /
+`blue test live-env -e dev_e2e`.
 
 The reset **wipes**: the home's contents except a `fixtures/` dir
 (`.storage/`, plans, memory, temp, caches, logs — a `.git` home repo

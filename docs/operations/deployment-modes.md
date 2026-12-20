@@ -19,7 +19,7 @@ A mode name is `<where>-<units>`:
 
 | Mode | Meaning |
 |---|---|
-| `host-single` | Host processes, one uid — `bsec init --single-user`, the launcher's `--single-user`. The Linux default; also `bdev` ephemeral envs and the `dev` stack under `secretary`. |
+| `host-single` | Host processes, one uid — `bsec init --single-user`, the launcher's `--single-user`. The Linux default; also the `dev` stack under `secretary` (ephemeral `blue env`/`bdocker env` stacks follow their config). |
 | `host-multi` | Host processes, isolated OS accounts — `bsec user add` + args-pinned sudoers (`docs/reference/devin-acp-second-user.md`); the macOS `beta` stack. |
 | `docker-multi` | Per-service containers — `runtime: docker` on `agent.secretary` (director), `agent.secretary.user` (secagent) and/or `agent_users.<u>` (workers); launched by `bdocker` (`docs/operations/bdocker.md`) or the host launchers' docker bring-up (`docs/operations/docker-director.md`). |
 | `docker-single` | One fat container acting as the whole host — declared by `agent.env_mode: docker-single` and owned by `bdocker -e <env>` (build/provision/boot/kill delegate to `docker/docker-single/stack.sh`); `scripts/e2e/e2e-docker-single.sh` is the pinned `leg` lane (`docs/operations/docker-single-testbed.md`). |
@@ -29,16 +29,40 @@ is a *distribution*, not a fifth mode: it packages host-single (default)
 or host-multi (`BLUE_INNER_USERS=multi`) inside one pull-and-run
 container — see `docs/operations/release-image.md`.
 
-**One surface, four shapes.** `bdocker -e <env>` is the single env
-launcher for every mode — the env's `agent_config.yaml` picks the shape
+**One front door, one launcher, four shapes.** `blue` (`scripts/blue`)
+is the user-facing shim: one flag surface over every boot mode — it
+only *routes*, each scope keeps its own engine. `bdocker -e <env>` is
+the single env launcher for every host/docker mode — the env's
+`agent_config.yaml` picks the shape
 (`scripts/bdocker/bdockerlib/modes.py`: `env_mode: docker-single` →
 docker-single; any `runtime: docker` → docker-multi; isolated accounts
 → host-multi; otherwise host-single). `blauncher` is the host window
 engine `bdocker` delegates to — the whole env for host modes (with the
 real `agent_config.yaml`), the host-window subset for docker-multi —
 not a user-facing command. `bdirector` is a compat alias that forwards
-its legacy spellings to `bdocker`. `blauncher` is the only host
-launcher — the frozen bash `run_blue_director.sh` it ported is retired.
+its legacy spellings to `bdocker`; `bdev` is a deprecated alias for
+`blue env`. `blauncher` is the only host launcher — the frozen bash
+`run_blue_director.sh` it ported is retired.
+
+### The `blue` routing matrix
+
+| Command | Routes to |
+|---|---|
+| `blue up|down|status|doctor|logs|init [-e ENV]` | `bdocker -e ENV <action>` — config decides the mode |
+| `blue up --mode host-single|host-multi` | `bdocker -e ENV --single-user|--multi-user` |
+| `blue … --mode docker-multi|docker-single` | `bdocker -e ENV` (`runtime:` keys / `env_mode:` declare it) |
+| `blue … --mode release [--dev]` | `docker/release/stack.sh` (`up`/`dev`, `status`, `restart`→`reload`, `logs`, `shell`, `exec`, `build`, `smoke`, `setup`, `clean`) — the shim records the boot lane in `~/.local/state/blue-director/blue/` so follow-ups don't restate `--dev`/`--name` |
+| `blue restart [LIST]` | `bdocker -e ENV -r LIST` (default `env`) / release `reload` |
+| `blue sync [STAGE]` | `stack.sh dev-sync` (release dev containers only) |
+| `blue test fast|live` | `e2e.sh --fast` / `e2e-live.sh <env>` (host modes) · leg lane up+smoke+down (docker-single) · `release-e2e.sh fast|live` (release) |
+| `blue test leg|live-env|reset` | `e2e-docker-single.sh`, `e2e-live.sh <env>`, `e2e-env-reset.sh <env>` |
+| `blue env up|down|status|list` | `bdocker env` — ephemeral keeper envs (`bdev` aliases here) |
+
+Mode-specific flags map once: `--users single|multi` →
+`--single-user`/`--multi-user` (host) / `--multi` (docker-single) /
+`--inner-users` (release); `-e` → `bdocker -e` / `stack.sh --env`
+(`BLUE_ENV`); `--name`/`--image`/`--state-dir`/`--config-dir` → the
+stack.sh spellings; `blue -n` prints the delegation without running it.
 
 ## Per-mode invariants
 
@@ -86,7 +110,11 @@ launcher — the frozen bash `run_blue_director.sh` it ported is retired.
 
 | Mode | Verification lanes |
 |---|---|
-| `host-single` | `tests/test_linux_install.py` (init/export validation, disposable homes); `tests/test_blauncher.py` (launcher unit suite incl. `--single-user` + docker-plumbing mapping); Playwright e2e `scripts/e2e/e2e.sh` (real director + echo secagent, throwaway home, current uid); `bdev` ephemeral envs boot host-single; `scripts/e2e/test_install_docker.sh` (real installer, disposable Ubuntu container). |
+| `host-single` | `tests/test_linux_install.py` (init/export validation, disposable homes); `tests/test_blauncher.py` (launcher unit suite incl. `--single-user` + docker-plumbing mapping); Playwright e2e `scripts/e2e/e2e.sh` (real director + echo secagent, throwaway home, current uid — `blue test fast`); `scripts/e2e/test_install_docker.sh` (real installer, disposable Ubuntu container). |
 | `host-multi` | `tests/test_users_isolation.py`, `test_users_safe_directory.py`, `test_users_node.py` (mocked sudo/dscl — provisioning, sudoers pinning, isolation audit); `blue-agent/tests/test_agent_users.py` (broker agent-user mode); **docker-single `--multi`** — `e2e-docker-single.sh up --multi && smoke-multi` runs the real `bsec user add` + sudoers + per-uid spawn path in the fat container and asserts the session uid; the `beta` stack is the live exercise. |
 | `docker-multi` | `tests/test_bdocker.py` (bdocker lifecycle, non-owner coexistence); `tests/test_docker_runtime.py`, `test_secagent_docker.py`, `test_gitserver.py`, `test_docker_network.py`, `test_isolated_compose_docker.py`, `test_repo_manager.py`; opt-in `BLUE_GUARD_DOCKER_TEST=1` real-container test; the `dev_e2e` env + `scripts/e2e/e2e-live.sh dev_e2e` (resettable dockerized env — `docs/operations/dev-as-secretary.md`). |
-| `docker-single` | `tests/test_bdocker.py::TestDockerSingle` (config schema + dispatch, RecordingRunner); `docker/docker-single/stack.sh` — `up` provisions a fat ubuntu:24.04 container + boots the env inside it (`smoke` gate: director `/health`, published web client, one echo turn, gitserver-lane ssh banner); `up --multi` + `smoke-multi` add the host-multi lane (real `bsec user add` accounts, per-uid echo spawn). Driven by `bdocker -e <env>` on `env_mode: docker-single` envs or by the `e2e-docker-single.sh` `leg` lane. Requires a host-side docker daemon; no DinD inside. |
+| `docker-single` | `tests/test_bdocker.py::TestDockerSingle` (config schema + dispatch, RecordingRunner); `docker/docker-single/stack.sh` — `up` provisions a fat ubuntu:24.04 container + boots the env inside it (`smoke` gate: director `/health`, published web client, one echo turn, gitserver-lane ssh banner); `up --multi` + `smoke-multi` add the host-multi lane (real `bsec user add` accounts, per-uid echo spawn). Driven by `bdocker -e <env>` on `env_mode: docker-single` envs or by the `e2e-docker-single.sh` `leg` lane (`blue test fast --mode docker-single`). Requires a host-side docker daemon; no DinD inside. |
+
+`tests/test_blue.py` covers the `blue` shim itself — flag parsing,
+per-mode delegation argv, the release lane file — with no real
+services.

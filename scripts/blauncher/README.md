@@ -47,6 +47,6 @@ echo `bsec android|gitserver status` verbatim.
   docker-plumbing mapping tests.
 
 `scripts/blauncher` is the ONLY host launcher — `bdocker` delegates
-host envs here (`bdockerlib/paths.py::host_launcher`), and `bdev` /
+host envs here (`bdockerlib/paths.py::host_launcher`), and
 `scripts/e2e/e2e-env-reset.sh` exec it directly. There is no bash
 fallback: a missing `blauncher` is a broken checkout, not a downgrade.

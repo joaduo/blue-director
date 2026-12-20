@@ -54,7 +54,12 @@ the image or the container loses nothing (see *Ports and volumes*).
 
 `docker/release/stack.sh` is the repo-side driver (build/up/smoke/
 down/shell/exec/status/logs/setup — same UX as
-`docker/docker-single/stack.sh`):
+`docker/docker-single/stack.sh`). The `blue --mode release` front door
+routes here — `blue up --mode release [--dev]`, `blue status|restart|
+logs|shell|exec|smoke|setup|clean --mode release`, `blue sync` →
+`dev-sync`; `-e` maps to `--env`/`BLUE_ENV`, `--users` to
+`--inner-users`, and the shim remembers the boot lane so status and
+restarts need no flags (`docs/operations/deployment-modes.md`):
 
 ```sh
 docker/release/stack.sh build                 # docker build (context = repo root)
@@ -262,6 +267,7 @@ auth, and drives the secretary through real `POST /chat` turns.
 ```sh
 scripts/e2e/release-e2e.sh fast   # zero credentials — run after touching release/deploy code
 scripts/e2e/release-e2e.sh live   # real credentials — slow, manual only
+# or via the front door: blue test fast|live --mode release
 ```
 
 - **fast** — the echo secretary's `__cmd:<tool> [json]` directive runs

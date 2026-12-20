@@ -76,8 +76,8 @@ Operations (`docs/operations/`):
 - `docker-director.md` — director/secagent/worker containers, isolated
   networking, director-managed git, compose lifecycle.
 - `docker-secagent.md` — secagent-in-Docker specifics.
-- `ephemeral-dev-envs.md` — `bdev` throwaway stacks and shared-secret
-  provisioning.
+- `ephemeral-dev-envs.md` — `blue env`/`bdocker env` throwaway stacks
+  (`bdev` is a deprecated alias) and shared-secret provisioning.
 - `gitserver.md` — shared canonical git store: reachability, keys,
   append-only store, GitHub mirroring.
 - `bdocker.md` — Docker-first install + lifecycle (`scripts/bdocker/`).

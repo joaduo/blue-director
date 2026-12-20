@@ -63,6 +63,9 @@ scripts/e2e/e2e-docker-single.sh up && scripts/e2e/e2e-docker-single.sh smoke
 scripts/e2e/e2e-docker-single.sh up --multi && .../e2e-docker-single.sh smoke-multi
 ```
 
+`blue test fast --mode docker-single` (or `blue test leg`) runs the
+same lane as up + smoke + down from the unified front door.
+
 ## Requirements
 
 - A **host-side** docker daemon (colima or any reachable daemon) — the

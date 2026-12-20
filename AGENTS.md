@@ -35,7 +35,8 @@
 
 ## 6. Deployment Modes
 - **Canonical vocabulary** (`docs/operations/deployment-modes.md`): `host-single` (host processes, one uid — `--single-user`, the Linux default), `host-multi` (host processes, isolated OS accounts + sudoers), `docker-multi` (per-service containers — `runtime: docker`), `docker-single` (fat-container testbed — `docs/operations/docker-single-testbed.md`).
-- `bdocker -e <env>` is the single env launcher — `bdockerlib/modes.py` resolves the mode from `env_mode` + `runtime:` keys once; `bdirector` is a compat alias, `blauncher` the delegated host engine.
+- `blue` (`scripts/blue`) is the user-facing front door — one flag surface (`--mode`, `--users`, `--dev`, `-e`) that routes to `bdocker`, `docker/release/stack.sh` (`--mode release`), the `scripts/e2e/` lanes (`blue test`) and `bdocker env` (`blue env`). The routing matrix lives in `docs/operations/deployment-modes.md`.
+- `bdocker -e <env>` is the single env launcher — `bdockerlib/modes.py` resolves the mode from `env_mode` + `runtime:` keys once; `bdirector` is a compat alias, `bdev` a deprecated alias for `blue env`, `blauncher` the delegated host engine.
 - When touching blauncher / bdocker / `bsec` / the config schema, name the modes the change affects and the smoke lanes run (the doc's testability matrix maps modes to lanes).
 - Flags and config keys are not renamed for the vocabulary (`--single-user`, `runtime: docker` stay) — mode names live in prose, comments and help text. Where an internal term persists (broker "legacy mode" = no `agent_users`), a comment maps it to `host-single` once.
 
@@ -55,6 +56,7 @@
 - Files that must persist as examples/templates belong directly in `docs/` (e.g. `docs/agent_config.example.yaml`).
 
 ## 10. E2E Tests (Playwright)
+- **Unified entry**: `blue test fast|live|leg|live-env|reset` routes to the right lane by `--mode` (`scripts/e2e/*` stay the owners — see the matrix in `docs/operations/deployment-modes.md`).
 - **Runner**: `scripts/e2e/e2e.sh` — idempotent setup (`npm install`, `playwright install chromium`) + run. `./scripts/e2e/e2e.sh --fast` runs only `@fast`-tagged specs; `./scripts/e2e/e2e.sh chat` filters spec files by name; `./scripts/e2e/e2e.sh -- <args>` passes raw `playwright test` args (`--ui`, `-g`, `--debug`…). From `blueclient/`, `npm run test:e2e` / `test:e2e:fast` do the same minus the setup.
 - **Stack under test**: the real agent server + a `blue-agent serve` secagent sidecar hosting the deterministic **echo** ACP agent (`echo-acp` — verbatim replies, `!sleep N` holds a turn) + the real vite dev server, spawned by Playwright `webServer` (`e2e/agent.sh` seeds `agent.secretary.{agent:echo,url}` in the throwaway home). No voice server needed; `/voice/*` is faked per-test via `page.route` when a spec needs it.
 - **Ports**: Port Keeper `blue-director/test/*` roles (`blue-director` agent, `blue-web-client` vite, `voice-server` reserved) — stable, never colliding with the dev/beta screen stacks. `e2e/stack.ts` resolves them; anything test-side needing a port imports it, never hardcodes.
@@ -70,7 +72,7 @@
 - After `uv sync`, run root Python tests with `.venv/bin/python -m unittest discover -s tests`.
 - `.venv/bin/python -m unittest tests.test_linux_install` exercises installer reruns, single-user configuration, prerequisite consent and Android setup using disposable homes and fake external commands; it does not install OS packages or SDKs.
 - Cross-platform dependency planning: `uv sync --dry-run --locked --python-platform x86_64-unknown-linux-gnu`. This is not a substitute for running the application on Linux.
-- Check shell syntax with `bash -n scripts/install scripts/bdirector scripts/setup/setup_linux_dev_env.sh scripts/setup/setup_wake_schedule.sh scripts/e2e/e2e-env-reset.sh scripts/e2e/release-e2e.sh scripts/e2e/setup-e2e-env-keeper.sh blue-smart/scripts/setup_linux_dev_env.sh blue-smart/scripts/setup_macos_dev_env.sh blue-smart/scripts/e2e_android.sh docker/release/entrypoint.sh docker/release/provision.sh docker/release/launch.sh docker/release/setup.sh docker/release/stack.sh`.
+- Check shell syntax with `bash -n scripts/install scripts/bdirector scripts/bdev scripts/setup/setup_linux_dev_env.sh scripts/setup/setup_wake_schedule.sh scripts/e2e/e2e-env-reset.sh scripts/e2e/release-e2e.sh scripts/e2e/setup-e2e-env-keeper.sh blue-smart/scripts/setup_linux_dev_env.sh blue-smart/scripts/setup_macos_dev_env.sh blue-smart/scripts/e2e_android.sh docker/release/entrypoint.sh docker/release/provision.sh docker/release/launch.sh docker/release/setup.sh docker/release/stack.sh` (and `python3 -m py_compile scripts/blue`).
 
 ## 12. Keep `docs/*config.example.yaml` in Sync
 - `docs/config.example.yaml` (voice server / shared `config.yaml`) and `docs/agent_config.example.yaml` (secretary `agent_config.yaml`, merged on top) are the canonical config references — new or changed config keys must be reflected there in the same change.

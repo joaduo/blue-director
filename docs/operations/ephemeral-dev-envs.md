@@ -1,27 +1,34 @@
-# Ephemeral dev envs for workers (`bdev`)
+# Ephemeral dev envs for workers (`blue env` / `bdocker env`)
 
-> **Purpose/ownership** — canonical operator doc for `bdev` throwaway
-> per-worktree stacks: keeper env allocation, shared-secret
-> provisioning, teardown/expiry, guardrails. Audience: workers and
-> anyone changing env provisioning. Does not own: the fixed dev stack
-> (`docs/operations/dev-as-secretary.md`).
+> **Purpose/ownership** — canonical operator doc for the throwaway
+> per-worktree stacks (`bdocker env`, reachable as `blue env`; the old
+> `bdev` script is a deprecated alias): keeper env allocation,
+> shared-secret provisioning, teardown/expiry, guardrails. Audience:
+> workers and anyone changing env provisioning. Does not own: the fixed
+> dev stack (`docs/operations/dev-as-secretary.md`).
 
 The `dev` and `beta` stacks are singletons: fixed Port Keeper ports, one
 secretary home, one checkout. Workers (agent users such as `worker`,
-often several git worktrees each) use `scripts/bdev` instead.
-It gives each worktree its own throwaway stack. There is no sudo, no
+often several git worktrees each) use an ephemeral env instead.
+Each worktree gets its own throwaway stack. There is no sudo, no
 pre-provisioned key, and nothing is written to `~/.config/port-keeper/`.
 
 ```sh
-bdev up [--ttl 24h] [--home DIR] [--repo DIR] [--browser] [-- blauncher args]
-bdev env       # env name, ports, expiry, home
-bdev status    # blauncher -S for this worktree's env
-bdev down      # stop the stack, release the env, drop its configs
+blue env up [--ttl 24h] [--home DIR] [-br] [--echo]   # = bdocker env up
+blue env status    # stack status for this worktree's env
+blue env list      # keeper envs (this worktree's is marked)
+blue env down      # stop the stack, release the env, drop its configs
 ```
 
-`scripts/install` links it as `~/.local/bin/bdev`. The linked command
-runs the checkout it points to; use `--repo DIR` (or the worktree's own
-`scripts/bdev`) to run another worktree.
+`scripts/install` links both `blue` and the deprecated `bdev` alias into
+`~/.local/bin`. The linked command runs the checkout it points to; to
+run another worktree, call that worktree's own `scripts/blue env`
+(`bdev --repo DIR` forwards the same way).
+
+The old `bdev` ran the same allocation but booted the stack host-single
+through `blauncher` directly; `bdocker env` boots it through the Docker-
+first lifecycle (state in `<repo>/.bdocker-env/state.json`, home default
+`<repo>/.bdocker-home` — versus bdev's `.dev-env/` and `.dev-home`).
 
 ## What `up` does
 
@@ -45,25 +52,24 @@ runs the checkout it points to; use `--repo DIR` (or the worktree's own
    the launcher as `PKEEPER_MASTER_KEY`. It mints the
    service identities and then unsets the variable, so the key never
    enters a service process or an agent session. The key and env name
-   are kept in `<repo>/.dev-env/state` (mode 0600, gitignored) so that
-   `down` can release the env.
+   are kept in `<repo>/.bdocker-env/state.json` (mode 0600, gitignored)
+   so that `down` can release the env.
 3. **Uses the stdlib client for every keeper call.** A `pkeeper` shim in
-   `.dev-env/bin` runs `port_keeper/client.py` over HTTP. It shadows a
+   `.bdocker-env/bin` runs `port_keeper/client.py` over HTTP. It shadows a
    full `port-keeper` CLI on `PATH`, which would otherwise act on this
    user's own `registry.yaml`.
-4. **Seeds a per-worktree home.** The default is `<repo>/.dev-home`
-   (gitignored, created by `scripts/setup/create_secretary_home_repo.sh`). It is kept
+4. **Seeds a per-worktree home.** The default is `<repo>/.bdocker-home`
+   (gitignored). It is kept
    across `up`/`down`, so memory persists. It also seeds per-env
-   configs with `bsec init --env <env> --single-user` (in
+   configs (in
    `~/.config/blue-director/<env>.{config,agent_config}.yaml`). These
    names are unique per env, so they never collide across worktrees.
    API keys come from the keeper's [shared secrets](#shared-secrets)
    (values already set in `~/.config/blue-director/local.env` win).
-5. **Runs `scripts/blauncher/blauncher -e <env>`** with the env's ports and
-   `--single-user --sidecar private --stt-reuse-only --no-seed-grants`
-   (host-single: every process runs as this user — no accounts, no
-   sudoers). It publishes nothing on the tailnet and opens no browser
-   unless you pass `--browser`.
+5. **Boots the env through `bdocker`'s lifecycle** with the env's ports,
+   `--stt-reuse-only` and `--no-seed-grants` (grant seeding already
+   happened keeper-side). It publishes nothing on the tailnet and opens
+   no browser unless you pass `-br`/`--browser`.
 
 ### Shared STT: reuse only
 
@@ -143,15 +149,15 @@ shadow it. To do that, remove them from `credentials:` in
 
 ## Teardown and expiry
 
-`bdev down` kills the env's session (`-k env -e <env>`) and releases the
+`blue env down` stops the env (`-k env` semantics) and releases the
 env (`DELETE /envs/...` with the minter key). It then removes the
-per-env configs and `.dev-env/`. Once the env is released or reaped,
+per-env configs and `.bdocker-env/`. Once the env is released or reaped,
 its minter and service keys stop authenticating.
 
 A stack left running past its TTL is reaped by the keeper. The daemon
 sweeps every `ephemeral.sweep_interval` (default 60s): it frees the
 ports and deletes the env's identities, grants and minter. A later
-`bdev up` notices the env is gone and creates a new one.
+`blue env up` notices the env is gone and creates a new one.
 
 ## Guardrails
 
@@ -170,7 +176,8 @@ ports and deletes the env's identities, grants and minter. A later
 ## Known gaps
 
 - There is no TTL renewal. A stack that must outlive its TTL needs
-  `bdev down && bdev up --ttl …`, which gives it a new env and new ports.
+  `blue env down && blue env up --ttl …`, which gives it a new env and
+  new ports.
 - The shared keeper daemon must be restarted on the new code before
   `/envs` exists and before `:*` grants are honoured.
 

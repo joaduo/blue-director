@@ -20,8 +20,8 @@ command guide: `port-keeper/docs/port-keeper-commands-guide.md`.
 - Ephemeral envs: `POST/GET/DELETE /envs` (`pkeeper env create|get|list|
   release`, `port-keeper env *`) mints a throwaway env (name, port chunk,
   env-scoped minter, grants, `expires_at` TTL + `max_envs` cap) — the
-  basis of `bdev` and `bdocker env` (see
-  `docs/operations/ephemeral-dev-envs.md`).
+  basis of `bdocker env` / `blue env` (and the deprecated `bdev` alias;
+  see `docs/operations/ephemeral-dev-envs.md`).
 
 ## Identity and credential vault (registry v3)
 
