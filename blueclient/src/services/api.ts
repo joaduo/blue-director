@@ -1,6 +1,7 @@
 import { AGENT, get } from './api/http'
 import * as conversationApi from './api/conversations'
 import * as agentApi from './api/agents'
+import * as bookmarkApi from './api/bookmarks'
 import * as planApi from './api/plans'
 import * as projectApi from './api/projects'
 
@@ -24,6 +25,7 @@ export interface VersionInfo {
 export const agent = {
   ...conversationApi,
   ...agentApi,
+  ...bookmarkApi,
   ...planApi,
   ...projectApi,
   health: () => get<{ ok: boolean }>(AGENT, '/health'),
@@ -31,6 +33,7 @@ export const agent = {
 }
 
 export { ApiError, apiErrorText } from './api/http'
+export type { Bookmark } from './api/bookmarks'
 export type {
   ConversationIdentity,
   ModeConflict,

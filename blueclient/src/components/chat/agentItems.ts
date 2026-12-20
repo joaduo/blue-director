@@ -12,6 +12,9 @@ export type AgentItem =
       ts: number
       text: string
       source?: string
+      /** The stored bus event the frame rode on — the bookmark
+       * anchor. Absent on sidecar-journal reads (agent chats). */
+      eventId?: number
     }
   | {
       t: 'assistant'
@@ -22,6 +25,7 @@ export type AgentItem =
       /** A ``__QUIET__``/``__WAIT_ON__`` message — stored and shown,
        * never spoken (mirrors the secretary's directive split). */
       quiet?: boolean
+      eventId?: number
     }
   | { t: 'thought'; key: string; seq: number; ts: number; text: string }
   | {
@@ -127,11 +131,11 @@ const mapUserMessage: FrameMapper = (f) => {
     return [
       { t: 'system', key: itemKey('s', f), seq, ts: f.ts, text: 'context transcript primed', tone: 'muted' },
       ...(rest.trim()
-        ? [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text: rest, source: f.source } as AgentItem]
+        ? [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text: rest, source: f.source, eventId: f.eventId } as AgentItem]
         : []),
     ]
   }
-  return [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text, source: f.source }]
+  return [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text, source: f.source, eventId: f.eventId }]
 }
 
 /** message — journal frames carry the raw agent text; directives are
@@ -150,6 +154,7 @@ const mapMessage: FrameMapper = (f) => {
     ts: f.ts,
     text: raw.startsWith('__QUIET__') ? raw.slice('__QUIET__'.length).trim() : str(f.data?.text),
     ...(quiet ? { quiet: true } : {}),
+    eventId: f.eventId,
   }]
 }
 

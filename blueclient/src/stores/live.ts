@@ -12,6 +12,7 @@ import { useSecretaryFramesStore } from './secretaryFrames'
 import { CHAT_KINDS, useChatStore } from './chat'
 import { evLang, useSpeechTurnsStore } from './speechTurns'
 import { useFocusStore } from './focus'
+import { useBookmarksStore } from './bookmarks'
 import { useConversationsStore } from './conversations'
 import { usePlansStore } from './plans'
 import { usePlanQueuesStore } from './planQueues'
@@ -489,6 +490,9 @@ export const useLiveStore = defineStore('live', () => {
         void focus.focusFallback(gone, 'deleted', (ev.current as string | null) ?? null)
       }
       invalidate('conversation_deleted')
+      // Bookmarks pointing at the deleted conversation are now dead
+      // links — the listing recomputes their flags on refetch.
+      useBookmarksStore().notifyChanged()
       log('session', `deleted ${gone}`)
     },
     focus_directive(ev) {
@@ -615,6 +619,9 @@ export const useLiveStore = defineStore('live', () => {
     },
     checkout_claim_changed() {
       invalidate('checkout_claim_changed')
+    },
+    bookmarks_changed() {
+      useBookmarksStore().notifyChanged()
     },
   }
 

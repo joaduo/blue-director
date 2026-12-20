@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import {
+  Bookmark,
   Brain,
   ChevronRight,
   Clock,
@@ -65,6 +66,13 @@ const props = withDefaults(
      * resolve one per text (secretary stage matches the chat store's
      * agent bubbles) so the speak button picks the mapped voice. */
     langFor?: (text: string) => string | undefined
+    /** eventId → bookmarked — enables the per-bubble bookmark toggle
+     * (undefined hides it: sidecar-journal rows have no stored bus
+     * event to anchor on). */
+    bookmarked?: (eventId: number) => boolean
+    /** A `data-search-key` row to scroll to + flash once — the
+     * bookmark deep-link target. */
+    anchor?: string | null
     onLoadOlder?: () => void | Promise<void>
   }>(),
   {
@@ -75,9 +83,14 @@ const props = withDefaults(
     records: () => [],
     queued: () => [],
     speakingText: null,
+    anchor: null,
   }
 )
-const emit = defineEmits<{ closeSearch: [] }>()
+const emit = defineEmits<{
+  closeSearch: []
+  toggleBookmark: [eventId: number]
+  anchorConsumed: []
+}>()
 
 const scroller = ref<HTMLElement | null>(null)
 const nearBottom = ref(true)
@@ -257,6 +270,31 @@ watch(
   (v) => (v ? searchOpen() : searchClose())
 )
 
+/** Bookmark deep-link: scroll the named row (`u<eventId>` /
+ * `a<eventId>` — bookmarkable rows are never folded into detail
+ * groups) to center and flash it briefly. `immediate` covers a jump
+ * that landed before a remount. */
+const flashKey = ref<string | null>(null)
+let flashTimer: ReturnType<typeof setTimeout> | null = null
+watch(
+  () => props.anchor,
+  async (key) => {
+    if (!key) return
+    await nextTick()
+    const el = scroller.value?.querySelector(`[data-search-key="${key}"]`)
+    if (el) {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      flashKey.value = key
+      if (flashTimer) clearTimeout(flashTimer)
+      flashTimer = setTimeout(() => {
+        if (flashKey.value === key) flashKey.value = null
+      }, 2200)
+    }
+    emit('anchorConsumed')
+  },
+  { immediate: true }
+)
+
 /** Char offset of the focused hit inside a row, null elsewhere. */
 function hitStart(key: string): number | null {
   return activeHit.value?.key === key ? activeHit.value.start : null
@@ -307,6 +345,16 @@ function toggleSpeak(key: string, text: string) {
   else speech.speak(speakId(key), text, props.langFor?.(text))
 }
 
+/** Bubble bookmark toggle — only rows carrying a stored event id can
+ * offer it (the guard also narrows `eventId` for the emit). */
+function bookmarked(item: { eventId?: number }): boolean {
+  return item.eventId != null && (props.bookmarked?.(item.eventId) ?? false)
+}
+
+function toggleBookmark(item: { eventId?: number }) {
+  if (item.eventId != null) emit('toggleBookmark', item.eventId)
+}
+
 const fmtTs = (ts: number) => formatTime(ts * 1000)
 
 function toggleThought(key: string) {
@@ -349,7 +397,9 @@ function scrollToBottom() {
 // chats (the view is keyed by ref, so this runs per chat).
 onMounted(async () => {
   await nextTick()
-  scrollToBottom()
+  // An anchor pending at mount scrolls its own way — don't
+  // bottom-jump over it.
+  if (!props.anchor) scrollToBottom()
 })
 
 watch(
@@ -402,11 +452,12 @@ watch(
         <!-- user -->
         <div
           v-if="item.t === 'user'"
-          class="flex justify-end"
+          class="group flex justify-end"
           :data-search-key="item.key"
         >
           <div
-            class="min-w-0 flex-1 rounded-xl bg-sky-950/70 px-3 py-2 text-sm leading-relaxed text-sky-50 ml-8 mr-2"
+            class="min-w-0 flex-1 rounded-xl bg-sky-950/70 px-3 py-2 text-sm leading-relaxed text-sky-50 ml-8 mr-2 transition-shadow"
+            :class="flashKey === item.key && 'ring-2 ring-amber-400/80'"
           >
             <div
               v-if="item.source"
@@ -422,8 +473,28 @@ watch(
                 :active-start="hitStart(item.key)"
               />
             </div>
-            <div class="mt-1 text-right text-[10px] text-sky-300/50">
-              {{ fmtTs(item.ts) }}
+            <div
+              class="mt-1 flex items-center justify-between gap-2 text-[10px] text-sky-300/50"
+            >
+              <span
+                v-if="props.bookmarked && item.eventId != null"
+                class="flex gap-0.5"
+                :class="bookmarked(item) ? '' : 'reveal-on-hover'"
+              >
+                <IconButton
+                  :tip="
+                    bookmarked(item)
+                      ? 'Remove the bookmark'
+                      : 'Bookmark this message — saves it in the bookmarks drawer'
+                  "
+                  :active="bookmarked(item)"
+                  @click="toggleBookmark(item)"
+                >
+                  <Bookmark class="h-3.5 w-3.5" />
+                </IconButton>
+              </span>
+              <span v-else />
+              <span>{{ fmtTs(item.ts) }}</span>
             </div>
           </div>
         </div>
@@ -435,7 +506,8 @@ watch(
           :data-search-key="item.key"
         >
           <div
-            class="min-w-0 flex-1 rounded-xl bg-zinc-800/80 px-3 py-2 text-sm leading-relaxed text-zinc-100 ml-2 mr-8"
+            class="min-w-0 flex-1 rounded-xl bg-zinc-800/80 px-3 py-2 text-sm leading-relaxed text-zinc-100 ml-2 mr-8 transition-shadow"
+            :class="flashKey === item.key && 'ring-2 ring-amber-400/80'"
           >
             <div class="whitespace-pre-wrap wrap-anywhere">
               <HighlightText
@@ -455,24 +527,41 @@ watch(
                   title="Quiet message — text only, never spoken"
                   ><VolumeX class="h-3 w-3" /></span
               ></span>
-              <span
-                class="flex gap-0.5 reveal-on-hover"
-              >
-                <IconButton
-                  v-if="speech.supported"
-                  :tip="
-                    speakingText(item)
-                      ? 'Stop speaking'
-                      : 'Speak this message'
-                  "
-                  :active="speakingText(item)"
-                  @click="toggleSpeak(item.key, item.text)"
+              <span class="flex gap-0.5">
+                <span
+                  v-if="props.bookmarked && item.eventId != null"
+                  class="flex gap-0.5"
+                  :class="bookmarked(item) ? '' : 'reveal-on-hover'"
                 >
-                  <component
-                    :is="speakingText(item) ? Square : Volume2"
-                    class="h-3.5 w-3.5"
-                  />
-                </IconButton>
+                  <IconButton
+                    :tip="
+                      bookmarked(item)
+                        ? 'Remove the bookmark'
+                        : 'Bookmark this message — saves it in the bookmarks drawer'
+                    "
+                    :active="bookmarked(item)"
+                    @click="toggleBookmark(item)"
+                  >
+                    <Bookmark class="h-3.5 w-3.5" />
+                  </IconButton>
+                </span>
+                <span class="flex gap-0.5 reveal-on-hover">
+                  <IconButton
+                    v-if="speech.supported"
+                    :tip="
+                      speakingText(item)
+                        ? 'Stop speaking'
+                        : 'Speak this message'
+                    "
+                    :active="speakingText(item)"
+                    @click="toggleSpeak(item.key, item.text)"
+                  >
+                    <component
+                      :is="speakingText(item) ? Square : Volume2"
+                      class="h-3.5 w-3.5"
+                    />
+                  </IconButton>
+                </span>
               </span>
             </div>
           </div>

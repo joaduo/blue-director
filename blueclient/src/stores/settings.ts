@@ -96,6 +96,13 @@ interface Settings {
   /** ref → ms epoch the conversation last became current — drives
    * the 'opened' sort; only a real switch stamps it. */
   convOpenedAt: Record<string, number>
+  /** Bookmarks drawer sort criterion. */
+  bookmarkSort: 'date' | 'conversation' | 'text'
+  /** Bookmarks drawer sort direction — unset = each criterion's
+   * natural order (date newest-first, the rest ascending). */
+  bookmarkSortDir?: 'asc' | 'desc'
+  /** Bookmarks drawer scope — all conversations vs the one on stage. */
+  bookmarkScope: 'all' | 'conversation'
   /** Drawer column widths (px) by resize key — edge-drag resize. */
   drawerWidths: Record<string, number>
   /** Plans drawer sort criterion (inside each group). */
@@ -176,6 +183,15 @@ export const useSettingsStore = defineStore('settings', () => {
   const convOpenedAt = ref<Record<string, number>>(
     saved.convOpenedAt ?? {}
   )
+  const bookmarkSort = ref<'date' | 'conversation' | 'text'>(
+    saved.bookmarkSort ?? 'date'
+  )
+  const bookmarkSortDir = ref<'asc' | 'desc' | undefined>(
+    saved.bookmarkSortDir
+  )
+  const bookmarkScope = ref<'all' | 'conversation'>(
+    saved.bookmarkScope ?? 'all'
+  )
   const drawerWidths = ref<Record<string, number>>(
     saved.drawerWidths ?? {}
   )
@@ -240,6 +256,9 @@ export const useSettingsStore = defineStore('settings', () => {
       convGroupPlans,
       convGroupProjects,
       convOpenedAt,
+      bookmarkSort,
+      bookmarkSortDir,
+      bookmarkScope,
       drawerWidths,
       planSort,
       planGroupProjects,
@@ -284,6 +303,9 @@ export const useSettingsStore = defineStore('settings', () => {
         convGroupPlans: convGroupPlans.value,
         convGroupProjects: convGroupProjects.value,
         convOpenedAt: convOpenedAt.value,
+        bookmarkSort: bookmarkSort.value,
+        bookmarkSortDir: bookmarkSortDir.value,
+        bookmarkScope: bookmarkScope.value,
         drawerWidths: drawerWidths.value,
         planSort: planSort.value,
         planGroupProjects: planGroupProjects.value,
@@ -338,6 +360,9 @@ export const useSettingsStore = defineStore('settings', () => {
     convGroupPlans,
     convGroupProjects,
     convOpenedAt,
+    bookmarkSort,
+    bookmarkSortDir,
+    bookmarkScope,
     drawerWidths,
     markOpened,
     planSort,

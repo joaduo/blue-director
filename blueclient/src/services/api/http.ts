@@ -68,6 +68,13 @@ export const put = <T>(base: string, path: string, body?: unknown) =>
     body: JSON.stringify(body ?? {}),
   }).then((r) => j<T>(r))
 
+export const patch = <T>(base: string, path: string, body?: unknown) =>
+  fetch(base + path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body ?? {}),
+  }).then((r) => j<T>(r))
+
 /** GET a server-sent-event stream with the auth headers `EventSource`
  * can't send — calls `onEvent` per `event:`/`data:` block and
  * resolves when the server closes the stream. Abort via `signal`. */

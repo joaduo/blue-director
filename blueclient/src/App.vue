@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Bell,
+  Bookmark,
   Bot,
   FileText,
   FolderGit2,
@@ -27,9 +28,11 @@ import AgentsDrawer from './components/drawers/AgentsDrawer.vue'
 import PlansDrawer from './components/drawers/PlansDrawer.vue'
 import NotificationsDrawer from './components/drawers/NotificationsDrawer.vue'
 import GlobalSearchDrawer from './components/drawers/GlobalSearchDrawer.vue'
+import BookmarksDrawer from './components/drawers/BookmarksDrawer.vue'
 import PlanDetailDrawer from './components/drawers/PlanDetailDrawer.vue'
 import PlanRenderDrawer from './components/drawers/PlanRenderDrawer.vue'
 import SettingsDrawer from './components/drawers/SettingsDrawer.vue'
+import { useBookmarksStore } from './stores/bookmarks'
 import { useChatStore } from './stores/chat'
 import { useConversationsStore } from './stores/conversations'
 import { useLiveStore } from './stores/live'
@@ -49,6 +52,7 @@ import {
 } from './components/chat/agentItems'
 
 const chat = useChatStore()
+const bookmarks = useBookmarksStore()
 const convs = useConversationsStore()
 const agents = useAgentsStore()
 const agentChats = useAgentChatsStore()
@@ -193,6 +197,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <FileText class="h-4 w-4" />
       </IconButton>
       <IconButton
+        tip="Bookmarks — saved messages across conversations; click one to jump to it"
+        :active="ui.drawer === 'bookmarks'"
+        @click="ui.toggleDrawer('bookmarks')"
+      >
+        <Bookmark class="h-4 w-4" />
+      </IconButton>
+      <IconButton
         tip="Search — plans, projects, conversations and agent sessions; deep body search is opt-in"
         :active="ui.drawer === 'search'"
         @click="ui.toggleDrawer('search')"
@@ -270,6 +281,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       />
       <AgentsDrawer
         v-else-if="ui.drawer === 'agents'"
+        @close="ui.drawer = null"
+      />
+      <BookmarksDrawer
+        v-else-if="ui.drawer === 'bookmarks'"
         @close="ui.drawer = null"
       />
       <GlobalSearchDrawer
@@ -382,9 +397,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             :loading-older="frames.loadingOlder"
             :ready="frames.ready"
             :search="stageSearchOpen"
+            :bookmarked="bookmarks.isBookmarked"
+            :anchor="bookmarks.pendingAnchor"
             empty-text="No messages yet — say something to the secretary."
             :on-load-older="frames.loadOlder"
             @close-search="stageSearchOpen = false"
+            @toggle-bookmark="bookmarks.toggle"
+            @anchor-consumed="bookmarks.pendingAnchor = null"
           />
           <Composer />
         </template>

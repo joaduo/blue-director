@@ -320,6 +320,25 @@ class SessionStore:
         finally:
             lines.close()
 
+    def records(self, ref: str) -> list[dict]:
+        """All records of a conversation — an open session's buffered
+        appends included (a fresh ``read`` on a live session can miss
+        the flusher's pending lines)."""
+        with self._lock:
+            canonical = self.resolve(ref)
+            if canonical is None:
+                raise KeyError(f"unknown conversation {ref!r}")
+            session = next(
+                (s for s in self._open if s.ref == canonical), None
+            )
+            if session is not None:
+                return list(session.lines)
+            lines = JsonlList(self._path_for(canonical))
+            try:
+                return list(lines)
+            finally:
+                lines.close()
+
     def rename(self, ref: str, title: str, source: str = "explicit") -> str:
         """Rename a conversation: appends a meta record to its JSONL
         and updates the index. Works on open and closed sessions."""
@@ -514,6 +533,30 @@ class SessionStore:
                 claims[key] = dict(claim)
             else:
                 claims.pop(key, None)
+
+        self._index.update(upd)
+
+    # -- message bookmarks ----------------------------------------------
+
+    def bookmarks(self) -> "dict[str, dict]":
+        """Persisted message bookmarks ``{id: entry}`` — the web
+        client's saved bubbles. They live in the index, not the
+        conversation files: archival never touches them and a deleted
+        conversation only marks them dead (computed on read)."""
+        doc = self._index.data().get("bookmarks") or {}
+        return {k: dict(v) for k, v in doc.items()}
+
+    def save_bookmark(
+        self, bookmark_id: str, entry: "dict | None"
+    ) -> None:
+        """Replace one bookmark (None drops it)."""
+
+        def upd(doc: dict) -> None:
+            bms = doc.setdefault("bookmarks", {})
+            if entry:
+                bms[bookmark_id] = dict(entry)
+            else:
+                bms.pop(bookmark_id, None)
 
         self._index.update(upd)
 

@@ -43,8 +43,8 @@ from .bus_runtime import (
     run_automated_turn,
     run_queued_turn,
 )
-from .routes import agents, chat, conversations, events, misc
-from .routes import plans, projects, search, secrets, tools
+from .routes import agents, bookmarks, chat, conversations, events
+from .routes import misc, plans, projects, search, secrets, tools
 from .voice.config import recordings_dir as voice_recordings_dir
 from .voice.stt import Transcriber
 
@@ -290,6 +290,7 @@ for _router in (
     projects.router,
     agents.router,
     search.router,
+    bookmarks.router,
     secrets.router,
     misc.router,
 ):

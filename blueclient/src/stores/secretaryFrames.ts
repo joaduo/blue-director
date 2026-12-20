@@ -198,6 +198,32 @@ export const useSecretaryFramesStore = defineStore(
       }
     }
 
+    /** Wait until the stored event `eventId` is loaded — waits out an
+     * in-flight conversation switch (the binding lands after a resume)
+     * and pages back through older events until it turns up. Bookmark
+     * jumps use it to reach bubbles outside the loaded window; false
+     * = the event isn't in this conversation (or the wait timed out). */
+    async function ensureEvent(
+      eventId: number,
+      targetRef?: string
+    ): Promise<boolean> {
+      const deadline = Date.now() + 15000
+      while (Date.now() < deadline) {
+        if (targetRef && ref_ !== targetRef) {
+          await new Promise((r) => setTimeout(r, 50))
+          continue
+        }
+        if (!ready.value) {
+          await new Promise((r) => setTimeout(r, 50))
+          continue
+        }
+        if (seen.has(eventId)) return true
+        if (!hasMore.value) return false
+        await loadOlder()
+      }
+      return false
+    }
+
     return {
       frames,
       offers,
@@ -217,6 +243,7 @@ export const useSecretaryFramesStore = defineStore(
       catchUp,
       onEvent,
       loadOlder,
+      ensureEvent,
     }
   }
 )

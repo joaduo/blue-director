@@ -8,6 +8,7 @@ export type Drawer =
   | 'projects'
   | 'agents'
   | 'plans'
+  | 'bookmarks'
   | 'search'
   | 'notifications'
   | 'settings'
