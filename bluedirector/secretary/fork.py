@@ -5,11 +5,12 @@ Two modes share one operation (``POST /conversations/{ref}/fork``):
 
 - ``quote`` — copy the chosen range of visible messages (user/agent
   ``msg`` records around the anchor bubble) into a new conversation,
-  re-emitted as stored ``journal`` events so the stage renders the
-  same bubbles, plus provenance. The new conversation binds no agent
-  session: its first turn creates one and the resume primer hands it
-  the quoted transcript + where it came from (``_agent_chat_primer``
-  reads the ``forked_from`` meta record).
+  each stored next to a synthetic ``journal`` event in real-turn
+  order so the stage renders the same bubbles and they stay
+  anchorable for nested forks, plus provenance. The new conversation
+  binds no agent session: its first turn creates one and the resume
+  primer hands it the quoted transcript + where it came from
+  (``_agent_chat_primer`` reads the ``forked_from`` meta record).
 - ``full`` — fork the source's bound agent session at the backend
   step the anchor maps to (sidecar ``steps``/``fork``: a node id for
   devin, a message uuid for claude), copy every non-meta record up to
@@ -69,10 +70,18 @@ def _journal_event_ids(records: "list[dict]") -> "dict[int, int]":
     records AFTER the ``message`` frames (``_finalize``). Unpaired
     frames — automation prompts (``msg system`` records are never
     queued) and journal reads lost to a cursor reset — are dropped so
-    they can't steal a later pair."""
+    they can't steal a later pair.
+
+    One exception gets a second pass: conversations seeded by a quote
+    before the interleaved-seed fix stored every ``msg`` record first
+    and all journal frames afterwards, so every agent bubble drifted
+    unpaired (pending_agent filled only after the last msg record).
+    Leftover ``message`` frames always sit AFTER a stray ``msg agent``
+    in file order, so the leftovers pair ordinally."""
     pairs: "dict[int, int]" = {}
     pending_user: "list[int]" = []
     pending_agent: "list[int]" = []
+    stray_agent: "list[int]" = []
     for i, r in enumerate(records):
         if r.get("kind") == "event" and r.get("type") == "journal":
             kind = (r.get("frame") or {}).get("kind")
@@ -83,8 +92,13 @@ def _journal_event_ids(records: "list[dict]") -> "dict[int, int]":
         elif r.get("kind") == "msg":
             if r.get("role") == "user":
                 pending_user.append(i)
-            elif r.get("role") == "agent" and pending_agent:
-                pairs[i] = pending_agent.pop(0)
+            elif r.get("role") == "agent":
+                if pending_agent:
+                    pairs[i] = pending_agent.pop(0)
+                else:
+                    stray_agent.append(i)
+    for i, event_id in zip(stray_agent, pending_agent):
+        pairs[i] = event_id
     return pairs
 
 
@@ -251,7 +265,9 @@ class ForkMixin:
         forks the bound agent session at the anchor's step and copies
         all records up to the anchor, binding the new conversation to
         the fork — degrading to a ``[0, anchor]`` quote when the
-        session can't fork (response ``fallback: "quote"``)."""
+        session can't fork (response ``fallback: "quote"`` +
+        ``fallback_reason``); the title still carries the requested
+        ``(fork)`` suffix."""
         self._require_store()
         canonical = self.store.resolve(ref)
         if canonical is None:
@@ -301,6 +317,7 @@ class ForkMixin:
                     title=title,
                     activate=activate,
                     fallback=e.detail["message"],
+                    requested="full",
                 )
         lo = max(0, anchor - max(0, min(int(before or 0), QUOTE_RANGE_MAX)))
         hi = min(
@@ -330,11 +347,20 @@ class ForkMixin:
         title: Optional[str],
         activate: bool,
         fallback: Optional[str] = None,
+        requested: str = "quote",
     ) -> dict:
         """New conversation seeded with an extract of visible
         messages — the quoted ``msg`` records (history the resume
         primer hands to the fresh agent session) plus synthetic
-        ``journal`` frames so the stage renders the same bubbles."""
+        ``journal`` frames so the stage renders the same bubbles.
+
+        The seed interleaves each ``msg`` record with its journal
+        frame in real-turn order — a ``user_message`` frame lands
+        after its ``msg user``, a ``message`` frame before its
+        ``msg agent`` — so ``_journal_event_ids`` pairs every
+        bubble. ``requested`` is the mode the caller asked for: a
+        degraded ``full`` fork keeps the ``(fork)`` title suffix
+        (``fallback`` already reports the downgrade)."""
         slice_msgs = msgs[lo:hi]
         entry = self.store.entry(canonical) or {}
         src_title = entry.get("title") or canonical
@@ -351,18 +377,18 @@ class ForkMixin:
                 "messages": len(slice_msgs),
             },
         }
-        seed = [
-            {
+        seed: "list[dict]" = []
+        for n, m in enumerate(slice_msgs):
+            rec = {
                 "kind": "msg",
                 "role": m["role"],
                 "source": m.get("source") or "fork",
                 "text": m["text"],
                 "ts": m["ts"] or datetime.now().isoformat(),
             }
-            for m in slice_msgs
-        ]
-        journal = [
-            {
+            frame = {
+                "kind": "event",
+                "type": "journal",
                 "frame": {
                     "seq": n + 1,
                     "kind": "user_message"
@@ -371,12 +397,10 @@ class ForkMixin:
                     "data": {"text": m["text"]},
                     "ts": _iso_epoch(m["ts"]),
                 },
-                "extra": {"source": m["source"]}
-                if m["role"] == "user" and m.get("source")
-                else {},
             }
-            for n, m in enumerate(slice_msgs)
-        ]
+            if m["role"] == "user" and m.get("source"):
+                frame["source"] = m["source"]
+            seed += [rec, frame] if m["role"] == "user" else [frame, rec]
         n = len(slice_msgs)
         note = (
             f"Quoted {n} message{'s' if n != 1 else ''} from "
@@ -386,10 +410,12 @@ class ForkMixin:
             note += f" — plans: {', '.join(plans)}"
         out = self._seed_fork(
             entry,
-            title or self._fork_title(src_title, "quote"),
+            title
+            or self._fork_title(
+                src_title, "fork" if requested == "full" else "quote"
+            ),
             seed,
             meta,
-            journal,
             note,
             activate=activate,
         )
@@ -474,7 +500,6 @@ class ForkMixin:
             title or self._fork_title(src_title, "fork"),
             keep,
             meta,
-            [],
             note,
             agent=chat.agent,
             model=chat.model,
@@ -503,19 +528,38 @@ class ForkMixin:
         forks at the anchored message's own step (``user`` or
         ``assistant``); devin forks at the containing turn's prompt
         step — the target itself is whichever
-        ``fork_target_node_id`` the step carries (node id vs uuid)."""
+        ``fork_target_node_id`` the step carries (node id vs uuid).
+
+        On a fork/quote-seeded conversation only records after the
+        ``meta.forked_from`` marker count — the seed was never a turn
+        of the bound session (a fresh one on a quote, a fresh journal
+        on a full fork), and a fork-bound session's steps still list
+        the copied prefix up to the recorded ``target`` node, which
+        marks where post-seed steps start."""
         chat = ctx.agent_chat
         rec_idx = msgs[anchor]["index"]
         role = msgs[anchor]["role"]
+        # Records seeded by a fork/quote end at the ``meta.forked_from``
+        # record. A quote's seed was never a turn of the bound session
+        # (a fresh session is created on the first post-seed turn) and
+        # a full fork binds a session whose journal starts empty at the
+        # seed — only post-seed msgs line up with session frames, so
+        # the seeded prefix stays out of the counts. An anchor inside
+        # the prefix counts zero and degrades to a quote.
+        seed_end = 0
+        forked_from = None
+        for i, r in enumerate(records):
+            if r.get("kind") == "meta" and r.get("forked_from"):
+                seed_end = i + 1
+                forked_from = r["forked_from"]
+        span = records[seed_end : rec_idx + 1]
         user_turns = sum(
             1
-            for r in records[: rec_idx + 1]
+            for r in span
             if r.get("kind") == "msg" and r.get("role") in ("user", "system")
         )
         agent_msgs = sum(
-            1
-            for r in records[: rec_idx + 1]
-            if r.get("kind") == "msg" and r.get("role") == "agent"
+            1 for r in span if r.get("kind") == "msg" and r.get("role") == "agent"
         )
         try:
             frames = self._agent_client.events(
@@ -545,6 +589,28 @@ class ForkMixin:
                 "the bound session's journal no longer covers this "
                 "message — the session was rebound since",
             )
+        if (forked_from or {}).get("mode") == "full":
+            # The bound session is itself a fork: its steps still
+            # list the copied prefix up to the recorded target — the
+            # step carrying that node id is the seed boundary, only
+            # steps past it pair to post-seed frames.
+            target = forked_from.get("target")
+            cut = next(
+                (
+                    j
+                    for j, s in enumerate(forkable)
+                    if s.get("fork_target_node_id") == target
+                ),
+                None,
+            )
+            if cut is None:
+                raise ForkError(
+                    "no_anchor",
+                    "the bound fork's steps no longer reach the "
+                    "recorded seed point — the session was rebound "
+                    "since",
+                )
+            forkable = forkable[cut + 1 :]
         if chat.agent == "claude":
             frames_, step_kinds, pos = (
                 (user_frames, ("user",), user_turns)
@@ -583,7 +649,6 @@ class ForkMixin:
         title: str,
         seed_records: "list[dict]",
         meta_record: dict,
-        journal_frames: "list[dict]",
         note: str,
         *,
         agent: Optional[str] = None,
@@ -593,10 +658,12 @@ class ForkMixin:
     ) -> dict:
         """Create the seeded conversation: ``seed_records`` verbatim
         (fresh event ids + this conversation's ref — bookmarks and
-        deep links key on both), then ``meta_record`` and the
-        ``blue_id`` binding for a full fork, then the synthetic
-        journal frames + provenance notice as stored events. Same
-        create/switch/announce flow as ``new_session``."""
+        deep links key on both; a quote passes its synthetic journal
+        frames inline, interleaved with the msg records so the
+        pairing invariant holds), then ``meta_record`` and the
+        ``blue_id`` binding for a full fork, then the provenance
+        notice as a stored event. Same create/switch/announce flow
+        as ``new_session``."""
         projects = list(src_entry.get("projects") or [])
         with self._lock:
             old = self._ctx
@@ -626,8 +693,6 @@ class ForkMixin:
                 ctx = self._open_ctx(session, records)
                 with self._using(ctx):
                     self._ensure_plans_subdir()
-            for f in journal_frames:
-                self._emit(ctx, "journal", frame=f["frame"], **f["extra"])
             self._emit(ctx, "notice", source="fork", text=note)
             chat = ctx.agent_chat
             extra = {"projects": projects} if projects else {}

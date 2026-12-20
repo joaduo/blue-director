@@ -309,6 +309,276 @@ class FullForkTest(ForkTestBase):
         self.assertEqual(self.fake.fork_calls, [])
 
 
+class NestedForkTest(ForkTestBase):
+    """Fork/quote of conversations that are themselves seeded —
+    every seeded bubble must anchor (journal pairing), a full fork
+    counts only post-seed turns, and a degraded full fork keeps the
+    requested ``(fork)`` title suffix."""
+
+    def _quote(self, ref, anchor_i, before=0, after=0, **kw):
+        anchor = self.sec.fork_messages(ref)["messages"][anchor_i][
+            "event_id"
+        ]
+        return self.sec.fork_conversation(
+            ref,
+            mode="quote",
+            anchor_event_id=anchor,
+            before=before,
+            after=after,
+            **kw,
+        )
+
+    def test_quote_of_quote_pairs_every_bubble(self):
+        ref = self._seed_conversation()
+        quoted = self._quote(ref, 0, after=3)
+        out = self.sec.fork_messages(quoted["ref"])
+        self.assertEqual(
+            [m["role"] for m in out["messages"]], ["user", "agent"] * 2
+        )
+        self.assertTrue(all(m["event_id"] for m in out["messages"]))
+        # Quote the quote back — an agent bubble anchors fine.
+        nested = self._quote(quoted["ref"], 1)
+        self.assertEqual(
+            [m["text"] for m in _msg_records(self.store.records(nested["ref"]))],
+            ["ok"],
+        )
+        self.assertTrue(
+            all(
+                m["event_id"]
+                for m in self.sec.fork_messages(nested["ref"])["messages"]
+            )
+        )
+
+    def test_pre_fix_seed_layout_pairs_via_fallback(self):
+        """A quote seeded before the interleaved-seed fix stored all
+        msg records first and the journal frames after — the ordinal
+        fallback still anchors its agent bubbles."""
+        session = self.store.create("legacy seed")
+        msgs = [
+            ("user", "uno"),
+            ("agent", "ok"),
+            ("user", "dos"),
+            ("agent", "ok"),
+        ]
+        for role, text in msgs:
+            session.append(
+                {
+                    "kind": "msg",
+                    "role": role,
+                    "source": "fork",
+                    "text": text,
+                    "ts": "2026-01-01T00:00:00",
+                }
+            )
+        session.append(
+            {
+                "kind": "meta",
+                "forked_from": {"mode": "quote", "ref": "x", "messages": 4},
+            }
+        )
+        for n, (role, text) in enumerate(msgs):
+            session.append(
+                {
+                    "kind": "event",
+                    "id": self.sec.bus.ids.next(),
+                    "ref": session.ref,
+                    "type": "journal",
+                    "frame": {
+                        "seq": n + 1,
+                        "kind": "user_message"
+                        if role == "user"
+                        else "message",
+                        "data": {"text": text},
+                    },
+                }
+            )
+        out = self.sec.fork_messages(session.ref)
+        self.assertTrue(all(m["event_id"] for m in out["messages"]))
+        quoted = self._quote(session.ref, 1)
+        self.assertEqual(
+            [m["text"] for m in _msg_records(self.store.records(quoted["ref"]))],
+            ["ok"],
+        )
+
+    def test_full_fork_on_quote_seeded_counts_post_seed_turns(self):
+        ref = self._seed_conversation()
+        quoted = self._quote(ref, 0, after=3)
+        # The first turn on the seed binds a fresh session whose
+        # journal covers only that turn — the seeded prefix must not
+        # enter the anchor mapping.
+        self.sec.respond("tres")
+        # A quote seed binds a FRESH session — its steps cover only
+        # post-seed turns.
+        self.fake.step_list = [
+            {
+                "step_id": "s-1",
+                "kind": "prompt",
+                "summary": "tres",
+                "fork_target_node_id": 42,
+            }
+        ]
+        anchor = self.sec.fork_messages(quoted["ref"])["messages"][5][
+            "event_id"
+        ]
+        out = self.sec.fork_conversation(
+            quoted["ref"], mode="full", anchor_event_id=anchor
+        )
+        self.assertEqual(out["mode"], "full")
+        bound = chat_blue_id(self.store.records(quoted["ref"]))
+        self.assertEqual(self.fake.fork_calls, [(bound, 42)])
+        self.assertEqual(out["title"], "src (quote) (fork)")
+
+    def test_full_fork_anchor_inside_seed_degrades_to_quote(self):
+        ref = self._seed_conversation()
+        quoted = self._quote(ref, 0, after=3)
+        self.sec.respond("tres")
+        self.fake.step_list = [
+            {
+                "step_id": "s-1",
+                "kind": "prompt",
+                "summary": "tres",
+                "fork_target_node_id": 42,
+            }
+        ]
+        # Anchor on a seeded bubble — it was never a turn of the
+        # bound session, so a full fork degrades to a quote titled
+        # after the requested mode.
+        anchor = self.sec.fork_messages(quoted["ref"])["messages"][0][
+            "event_id"
+        ]
+        out = self.sec.fork_conversation(
+            quoted["ref"], mode="full", anchor_event_id=anchor
+        )
+        self.assertEqual(out["mode"], "quote")
+        self.assertEqual(out["fallback"], "quote")
+        self.assertEqual(out["title"], "src (quote) (fork)")
+        self.assertEqual(self.fake.fork_calls, [])
+
+    def test_full_fork_on_full_forked_uses_post_seed_steps(self):
+        ref = self._seed_conversation()
+        self.fake.step_list = [
+            {
+                "step_id": "s-1",
+                "kind": "prompt",
+                "summary": "uno",
+                "fork_target_node_id": 27,
+            },
+            {
+                "step_id": "s-2",
+                "kind": "prompt",
+                "summary": "dos",
+                "fork_target_node_id": 42,
+            },
+        ]
+        anchor = self.sec.fork_messages(ref)["messages"][2]["event_id"]
+        forked = self.sec.fork_conversation(
+            ref, mode="full", anchor_event_id=anchor
+        )
+        self.assertEqual(forked["mode"], "full")
+        bound = forked["blue_id"]
+        # A post-seed turn lands on the fork's fresh journal.
+        self.sec.respond("tres")
+        # The forked session's steps still list the copied prefix up
+        # to the seed target (42) plus the new turn's step.
+        self.fake.step_list.append(
+            {
+                "step_id": "s-3",
+                "kind": "prompt",
+                "summary": "tres",
+                "fork_target_node_id": 99,
+            }
+        )
+        anchor = self.sec.fork_messages(forked["ref"])["messages"][3][
+            "event_id"
+        ]
+        out = self.sec.fork_conversation(
+            forked["ref"], mode="full", anchor_event_id=anchor
+        )
+        self.assertEqual(out["mode"], "full")
+        self.assertEqual(self.fake.fork_calls[-1], (bound, 99))
+
+    def test_full_fork_on_full_forked_prefix_anchor_degrades(self):
+        ref = self._seed_conversation()
+        self.fake.step_list = [
+            {
+                "step_id": "s-1",
+                "kind": "prompt",
+                "summary": "uno",
+                "fork_target_node_id": 27,
+            },
+            {
+                "step_id": "s-2",
+                "kind": "prompt",
+                "summary": "dos",
+                "fork_target_node_id": 42,
+            },
+        ]
+        anchor = self.sec.fork_messages(ref)["messages"][2]["event_id"]
+        forked = self.sec.fork_conversation(
+            ref, mode="full", anchor_event_id=anchor
+        )
+        # Anchoring inside the copied prefix counts zero post-seed
+        # turns — degrades to a quote.
+        anchor = self.sec.fork_messages(forked["ref"])["messages"][0][
+            "event_id"
+        ]
+        out = self.sec.fork_conversation(
+            forked["ref"], mode="full", anchor_event_id=anchor
+        )
+        self.assertEqual(out["mode"], "quote")
+        self.assertEqual(out["title"], "src (fork) (fork)")
+
+    def test_full_fork_seed_boundary_step_missing_degrades(self):
+        ref = self._seed_conversation()
+        self.fake.step_list = [
+            {
+                "step_id": "s-1",
+                "kind": "prompt",
+                "summary": "uno",
+                "fork_target_node_id": 27,
+            },
+            {
+                "step_id": "s-2",
+                "kind": "prompt",
+                "summary": "dos",
+                "fork_target_node_id": 42,
+            },
+        ]
+        anchor = self.sec.fork_messages(ref)["messages"][2]["event_id"]
+        forked = self.sec.fork_conversation(
+            ref, mode="full", anchor_event_id=anchor
+        )
+        self.sec.respond("tres")
+        # A rebound session whose steps don't reach the recorded
+        # target can't align post-seed frames — degrade, don't guess.
+        self.fake.step_list = [
+            {
+                "step_id": "s-9",
+                "kind": "prompt",
+                "summary": "tres",
+                "fork_target_node_id": 99,
+            }
+        ]
+        anchor = self.sec.fork_messages(forked["ref"])["messages"][3][
+            "event_id"
+        ]
+        out = self.sec.fork_conversation(
+            forked["ref"], mode="full", anchor_event_id=anchor
+        )
+        self.assertEqual(out["mode"], "quote")
+        self.assertEqual(out["title"], "src (fork) (fork)")
+
+    def test_degraded_full_fork_titles_after_requested_mode(self):
+        ref = self._seed_conversation()
+        anchor = self.sec.fork_messages(ref)["messages"][2]["event_id"]
+        out = self.sec.fork_conversation(
+            ref, mode="full", anchor_event_id=anchor
+        )
+        self.assertEqual(out["mode"], "quote")
+        self.assertEqual(out["fallback"], "quote")
+        self.assertEqual(out["title"], "src (fork)")
+
+
 class ConversationHistoryToolTest(ForkTestBase):
     def test_reads_other_conversations(self):
         a = self._seed_conversation(title="alpha", turns=("uno",))

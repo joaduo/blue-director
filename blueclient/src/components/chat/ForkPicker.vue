@@ -97,7 +97,9 @@ async function confirm() {
             : 'Quoting messages…',
         ok: (r) =>
           r.fallback === 'quote'
-            ? `The session couldn't fork — “${r.title}” is a quoted copy`
+            ? `The session couldn't fork${
+                r.fallback_reason ? ` (${r.fallback_reason})` : ''
+              } — “${r.title}” is a quoted copy`
             : `“${r.title}” created`,
         title: 'Fork conversation',
       }

@@ -65,22 +65,30 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
   one anchor bubble (a stored `journal` event id — `fork_messages(ref)`
   lists the user/agent `msg` records paired to their anchor ids):
   `quote` copies the `before`/`after` window of messages (cap 50 each)
-  into the new file as `msg` records + synthetic `journal` events (the
-  stage renders the same bubbles) and the fresh agent session gets the
-  extract through the resume primer; `full` maps the anchor to the
-  bound session's forkable step — claude pairs `user`/`assistant` steps
-  to same-kind frames, devin snaps an agent-bubble anchor to its turn's
-  `prompt` step — forks it (`POST /sessions/{id}/fork`), copies every
-  non-meta record up to the anchor (fresh event ids) and binds the new
-  conversation to the forked `blue_id`. A full fork that can't map —
-  no session bound, no forkable steps, journal out of coverage —
-  degrades to a `[0, anchor]` quote (`fallback: "quote"` in the
-  response); a busy source is the only refusal (409
-  `conversation_busy`). Session forks carry transcript/context only —
-  file state is never rewound. Provenance rides a `meta.forked_from`
-  record (mode, source ref/title, its plan names, the range/target)
-  plus a stored `notice` ("Quoted N messages from…"), and the
-  primer's system note names the forked source to the new agent.
+  into the new file as `msg` records interleaved with synthetic
+  `journal` events in real-turn order (the stage renders the same
+  bubbles and they stay anchorable for nested forks) and the fresh
+  agent session gets the extract through the resume primer; `full`
+  maps the anchor to the bound session's forkable step — claude pairs
+  `user`/`assistant` steps to same-kind frames, devin snaps an
+  agent-bubble anchor to its turn's `prompt` step — forks it
+  (`POST /sessions/{id}/fork`), copies every non-meta record up to the
+  anchor (fresh event ids) and binds the new conversation to the
+  forked `blue_id`. On a seeded conversation only post-seed turns
+  (records after `meta.forked_from`) map to the bound session — a
+  quote seed was never prompted to it, a fork-bound session's journal
+  starts empty and its steps are clipped at the recorded `target`
+  node — so an anchor inside the seed can't map and degrades like any
+  unmappable one. A full fork that can't map — no session bound, no
+  forkable steps, journal or steps out of coverage — degrades to a
+  `[0, anchor]` quote (`fallback: "quote"` + `fallback_reason` in the
+  response) and keeps the requested `(fork)` title suffix; a busy
+  source is the only refusal (409 `conversation_busy`). Session forks
+  carry transcript/context only — file state is never rewound.
+  Provenance rides a `meta.forked_from` record (mode, source
+  ref/title, its plan names, the range/target) plus a stored `notice`
+  ("Quoted N messages from…"), and the primer's system note names the
+  forked source to the new agent.
 - `SessionStore.check_mode` stamps the backend family (`journal` vs
   `records`) in `index.json`; a mismatch boots unbound
   (`mode_conflict`, 409 on turn paths) rather than touching foreign-era
