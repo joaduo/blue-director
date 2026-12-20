@@ -54,8 +54,8 @@ operations are linked to their canonical deep-dive docs.
   exec, agent users.
   Isolation design: `docs/reference/devin-acp-second-user.md`.
 - **Web client** — `docs/project-features/blueclient.md`: chat, voice
-  mode, drawers (conversations/plans/agents/projects/search), browser
-  TTS, drafts.
+  mode, drawers (conversations/plans/agents/projects/bookmarks/search),
+  browser TTS, drafts.
 - **Android** — `docs/project-features/blue-smart.md`: hands-free client,
   media controls, bus replies, dev variant + remote deploy.
 - **SMS** — `docs/project-features/blue-sms.md`: SMS Android

@@ -126,6 +126,18 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
   `BLUE_REPO_*` env (live git fallback), memoized.
 - `GET /search/conversations` + `GET /search/agent-sessions` — deep
   search behind the client's opt-in pills (`bluedirector/search.py`).
+- `GET /bookmarks` (`?q=` greps text/context/note/title,
+  `?sort=date|conversation|text` + `?order=asc|desc`, `?ref=` scopes
+  to one conversation), `POST /bookmarks` (`{ref, event_id}` — the
+  stored journal event the bubble renders from; idempotent per
+  event), `PATCH|DELETE /bookmarks/{id}` (the optional user note),
+  `GET /bookmarks/{id}/target` — saved message bubbles
+  (`bluedirector/bookmarks.py`): `index.json`'s `bookmarks` map holds
+  each bubble's text snapshot, its prompting user message
+  (`context`), the conversation title and creation time. Entries
+  outlive conversation deletion — reads recompute `dead` flags and
+  `target` 404s `{code: "dead_bookmark"}`. Mutations emit
+  `bookmarks_changed`.
 - `GET /projects/overview[/stream]` — progressive project/checkout probe
   (skeleton SSE event first, per-project events as probes finish).
 - `POST /conversations/{ref}/...` — rename, delete (two-phase with
@@ -206,7 +218,8 @@ Server side (the director process):
   (the `state` singleton routes and the bus runtime share).
 - `routes/` — one `APIRouter` per domain (`chat`, `events`,
   `conversations`, `tools`, `plans`, `projects`, `agents`, `search`,
-  `misc`); no business logic beyond request→call→status mapping.
+  `bookmarks`, `misc`); no business logic beyond
+  request→call→status mapping.
 - `bus_runtime.py` — the `/events` peer layer: presence, per-client
   focus, speaker selection, the turn lifecycle
   (`_announce_turn`/`_end_turn`/`_drain_turn`), prompt queueing

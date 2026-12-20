@@ -226,6 +226,25 @@ dispatched agents and projects, and renders assigned speech with
 - `drawers/GlobalSearchDrawer.vue` — one debounced query over plans,
   projects, conversations and sessions; opt-in pills arm `GET
   /search/conversations` and `GET /search/agent-sessions` deep scans.
+- `drawers/BookmarksDrawer.vue` + `stores/bookmarks.ts` — saved
+  message bubbles across conversations (`/bookmarks` REST). Every
+  user/agent bubble on the secretary stage carries a hover bookmark
+  toggle (`AgentFrameList` — the stored bus event id is the anchor; a
+  set bookmark stays tinted off-hover). The drawer greps
+  text/prompting-question/note/title server-side (`?q=`), sorts
+  (persisted `settings.bookmarkSort` + direction flipper) and toggles
+  scope between every conversation and the one on stage
+  (`settings.bookmarkScope`). A row click deep-links:
+  `GET /bookmarks/{id}/target` resolves `{ref, event_id}`, the
+  conversation switches when needed, the journal pages back until the
+  event is loaded (`secretaryFrames.ensureEvent`), and
+  `AgentFrameList` scrolls the `data-search-key` row to center with a
+  brief amber flash. Bookmarks survive conversation archival and
+  deletion — a dead source greys the row (`gone`) and clicking
+  explains instead of jumping; a live 404 marks it dead in place.
+  Per-row pencil edits the optional note, two-step trash deletes;
+  `bookmarks_changed` on the bus keeps every client's listing and
+  bubble markers in sync.
 - `ui/ChatSearchBar.vue` + `composables/useTextSearch.ts` —
   in-conversation find (highlights, doesn't filter).
 
