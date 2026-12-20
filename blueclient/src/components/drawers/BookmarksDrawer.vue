@@ -5,6 +5,8 @@ import {
   Globe,
   MessagesSquare,
   Pencil,
+  Pin,
+  PinOff,
   Search,
   StickyNote,
   Trash2,
@@ -20,6 +22,11 @@ import type { Bookmark } from '../../services/api'
 import { useChatStore } from '../../stores/chat'
 import { useSettingsStore } from '../../stores/settings'
 
+/** `floating` renders the shell as an overlay above the docked
+ * drawers (desktop) instead of a column — App.vue mounts it outside
+ * the `ui.drawer` chain then. Below `sm` both slots overlay the same
+ * way; the pin flag only reshapes desktop. */
+defineProps<{ floating?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const bookmarks = useBookmarksStore()
@@ -133,9 +140,25 @@ function saveNote(b: Bookmark) {
   <DrawerShell
     title="Bookmarks"
     resize-key="bookmarks"
+    :floating="floating"
     @close="emit('close')"
   >
     <template #actions>
+      <IconButton
+        :tip="
+          settings.bookmarksPinned
+            ? 'Pinned — docked as a column; unpin to float it above the other drawers'
+            : 'Floating — stays above the other drawers and hides after a jump; pin to dock it'
+        "
+        :active="settings.bookmarksPinned"
+        class="hidden sm:block"
+        @click="settings.bookmarksPinned = !settings.bookmarksPinned"
+      >
+        <component
+          :is="settings.bookmarksPinned ? Pin : PinOff"
+          class="h-4 w-4"
+        />
+      </IconButton>
       <IconButton
         :tip="
           settings.bookmarkScope === 'all'

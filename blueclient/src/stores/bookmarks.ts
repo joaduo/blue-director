@@ -187,8 +187,15 @@ export const useBookmarksStore = defineStore('bookmarks', () => {
         return
       }
       pendingAnchor.value = `${t.frame_kind === 'user_message' ? 'u' : 'a'}${t.event_id}`
-      // Below sm the drawer overlays the stage — close it to reveal.
-      if (!isDesktop()) ui.drawer = null
+      // A successful jump closes whichever bookmarks surface covers
+      // the stage: below sm every drawer overlays it; on desktop the
+      // floating panel auto-hides — a pinned docked column stays.
+      if (!isDesktop()) {
+        ui.drawer = null
+        ui.bookmarksFloatOpen = false
+      } else if (!settings.bookmarksPinned) {
+        ui.bookmarksFloatOpen = false
+      }
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
         // Went dead between the listing and the click — mark it so the

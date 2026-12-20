@@ -74,6 +74,12 @@ let toastId = 1
 
 export const useUiStore = defineStore('ui', () => {
   const drawer = ref<Drawer>(null)
+  /** Floating bookmarks panel — an overlay above the docked drawer
+   * column, independent of `drawer`: while unpinned the bookmarks
+   * drawer renders here so another drawer can open beneath it.
+   * `settings.bookmarksPinned` picks which slot the rail toggle
+   * drives (pinning migrates an open panel to `drawer`). */
+  const bookmarksFloatOpen = ref(false)
   const toasts = ref<Toast[]>([])
   /** Secretary chat has unseen messages while an agent chat is on
    * stage — recolors the conversations rail button. */
@@ -198,6 +204,7 @@ export const useUiStore = defineStore('ui', () => {
 
   return {
     drawer,
+    bookmarksFloatOpen,
     toasts,
     unreadSecretary,
     ops,

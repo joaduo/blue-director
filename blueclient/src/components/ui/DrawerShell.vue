@@ -12,6 +12,11 @@ const props = defineProps<{
   /** Enables the edge-drag resize handle; the width persists under
    * `settings.drawerWidths[resizeKey]` (one key per drawer column). */
   resizeKey?: string
+  /** Floats the drawer as an overlay column on desktop too — higher
+   * z, keeps its shadow, doesn't push the stage — instead of docking
+   * inline (the unpinned mode of a pinnable drawer). Below `sm` the
+   * drawer overlays either way, so the flag changes nothing there. */
+  floating?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
 
@@ -25,6 +30,11 @@ const { width, startResize, resetWidth } = useResizableWidth(
 const asideStyle = computed(() =>
   width.value && desktop.value ? { width: `${width.value}px` } : {}
 )
+
+/** Floating is a desktop concept — below `sm` the mobile overlay
+ * (scrim + absolute panel) already covers it, so the flag only
+ * swaps the desktop branch. */
+const overlay = computed(() => !!props.floating && desktop.value)
 </script>
 
 <!-- Inline panel from sm up: sits in the app's flex row and pushes
@@ -38,16 +48,25 @@ const asideStyle = computed(() =>
      stays off the mobile branch (mobile-WebKit compositing issues;
      the bg is ~opaque anyway). `resizeKey` adds a col-resize handle
      on the right edge (inline mode only) — drag resizes,
-     double-click resets, both persisted per key. -->
+     double-click resets, both persisted per key. `floating` keeps
+     the overlay shape on desktop as well (z-40 over the docked
+     columns, still resizable) — the floating panel takes no scrim:
+     it closes on X/Esc or after a jump, never on a stage tap. -->
 <template>
   <div
+    v-if="!overlay"
     class="absolute inset-0 z-20 bg-black/60 sm:hidden"
     data-testid="drawer-scrim"
     aria-hidden="true"
     @click="emit('close')"
   />
   <aside
-    class="absolute left-0 top-0 z-30 flex h-full w-80 max-w-[88vw] shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/98 shadow-2xl sm:relative sm:z-auto sm:max-w-none sm:shadow-none sm:backdrop-blur"
+    class="absolute left-0 top-0 flex h-full w-80 max-w-[88vw] shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/98 shadow-2xl"
+    :class="
+      overlay
+        ? 'z-40 sm:max-w-none'
+        : 'z-30 sm:relative sm:z-auto sm:max-w-none sm:shadow-none sm:backdrop-blur'
+    "
     :style="asideStyle"
   >
     <header

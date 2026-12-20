@@ -103,6 +103,10 @@ interface Settings {
   bookmarkSortDir?: 'asc' | 'desc'
   /** Bookmarks drawer scope — all conversations vs the one on stage. */
   bookmarkScope: 'all' | 'conversation'
+  /** Bookmarks drawer pin — true docks it as a column like the other
+   * drawers; false (default) floats it above them and auto-hides it
+   * after a jump. Desktop-only: below `sm` it overlays either way. */
+  bookmarksPinned: boolean
   /** Drawer column widths (px) by resize key — edge-drag resize. */
   drawerWidths: Record<string, number>
   /** Plans drawer sort criterion (inside each group). */
@@ -192,6 +196,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const bookmarkScope = ref<'all' | 'conversation'>(
     saved.bookmarkScope ?? 'all'
   )
+  const bookmarksPinned = ref(saved.bookmarksPinned ?? false)
   const drawerWidths = ref<Record<string, number>>(
     saved.drawerWidths ?? {}
   )
@@ -259,6 +264,7 @@ export const useSettingsStore = defineStore('settings', () => {
       bookmarkSort,
       bookmarkSortDir,
       bookmarkScope,
+      bookmarksPinned,
       drawerWidths,
       planSort,
       planGroupProjects,
@@ -306,6 +312,7 @@ export const useSettingsStore = defineStore('settings', () => {
         bookmarkSort: bookmarkSort.value,
         bookmarkSortDir: bookmarkSortDir.value,
         bookmarkScope: bookmarkScope.value,
+        bookmarksPinned: bookmarksPinned.value,
         drawerWidths: drawerWidths.value,
         planSort: planSort.value,
         planGroupProjects: planGroupProjects.value,
@@ -363,6 +370,7 @@ export const useSettingsStore = defineStore('settings', () => {
     bookmarkSort,
     bookmarkSortDir,
     bookmarkScope,
+    bookmarksPinned,
     drawerWidths,
     markOpened,
     planSort,

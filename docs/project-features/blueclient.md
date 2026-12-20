@@ -144,8 +144,10 @@ dispatched agents and projects, and renders assigned speech with
 - Drawers push instead of overlay (`DrawerShell`, `w-80`, edge-drag
   resizable via `useResizableWidth` + `settings.drawerWidths`, `sm`
   breakpoint falls back to scrim overlay; desktop keeps drawers open on
-  select). Shared `ui/SearchRow.vue` + `ui/SortMenu.vue` (persisted
-  criteria in `stores/settings.ts`).
+  select). `DrawerShell`'s `floating` prop overrides the push-in for a
+  pinnable drawer — an overlay column at z-40 with no scrim; today only
+  bookmarks uses it. Shared `ui/SearchRow.vue` + `ui/SortMenu.vue`
+  (persisted criteria in `stores/settings.ts`).
 - The agent chat is a column too: `agentChats.activeChat` renders
   `chat/AgentChatView.vue` beside the secretary stage by default
   (`mode="drawer"`) — a slim collapsed header bar deploys the full
@@ -244,7 +246,13 @@ dispatched agents and projects, and renders assigned speech with
   text/prompting-question/note/title server-side (`?q=`), sorts
   (persisted `settings.bookmarkSort` + direction flipper) and toggles
   scope between every conversation and the one on stage
-  (`settings.bookmarkScope`). A row click deep-links:
+  (`settings.bookmarkScope`). A header pin toggle picks the drawer's
+  home (`settings.bookmarksPinned`, persisted; desktop-only — below
+  `sm` it overlays either way): unpinned (the default) it floats as an
+  overlay above the docked columns (`ui.bookmarksFloatOpen`, mounted
+  outside the `ui.drawer` chain so other drawers open beneath it) and
+  a successful jump auto-hides it; pinned it docks inline pushing the
+  stage and stays open on jump. A row click deep-links:
   `GET /bookmarks/{id}/target` resolves `{ref, event_id}`, the
   conversation switches when needed, the journal pages back until the
   event is loaded (`secretaryFrames.ensureEvent`), and

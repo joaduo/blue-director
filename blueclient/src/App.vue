@@ -123,18 +123,28 @@ function openConversations() {
   ui.toggleDrawer('conversations')
 }
 
+/** The bookmarks rail pick — pinned docks through `ui.drawer` like
+ * every other drawer; unpinned toggles the floating overlay, which
+ * coexists with the docked column instead of replacing it. */
+function toggleBookmarks() {
+  if (settings.bookmarksPinned) ui.toggleDrawer('bookmarks')
+  else ui.bookmarksFloatOpen = !ui.bookmarksFloatOpen
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   // Columns close right-to-left: the plan render column, the plan
-  // detail, then the drawer that spawned it, then the agent chat —
-  // drawer mode just hides the column, stage mode returns to the
-  // secretary stage.
+  // detail, the drawer that spawned it, the floating bookmarks
+  // panel, then the agent chat — drawer mode just hides the column,
+  // stage mode returns to the secretary stage.
   if (plans.preview && plans.renderOpen) {
     plans.renderOpen = false
   } else if (plans.preview) {
     plans.preview = null
   } else if (ui.drawer) {
     ui.drawer = null
+  } else if (ui.bookmarksFloatOpen) {
+    ui.bookmarksFloatOpen = false
   } else if (agentChats.activeRef) {
     agentChats.activateSecretary()
   }
@@ -150,6 +160,21 @@ watch(
       void plans.refresh()
     } else {
       plans.preview = null
+    }
+  }
+)
+
+// Flipping the bookmarks pin migrates an open drawer between its two
+// homes — the docked `ui.drawer` column and the floating overlay.
+watch(
+  () => settings.bookmarksPinned,
+  (pinned) => {
+    if (pinned && ui.bookmarksFloatOpen) {
+      ui.bookmarksFloatOpen = false
+      ui.drawer = 'bookmarks'
+    } else if (!pinned && ui.drawer === 'bookmarks') {
+      ui.drawer = null
+      ui.bookmarksFloatOpen = true
     }
   }
 )
@@ -207,8 +232,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       </IconButton>
       <IconButton
         tip="Bookmarks — saved messages across conversations; click one to jump to it"
-        :active="ui.drawer === 'bookmarks'"
-        @click="ui.toggleDrawer('bookmarks')"
+        :active="ui.drawer === 'bookmarks' || ui.bookmarksFloatOpen"
+        @click="toggleBookmarks"
       >
         <Bookmark class="h-4 w-4" />
       </IconButton>
@@ -307,6 +332,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       <SettingsDrawer
         v-else-if="ui.drawer === 'settings'"
         @close="ui.drawer = null"
+      />
+      <!-- Floating (unpinned) bookmarks: an overlay above the docked
+           columns, independent of `ui.drawer` — it stays up while
+           other drawers open beneath it. Pinned mode renders in the
+           chain above instead. -->
+      <BookmarksDrawer
+        v-if="ui.bookmarksFloatOpen"
+        floating
+        @close="ui.bookmarksFloatOpen = false"
       />
       <PlanDetailDrawer
         v-if="plans.preview"
