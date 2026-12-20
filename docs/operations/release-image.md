@@ -12,6 +12,17 @@
 
 ## Quickstart
 
+Two commands — `docker/release/install.sh` creates the host bind-mount
+dirs, pulls (if needed) and boots the container:
+
+```sh
+bash install.sh ghcr.io/<owner>/blue-director:<tag>   # copy of docker/release/install.sh
+docker exec -it blue-director blue-setup            # interactive checklist (see below)
+# open http://localhost:8080/ and log in with the admin user you created
+```
+
+Or run it by hand — same mounts, one line each:
+
 ```sh
 mkdir -p ~/.local/share/blue-director/{home,git,homes} \
          ~/.config/blue-director/{ssh,etc-blue,tailscale}
@@ -31,8 +42,11 @@ docker run -d --name blue-director --init \
   ghcr.io/<owner>/blue-director:latest
 
 docker exec -it blue-director blue-setup   # first-run setup (see below)
-# open http://localhost:8080/ and log in with the admin user you created
 ```
+
+`install.sh` env overrides: `NAME`, `PUBLISH` (default `8080:5177`),
+`GIT_PUBLISH` (e.g. `2222:8011`), `VOLUME`, `BLUE_ENV`,
+`BLUE_RELEASE_STATE_DIR`, `BLUE_RELEASE_CONFIG_DIR`.
 
 All durable user state lives on those **host bind mounts** — deleting
 the image or the container loses nothing (see *Ports and volumes*).
@@ -61,32 +75,48 @@ docker/release/stack.sh down | clean | shell
 | Port Keeper | file-mode daemon on :3000 (internal only — never publish); `registry.yaml` is the vault on `/data`. Its project venv is baked at image build and the launcher waits for `/healthz` before minting identities — a fresh-volume first boot comes up with working auth, no manual steps |
 | gitserver | in-container sshd + `git-serve` on :8011 (the shared store's own `docker/gitserver` policy/verbs); bare repos at `/data/git` |
 | agent CLIs | `devin` (pinned manifest-verified bundle), `claude` (npm), ACP agents `devin-acp`/`claude-acp`/`echo-acp` in the repo venv |
-| tailscale | `tailscaled` in **userspace-networking** mode — no `/dev/net/tun`, no `NET_ADMIN`; `tailscale serve` publishes the stack on the tailnet |
+| tailscale | `tailscaled` in **userspace-networking** mode — no `/dev/net/tun`, no `NET_ADMIN`; **opt-in** — only joins the tailnet when picked in `blue-setup`, then `tailscale serve` publishes the stack |
 | Groq STT | not a service — `GROQ_API_KEY` in the vault; `stt.model: groq` makes uploaded-take transcription cloud-only. TTS is client-side. The legacy voice server is excluded |
 
 ## First-run setup (`blue-setup`)
 
-`docker exec -it blue-director blue-setup` — interactive, idempotent,
-`--dry-run` prints actions without writing, `--only admin,devin,...`
-runs a subset. Every token lands in the **same** Port Keeper vault the
-`/secrets` endpoints and the Credentials UI use — one secrets path:
+`docker exec -it blue-director blue-setup` — interactive, idempotent.
+On a TTY it opens a **checklist**: pick the steps to run by number or
+name (`1,2,3`, `all`, `none`; blank keeps just the admin login). Agent
+auth is opt-in one CLI at a time, Tailscale is opt-in — nothing runs
+that you didn't select. `--dry-run` prints actions without writing,
+`--only admin,devin,...` runs a subset non-interactively (a closed
+stdin also runs every step, preserving the legacy pipe behaviour).
+Every token lands in the **same** Port Keeper vault the `/secrets`
+endpoints and the Credentials UI use — one secrets path:
 
 - **admin** — creates the human web-login (`port-keeper client hash|set`).
-- **devin** — `DEVIN_API_KEY` → `blue-director/<env>/blue-agent` (the
-  ACP backend reads it from the vault; `devin auth login` state is
-  deliberately not used by spawned sessions).
-- **claude** — runs `claude setup-token` (the supported headless path)
-  or accepts a pasted token → `CLAUDE_CODE_OAUTH_TOKEN` /
+- **devin** *(agent)* — guided `devin auth login
+  --force-manual-token-flow` (prints an auth URL; authorize in any
+  browser, paste the code back), then harvests
+  `~/.local/share/devin/credentials.toml` → `DEVIN_API_KEY` on
+  `blue-director/<env>/blue-agent`. Paste-token stays as fallback. The
+  ACP backend reads the key from the vault; the CLI's own credentials
+  file is container-local and deliberately unused by spawned sessions.
+- **claude** *(agent)* — guided `claude setup-token` (the supported
+  headless path) or a pasted token → `CLAUDE_CODE_OAUTH_TOKEN` /
   `ANTHROPIC_API_KEY` on the same role.
 - **groq** — `GROQ_API_KEY` → `blue-director/<env>/blue-director`.
 - **github** — `GITHUB_TOKEN` → `blue-director` (project_create);
   `GH_TOKEN` → `blue-agent-secretary` (secretary pushes only).
-- **tailscale** — `tailscale up` (prints the auth URL to open), then
-  publishes the stack with `tailscale serve` on the chosen https port
-  (`/` client, `/agent` director) — persisted in the lane file so
-  restarts re-publish.
-- **agent** — switches `agent.secretary.agent` (`echo` → `devin`/`claude`);
-  hot-reloaded for new conversations.
+- **tailscale** *(optional)* — `tailscale up` (prints the auth URL to
+  open), then publishes the stack with `tailscale serve` on the chosen
+  https port (`/` client, `/agent` director) — persisted in the lane
+  file so restarts re-publish. Userspace networking means **no**
+  `/dev/net/tun` device or `NET_ADMIN` cap is needed on `docker run`
+  (only a kernel-tun deployment would need `--device /dev/net/tun`).
+- **agent** — switches `agent.secretary.agent` (`echo` → a configured
+  agent); hot-reloaded for new conversations.
+
+The agent list is a small registry in `docker/release/setup.sh` — one
+`key|bin|label` entry plus a `step_<key>()` that runs the vendor's own
+auth flow and `vault_write`s the result; adding an ACP-compatible CLI
+(OpenAI Codex etc.) is a single entry and shows up in the menu.
 
 No secrets in image layers, env vars or compose files — the vault file
 is `/data/config/port-keeper/registry.yaml`.

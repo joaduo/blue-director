@@ -6,10 +6,15 @@
 # secrets path for the whole system. Idempotent: re-running refreshes
 # only what you re-enter; blank answers keep the current value.
 #
-#   blue-setup                 full interactive flow
+#   blue-setup                 interactive checklist menu
 #   blue-setup --dry-run       print every action, write nothing
 #   blue-setup --only STEPS    comma list: admin,devin,claude,groq,
 #                              github,tailscale,agent
+#
+# With a TTY and no --only, blue-setup opens a checklist — pick the
+# steps to run (agent auth is opt-in, one CLI at a time; Tailscale is
+# opt-in). A closed stdin keeps the legacy run-everything behaviour so
+# pipes, smoke tests and --dry-run stay safe.
 #
 # Vault slots (file-mode keeper — writes go straight to registry.yaml;
 # the :3000 daemon hot-reloads it):
@@ -37,11 +42,25 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --only)    ONLY="${2:?--only needs a step list}"; shift ;;
-    -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option '$1'" >&2; exit 1 ;;
   esac
   shift
 done
+
+# ---------------------------------------------------------------------
+# Agent registry — each ACP-compatible agent CLI is one "key|bin|label"
+# entry plus a step_<key>() function that runs the vendor's own auth
+# flow and vault_writes the resulting token(s) onto the blue-agent
+# role. To add an agent (e.g. a future Codex CLI): append an entry,
+# write its step, and it shows up in the menu automatically.
+AGENTS=(
+  "devin|devin|Devin CLI (devin auth login --force-manual-token-flow)"
+  "claude|claude|Claude Code (claude setup-token)"
+)
+MENU_KEYS=(admin)
+for _a in "${AGENTS[@]}"; do MENU_KEYS+=("${_a%%|*}"); done
+MENU_KEYS+=(groq github tailscale agent)
 
 want() { [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]; }
 say()  { echo ">> $*"; }
@@ -72,6 +91,75 @@ prompt_secret() {
 
 is_set() { port-keeper secret get "$GROUP/$ENV_NAME/$1" "$2" >/dev/null 2>&1; }
 
+menu_label() {
+  case "$1" in
+    admin)     echo "admin web login (port-keeper client)" ;;
+    groq)      echo "Groq STT key (GROQ_API_KEY)" ;;
+    github)    echo "GitHub push tokens (GITHUB_TOKEN / GH_TOKEN)" ;;
+    tailscale) echo "Tailscale — join tailnet + publish stack (optional)" ;;
+    agent)     echo "secretary agent switch (agent.secretary.agent)" ;;
+    *)
+      local a k b l
+      for a in "${AGENTS[@]}"; do
+        IFS='|' read -r k b l <<< "$a"
+        if [ "$k" = "$1" ]; then
+          if command -v "$b" >/dev/null 2>&1; then
+            echo "agent: $l"
+          else
+            echo "agent: $l — $b not installed (token paste only)"
+          fi
+          return 0
+        fi
+      done
+      echo "$1" ;;
+  esac
+}
+
+# menu_pick — interactive checklist over MENU_KEYS. A TTY with a blank
+# answer keeps the minimum (admin only); a closed stdin keeps the
+# legacy run-everything behaviour so pipes and --dry-run stay safe.
+menu_pick() {
+  local i key
+  echo "== setup checklist ==" >&2
+  for i in "${!MENU_KEYS[@]}"; do
+    printf "  %d) %s\n" "$((i + 1))" "$(menu_label "${MENU_KEYS[$i]}")" >&2
+  done
+  local sel=""
+  read -rp "select steps (csv numbers or names, all, none) [1]: " sel || true
+  if [ ! -t 0 ] && [ -z "$sel" ]; then
+    ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")"
+    return 0
+  fi
+  sel="${sel:-1}"
+  local norm
+  norm="$(printf '%s' "$sel" | tr 'A-Z ' 'a-z,')"
+  case "$norm" in
+    all|a)
+      ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")" ;;
+    none|n)
+      ONLY="none" ;;
+    *)
+      ONLY=""
+      local -a parts
+      IFS=',' read -ra parts <<< "$norm"
+      local p ok
+      for p in "${parts[@]}"; do
+        [ -n "$p" ] || continue
+        if [[ "$p" =~ ^[0-9]+$ ]]; then
+          if [ "$p" -lt 1 ] || [ "$p" -gt "${#MENU_KEYS[@]}" ]; then
+            echo "bad selection '$p'" >&2; exit 1
+          fi
+          p="${MENU_KEYS[$((p - 1))]}"
+        fi
+        ok=0
+        for key in "${MENU_KEYS[@]}"; do [ "$p" = "$key" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "unknown step '$p'" >&2; exit 1; }
+        ONLY="${ONLY:+$ONLY,}$p"
+      done
+      [ -n "$ONLY" ] || { echo "nothing selected" >&2; exit 1; } ;;
+  esac
+}
+
 # ---------------------------------------------------------------------
 step_admin() {
   say "admin — web-login user (verified by the keeper's /clients/verify)"
@@ -89,12 +177,46 @@ step_admin() {
   note "user '$user' enrolled — log in to the web client with it"
 }
 
+# devin_harvest_key — pull the API token `devin auth login` stored in
+# credentials.toml (the `windsurf_api_key` entry; same minimal TOML scan
+# devin-acp uses). Prints the token on stdout, empty on failure.
+devin_harvest_key() {
+  local f="${DEVIN_CREDENTIALS:-$HOME/.local/share/devin/credentials.toml}"
+  [ -f "$f" ] || return 0
+  sed -n 's/^[[:space:]]*windsurf_api_key[[:space:]]*=[[:space:]]*//p' "$f" \
+    | head -1 | tr -d "\"' \t"
+}
+
 step_devin() {
-  say "devin — DEVIN_API_KEY (Devin API key / service token)"
-  note "the devin CLI is installed at /usr/local/bin/devin; the ACP"
-  note "backend reads DEVIN_API_KEY from the vault (devin auth login"
-  note "state is intentionally not used by spawned sessions)"
+  say "devin — 'devin auth login --force-manual-token-flow' or DEVIN_API_KEY"
+  note "the headless login prints an auth URL — authorize it in any"
+  note "browser and paste the code back; the stored token is then"
+  note "harvested into the vault. The ACP backend reads DEVIN_API_KEY"
+  note "from the vault (the CLI's own credentials file is container-"
+  note "local and not used by spawned sessions)."
   is_set blue-agent DEVIN_API_KEY && note "currently set — blank keeps it"
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: devin auth login --force-manual-token-flow"
+    say "dry-run: harvest $HOME/.local/share/devin/credentials.toml → DEVIN_API_KEY"
+  elif [ -t 0 ] && command -v devin >/dev/null 2>&1; then
+    local yn=""
+    read -rp "   run guided 'devin auth login' now? [y/N]: " yn || true
+    case "$yn" in
+      y|Y)
+        if devin auth login --force-manual-token-flow; then
+          local harvested=""
+          harvested="$(devin_harvest_key)"
+          if [ -n "$harvested" ]; then
+            printf '%s' "$harvested" | vault_write blue-agent DEVIN_API_KEY
+            note "login token harvested → vault DEVIN_API_KEY"
+            return 0
+          fi
+          note "no token in credentials.toml — paste one below"
+        else
+          note "devin auth login failed — paste a token below instead"
+        fi ;;
+    esac
+  fi
   local k=""
   prompt_secret k "   DEVIN_API_KEY"
   [ -n "$k" ] || { note "skipped"; return 0; }
@@ -103,7 +225,10 @@ step_devin() {
 
 step_claude() {
   say "claude — 'claude setup-token' (supported headless auth) or ANTHROPIC_API_KEY"
-  if [ -t 0 ] && command -v claude >/dev/null 2>&1; then
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: claude setup-token"
+  elif [ -t 0 ] && command -v claude >/dev/null 2>&1; then
+    local yn=""
     read -rp "   run 'claude setup-token' now? [y/N]: " yn || true
     case "$yn" in
       y|Y)
@@ -151,6 +276,9 @@ step_github() {
 
 step_tailscale() {
   say "tailscale — join the tailnet + publish the stack via Tailscale Serve"
+  note "optional — only needed to reach Blue Director from outside this"
+  note "machine. tailscaled runs in userspace-networking mode, so no"
+  note "/dev/net/tun device or NET_ADMIN cap is required on docker run."
   if ! command -v tailscale >/dev/null 2>&1; then
     note "tailscale not installed in this image — skipped"; return 0
   fi
@@ -189,13 +317,19 @@ step_tailscale() {
 
 step_agent() {
   say "agent — which backend drives the secretary's own sessions"
-  local cfg="$CONF/$ENV_NAME.agent_config.yaml" cur="" pick=""
+  local cfg="$CONF/$ENV_NAME.agent_config.yaml" cur="" pick="" opts="echo" a k
+  for a in "${AGENTS[@]}"; do k="${a%%|*}"; opts="$opts | $k"; done
   cur="$(grep -m1 -A6 '^  secretary:' "$cfg" | grep -m1 'agent:' || true)"
-  note "current: ${cur:-unknown} (echo | devin | claude)"
+  note "current: ${cur:-unknown} ($opts)"
   read -rp "   secretary agent [keep]: " pick || true
   case "$pick" in
-    devin|claude|echo) ;;
-    *) note "kept"; return 0 ;;
+    echo) ;;
+    "")
+      note "kept"; return 0 ;;
+    *)
+      local ok=0
+      for a in "${AGENTS[@]}"; do [ "$pick" = "${a%%|*}" ] && ok=1; done
+      [ "$ok" = 1 ] || { note "kept"; return 0; } ;;
   esac
   if [ "$DRY" = 1 ]; then
     say "dry-run: set agent.secretary.agent=$pick in $cfg"
@@ -223,12 +357,10 @@ PY
 # ---------------------------------------------------------------------
 echo "blue-setup — env '$ENV_NAME' (vault: /root/.config/port-keeper/registry.yaml)"
 [ "$DRY" = 1 ] && echo "== dry run: nothing will be written =="
-want admin     && step_admin
-want devin     && step_devin
-want claude    && step_claude
-want groq      && step_groq
-want github    && step_github
-want tailscale && step_tailscale
-want agent     && step_agent
+[ -n "$ONLY" ] || menu_pick
+[ "$ONLY" = "none" ] && { echo ">> nothing selected — done"; exit 0; }
+for key in "${MENU_KEYS[@]}"; do
+  want "$key" && "step_$key"
+done
 echo ">> done — changes to secrets take effect on the next request; the"
 echo "   secretary agent switch is hot-reloaded for new conversations"
