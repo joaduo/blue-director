@@ -23,7 +23,7 @@ the same keeper port the director publishes, dockerized or
 host-mode) and access token — then renders
 the compose project. Everything the container needs is injected via
 the project ``.env`` (never committed, never baked into the image).
-run_blue_director calls it on launch for docker envs whose config
+blauncher calls it on launch for docker envs whose config
 exists, so a manual ``down`` self-heals on the next bring-up; a
 bare-metal env runs the client as a host window instead (the
 ``sms`` service key).

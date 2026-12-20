@@ -1,5 +1,5 @@
 /** Live-env target resolution — the system under test is an env that
- * is already running (bdirector / run_blue_director.sh), so ports are
+ * is already running (bdocker / blauncher), so ports are
  * READ with `pkeeper get`, never registered. `E2E_ENV` picks the env
  * (default dev); `E2E_AUTH_FILE` relocates the e2e client credential. */
 import { execSync } from 'node:child_process'

@@ -206,10 +206,10 @@ def is_bsec(call, *args):
     return call[0].endswith("scripts/bsec") and call[1:1 + len(args)] == list(args)
 
 
-def is_legacy(call, op=None):
-    """A host-delegation call — blauncher now, run_blue_director.sh on
-    checkouts that predate the port (paths.host_launcher's fallback)."""
-    return call[0].endswith(("blauncher", "run_blue_director.sh")) \
+def is_launcher(call, op=None):
+    """A host-delegation call — blauncher is the only host window
+    engine (paths.host_launcher)."""
+    return call[0].endswith("blauncher") \
         and (op is None or op in call)
 
 
@@ -484,7 +484,7 @@ class TestHostEnv(TmpHome):
     def test_up_invokes_launcher_with_real_config(self):
         runner, rc = self.run_host()
         self.assertEqual(rc, 0)
-        [call] = [c for c in runner.calls if is_legacy(c)]
+        [call] = [c for c in runner.calls if is_launcher(c)]
         self.assertTrue(call[0].endswith("blauncher"))
         self.assertIn("--multi-user", call)
         self.assertIn("-e", call)
@@ -500,19 +500,19 @@ class TestHostEnv(TmpHome):
 
     def test_single_user_lane_flag(self):
         runner, rc = self.run_host(self.o(single_user=True))
-        [call] = [c for c in runner.calls if is_legacy(c)]
+        [call] = [c for c in runner.calls if is_launcher(c)]
         self.assertIn("--single-user", call)
         self.assertNotIn("--multi-user", call)
 
     def test_down_status_kill_delegation(self):
         runner, _ = self.run_host(self.o(action="down"), read_only=True)
-        [call] = [c for c in runner.calls if is_legacy(c)]
+        [call] = [c for c in runner.calls if is_launcher(c)]
         self.assertEqual(call[-2:], ["-k", "env"])
         runner, _ = self.run_host(self.o(action="status"), read_only=True)
-        [call] = [c for c in runner.calls if is_legacy(c)]
+        [call] = [c for c in runner.calls if is_launcher(c)]
         self.assertEqual(call[-1], "-S")
         runner, _ = self.run_host(self.o(kill=["vo"]), read_only=True)
-        [call] = [c for c in runner.calls if is_legacy(c)]
+        [call] = [c for c in runner.calls if is_launcher(c)]
         self.assertEqual(call[-2:], ["-k", "vo"])
 
     def test_host_multi_missing_account_fails_the_gate(self):
@@ -703,7 +703,7 @@ class TestLifecycle(TmpHome):
         self.assertEqual(up[up.index("--home") + 1], str(self.home / "sec-home"))
         self.assertIn("--echo", up)
         self.assertFalse(any(is_bsec(c, "gitserver", "up") for c in calls), "running gitserver reused")
-        leg = [i for i, c in enumerate(calls) if is_legacy(c, "-s")]
+        leg = [i for i, c in enumerate(calls) if is_launcher(c, "-s")]
         self.assertEqual(len(leg), 1)
         self.assertLess(ups[0], leg[0], "docker env before host windows")
         lc = calls[leg[0]]
@@ -760,7 +760,7 @@ class TestLifecycle(TmpHome):
         self.assertNotIn("voice", stack.default_keys())
         with redirect_stdout(io.StringIO()):
             self.assertEqual(stack.start(["voice"]), 0)
-        leg = [c for c in mutating(runner) if is_legacy(c, "-s")]
+        leg = [c for c in mutating(runner) if is_launcher(c, "-s")]
         self.assertEqual(len(leg), 1)
         self.assertEqual(leg[0][-2:], ["-s", "vo"])
         self.assertIn("vo=8020", leg[0][leg[0].index("-p") + 1])
@@ -772,7 +772,7 @@ class TestLifecycle(TmpHome):
         with mock.patch.object(lifecycle.platform, "system", return_value="Darwin"), \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(stack.up(), 0)
-        leg = [c for c in mutating(runner) if is_legacy(c, "-s")]
+        leg = [c for c in mutating(runner) if is_launcher(c, "-s")]
         self.assertEqual([c[-1] for c in leg], ["vo,web"], "STT reused, not started")
 
     def test_stt_reuse_only_skips_voice(self):
@@ -784,7 +784,7 @@ class TestLifecycle(TmpHome):
         with mock.patch.object(lifecycle.platform, "system", return_value="Darwin"), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(stack.up(), 0)
-        leg = [c for c in mutating(runner) if is_legacy(c, "-s")]
+        leg = [c for c in mutating(runner) if is_launcher(c, "-s")]
         self.assertEqual([c[-1] for c in leg], ["web"])
 
     def test_preflight_blocks_host_runtime_config(self):
@@ -804,7 +804,7 @@ class TestLifecycle(TmpHome):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(stack.stop(keys, groups), 0)
         calls = mutating(runner)
-        self.assertTrue(any(is_legacy(c) and c[-2:] == ["-k", "env"] for c in calls))
+        self.assertTrue(any(is_launcher(c) and c[-2:] == ["-k", "env"] for c in calls))
         self.assertTrue(any(is_bsec(c, "docker", "down", "--env", "dev") for c in calls))
         self.assertFalse(any(is_bsec(c, "gitserver") for c in calls), "shared infra untouched")
 
@@ -925,7 +925,7 @@ class TestLifecycle(TmpHome):
         calls = mutating(runner)
         self.assertTrue(any(is_bsec(c, "docker", "build", "--secretary") for c in calls))
         self.assertTrue(any(is_bsec(c, "docker", "up") and "--build" in c for c in calls))
-        self.assertTrue(any(is_legacy(c) and c[-2:] == ["-b", "web"] for c in calls))
+        self.assertTrue(any(is_launcher(c) and c[-2:] == ["-b", "web"] for c in calls))
 
     def test_port_fight_detected(self):
         runner = docker_runner(states={"blue-gitserver": "running"})
@@ -1184,7 +1184,7 @@ class TestTailscale(TmpHome):
                 mock.patch.dict(os.environ, {"TAILNET_NAME": "x.ts.net"}), \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(stack.up(), 0)
-        leg = next(c for c in mutating(runner) if is_legacy(c, "-s"))
+        leg = next(c for c in mutating(runner) if is_launcher(c, "-s"))
         self.assertEqual(leg[leg.index("--ts-port") + 1], "8443")
         self.assertEqual(leg[-2:], ["-s", "web,tail"])
         env = runner.envs[runner.calls.index(leg)]
@@ -1199,7 +1199,7 @@ class TestTailscale(TmpHome):
         keys, groups = services.expand(["env"])
         with redirect_stdout(io.StringIO()):
             self.assertEqual(stack.stop(keys, groups), 0)
-        leg = next(c for c in mutating(runner) if is_legacy(c, "-k"))
+        leg = next(c for c in mutating(runner) if is_launcher(c, "-k"))
         self.assertEqual(leg[leg.index("--ts-port") + 1], "9999",
                          "unpublish on the recorded port, not the resolved default")
         self.assertEqual(leg[-2:], ["-k", "env"])
@@ -1274,7 +1274,7 @@ class TestCoexistence(TmpHome):
                 redirect_stdout(out):
             self.assertEqual(stack.up(), 0)
         calls = mutating(runner)
-        self.assertFalse(any(is_legacy(c) and ("pk" in c[-1].split(",") or "stt" in c[-1].split(","))
+        self.assertFalse(any(is_launcher(c) and ("pk" in c[-1].split(",") or "stt" in c[-1].split(","))
                              for c in calls))
         self.assertFalse(any(is_bsec(c, "gitserver") for c in calls))
         self.assertIn("gitserver reuse", out.getvalue())
@@ -1289,7 +1289,7 @@ class TestCoexistence(TmpHome):
             stack.stop(keys, groups)
         calls = mutating(runner)
         self.assertFalse(any(is_bsec(c, "gitserver", "down") for c in calls))
-        self.assertFalse(any(is_legacy(c) and c[-1] in ("pk", "stt") for c in calls))
+        self.assertFalse(any(is_launcher(c) and c[-1] in ("pk", "stt") for c in calls))
         self.assertIn("not touched", err.getvalue())
         self.assertTrue(any(is_bsec(c, "docker", "down", "--env", "dev") for c in calls),
                         "own env still torn down")
@@ -1399,7 +1399,7 @@ class TestEphemeral(TmpHome):
         env = runner.envs[runner.calls.index(up)]
         self.assertEqual(env["PKEEPER_MASTER_KEY"], "pkm_secret")
         self.assertTrue(env["PATH"].startswith(str(self.repo / ".bdocker-env" / "bin")))
-        leg = next(c for c in runner.calls if is_legacy(c, "-s"))
+        leg = next(c for c in runner.calls if is_launcher(c, "-s"))
         self.assertIn("--stt-reuse-only", leg)
         self.assertIn("--no-seed-grants", leg)
         self.assertIn("dr=8121", leg[leg.index("-p") + 1])
@@ -1480,7 +1480,7 @@ class TestFakeExecutables(TmpHome):
                 'case "$1 $2 $3" in\n'
                 '  "inspect -f {{.State.Status}}") exit 1 ;;\n'
                 'esac\nexit 0\n')
-        for rel in ("scripts/bsec", "scripts/run_blue_director.sh",
+        for rel in ("scripts/bsec", "scripts/blauncher/blauncher",
                     "scripts/setup/create_secretary_home_repo.sh", "bin/docker"):
             p = repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -1507,7 +1507,7 @@ class TestFakeExecutables(TmpHome):
         self.assertIn("bsec gitserver up", lines)
         self.assertTrue(any(l.startswith("bsec docker up --env dev --home") and l.endswith("--echo")
                             for l in lines), lines)
-        self.assertTrue(any(l.startswith("run_blue_director.sh -e dev") and l.endswith("-s web")
+        self.assertTrue(any(l.startswith("blauncher -e dev") and l.endswith("-s web")
                             for l in lines), lines)
         self.assertTrue(any(l.startswith("create_secretary_home_repo.sh") for l in lines))
 

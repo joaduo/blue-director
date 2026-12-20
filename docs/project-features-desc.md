@@ -29,8 +29,7 @@ and chained per project.
 ```
 
 Port Keeper owns every port, service identity and credential; the stack
-launcher (`bdirector`/`scripts/blauncher` — the frozen
-`run_blue_director.sh` is the fallback — or `bdocker` for the
+launcher (`bdirector`/`scripts/blauncher` — or `bdocker` for the
 Docker-first path) wires one `screen`/daemon session per env
 (`dev`, `beta`, ephemeral `dev-*`, resettable `dev_e2e`).
 

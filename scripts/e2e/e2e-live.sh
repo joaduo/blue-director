@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live-env E2E (Playwright) — runs against an ALREADY-RUNNING env
-# (bdirector -<env> / run_blue_director.sh): real web client, real
+# (`bdocker -e <env>`): real web client, real
 # director, real auth gate, real sidecars. Nothing is spawned or
 # wiped; the suite is read-only-ish — its one write is a normal user
 # prompt into the current conversation.

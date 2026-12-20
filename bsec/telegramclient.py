@@ -20,7 +20,7 @@ token — then renders the compose project. Everything the container
 needs is injected via the project ``.env`` (never committed, never
 baked into the image). With no bot token resolvable it seeds the
 config, warns and skips — the env keeps it off until the secret
-exists. run_blue_director/bdocker call it on launch for docker envs,
+exists. blauncher/bdocker call it on launch for docker envs,
 so a manual ``down`` self-heals on the next env bring-up.
 """
 from __future__ import annotations

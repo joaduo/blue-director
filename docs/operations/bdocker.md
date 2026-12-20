@@ -270,7 +270,7 @@ never carry secrets. Full reference:
   removes them (on the port recorded at the last up) even when there is
   no host process to kill.
 - **`-s` / `-r` / `-k` / `-b` / `-S [LIST]`:** same flag shape as
-  `scripts/blauncher` (and the frozen `run_blue_director.sh` it ports).
+  `scripts/blauncher` (the host window engine `bdocker` delegates to).
   - `-k env` stops the whole env.
   - `-k all` also stops shared infrastructure, but only what this user
     owns.

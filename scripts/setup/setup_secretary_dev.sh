@@ -91,7 +91,7 @@ if [ ! -f "$CONFIG_DIR/local.env" ]; then
   umask 077
   cat > "$CONFIG_DIR/local.env" <<'EOF'
 # Secrets for the blue-director stacks run by this user (sourced with
-# set -a by run_blue_director.sh). Fill in, keep chmod 600.
+# set -a by blauncher). Fill in, keep chmod 600.
 GROQ_API_KEY=
 EOF
   echo ">> created $CONFIG_DIR/local.env — fill in GROQ_API_KEY"
@@ -99,7 +99,7 @@ fi
 chmod 600 "$CONFIG_DIR/local.env"
 
 # 6. scoped PortKeeper minter -------------------------------------------------
-# run_blue_director.sh mints per-service identities at stack boot via
+# blauncher mints per-service identities at stack boot via
 # `pkeeper identity`, which authenticates with `master_key:` from this
 # user's own port_keeper.yaml. For the dev stack that slot holds the
 # scoped minter identity blue-director/dev/launcher — minted once by

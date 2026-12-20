@@ -130,7 +130,7 @@ stage_lifecycle() {
     local agent client sidecar secagent pk probe events tries
     agent=$(port_of blue-director); client=$(port_of blue-web-client)
     sidecar=$(port_of blue-agent); secagent=$(port_of blue-agent-secretary)
-    # Port Keeper daemon port is fixed by run_blue_director.sh (PKEEPER_PORT=3000).
+    # Port Keeper daemon port is fixed by blauncher (PKEEPER_PORT=3000).
     pk=3000
     {
         wait_http "http://127.0.0.1:$agent/health"

@@ -14,7 +14,7 @@
 #      credential is the same H1, so
 #      ~/.config/blue-director/e2e-auth.json keeps working as-is.
 #   3. Seeds the service grants for dev_e2e — the same pairs
-#      run_blue_director.sh seed_grants writes for a fixed env. The
+#      blauncher's seed_grants writes for a fixed env. The
 #      launcher seeds them into the *caller's* registry, which only
 #      the daemon honours when caller == registry owner; a
 #      multi-user (host-multi) install must therefore seed them here,
@@ -54,7 +54,7 @@ else
         | "${PK[@]}" client set "$NEW_ENV/e2e" "$GROUP/$NEW_ENV/*"
 fi
 
-# 3 — service grants (idempotent; mirrors run_blue_director.sh
+# 3 — service grants (idempotent; mirrors blauncher's
 #    seed_grants pairs, sidecar identity env = the env itself).
 for pair in \
     "$GROUP/$NEW_ENV/voice-server $GROUP/$NEW_ENV/blue-director" \

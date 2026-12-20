@@ -42,7 +42,7 @@ class Service:
     health: str         # HTTP path probed on 127.0.0.1:<port>, "" = none
     optional: bool      # not part of a default `up` unless enabled
     after: tuple = ()   # keys that must be up first
-    legacy: str = ""    # run_blue_director.sh service key (host services)
+    legacy: str = ""    # blauncher service key (host services)
     container: str = "" # container-name template ({env} placeholder)
 
 

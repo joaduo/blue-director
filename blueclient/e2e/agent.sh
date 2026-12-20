@@ -34,7 +34,7 @@ YAML
 
 # HOME redirects ~/.config/blue-director into the throwaway home —
 # no user config leaks in, no test state leaks out. BLUE_REPO_*
-# mirrors the launcher's version stamp (run_blue_director.sh): frozen,
+# mirrors the launcher's version stamp (blauncher): frozen,
 # deterministic, and immune to git safe.directory refusals under the
 # redirected HOME.
 export HOME="$E2E_HOME"

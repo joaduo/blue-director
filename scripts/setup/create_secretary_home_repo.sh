@@ -10,7 +10,7 @@
 # YAML configs are caller-side — seed them once per unix user with
 # `bsec init [--env dev|beta]` (~/.config/blue-director/), and drop
 # API keys in ~/.config/blue-director/local.env. Launch with
-# run_blue_director.sh --home DIR (or bdirector's HOME_DIR /
+# scripts/blauncher/blauncher --home DIR (or bdirector's HOME_DIR /
 # Port Keeper home_dir key).
 
 set -euo pipefail
@@ -33,4 +33,4 @@ fi
 echo "home ready: $DEST"
 echo "  next: bsec init [--env dev|beta]  # ~/.config/blue-director/ yamls"
 echo "        add ~/.config/blue-director/local.env (GROQ_API_KEY, ...)"
-echo "  launch: scripts/run_blue_director.sh --home $DEST"
+echo "  launch: scripts/blauncher/blauncher --home $DEST"

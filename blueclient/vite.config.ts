@@ -8,7 +8,7 @@ declare const Buffer: {
   from(s: string): { toString(enc: string): string }
 }
 
-// Per-environment proxy targets (run_blue_director.sh / bbutton export
+// Per-environment proxy targets (blauncher / bbutton export
 // these per screen window); defaults match config.yaml / agent_config.yaml.
 const voicePort = process.env.BLUEBUTTON_VOICE_PORT ?? '8765'
 const agentPort = process.env.BLUEBUTTON_AGENT_PORT ?? '8766'

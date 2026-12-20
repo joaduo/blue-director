@@ -37,9 +37,8 @@ docker-single; any `runtime: docker` → docker-multi; isolated accounts
 engine `bdocker` delegates to — the whole env for host modes (with the
 real `agent_config.yaml`), the host-window subset for docker-multi —
 not a user-facing command. `bdirector` is a compat alias that forwards
-its legacy spellings to `bdocker`. The frozen
-`scripts/run_blue_director.sh` stays as the fallback on checkouts
-without `blauncher`.
+its legacy spellings to `bdocker`. `blauncher` is the only host
+launcher — the frozen bash `run_blue_director.sh` it ported is retired.
 
 ## Per-mode invariants
 
@@ -87,7 +86,7 @@ without `blauncher`.
 
 | Mode | Verification lanes |
 |---|---|
-| `host-single` | `tests/test_linux_install.py` (init/export validation, disposable homes); `tests/test_run_blue_director.py` (launcher parity incl. `--single-user`); Playwright e2e `scripts/e2e/e2e.sh` (real director + echo secagent, throwaway home, current uid); `bdev` ephemeral envs boot host-single; `scripts/e2e/test_install_docker.sh` (real installer, disposable Ubuntu container). |
+| `host-single` | `tests/test_linux_install.py` (init/export validation, disposable homes); `tests/test_blauncher.py` (launcher unit suite incl. `--single-user` + docker-plumbing mapping); Playwright e2e `scripts/e2e/e2e.sh` (real director + echo secagent, throwaway home, current uid); `bdev` ephemeral envs boot host-single; `scripts/e2e/test_install_docker.sh` (real installer, disposable Ubuntu container). |
 | `host-multi` | `tests/test_users_isolation.py`, `test_users_safe_directory.py`, `test_users_node.py` (mocked sudo/dscl — provisioning, sudoers pinning, isolation audit); `blue-agent/tests/test_agent_users.py` (broker agent-user mode); **docker-single `--multi`** — `e2e-docker-single.sh up --multi && smoke-multi` runs the real `bsec user add` + sudoers + per-uid spawn path in the fat container and asserts the session uid; the `beta` stack is the live exercise. |
 | `docker-multi` | `tests/test_bdocker.py` (bdocker lifecycle, non-owner coexistence); `tests/test_docker_runtime.py`, `test_secagent_docker.py`, `test_gitserver.py`, `test_docker_network.py`, `test_isolated_compose_docker.py`, `test_repo_manager.py`; opt-in `BLUE_GUARD_DOCKER_TEST=1` real-container test; the `dev_e2e` env + `scripts/e2e/e2e-live.sh dev_e2e` (resettable dockerized env — `docs/operations/dev-as-secretary.md`). |
 | `docker-single` | `tests/test_bdocker.py::TestDockerSingle` (config schema + dispatch, RecordingRunner); `docker/docker-single/stack.sh` — `up` provisions a fat ubuntu:24.04 container + boots the env inside it (`smoke` gate: director `/health`, published web client, one echo turn, gitserver-lane ssh banner); `up --multi` + `smoke-multi` add the host-multi lane (real `bsec user add` accounts, per-uid echo spawn). Driven by `bdocker -e <env>` on `env_mode: docker-single` envs or by the `e2e-docker-single.sh` `leg` lane. Requires a host-side docker daemon; no DinD inside. |

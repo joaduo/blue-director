@@ -1,6 +1,6 @@
 """Running-checkout identity — which code the process actually runs.
 
-The launcher (scripts/run_blue_director.sh) freezes BLUE_REPO_* into
+The launcher (scripts/blauncher) freezes BLUE_REPO_* into
 each service window at boot; servers expose it via GET /version. A
 hand-started server falls back to asking git about the repo that
 ships this package.

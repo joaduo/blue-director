@@ -15,7 +15,7 @@
 #
 # Interop: the dev session is named 'blue-agent' and its port is
 # recorded in ~/.cache/blue-director/screen-sessions/blue-agent — the same file
-# run_blue_director.sh reads, so `bbutton` reuses a bagent-started
+# blauncher reads, so `bbutton` reuses a bagent-started
 # sidecar (and vice versa) as long as the port matches.
 set -euo pipefail
 
@@ -47,7 +47,7 @@ STATUS=0
 SHARED_PORTS_DIR="$HOME/.cache/blue-director/screen-sessions"
 
 # ----------------------------------------------------------------------
-# Small helpers (mirror run_blue_director.sh conventions)
+# Small helpers (mirror blauncher conventions)
 # ----------------------------------------------------------------------
 usage() {
   cat <<EOF

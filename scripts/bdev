@@ -5,7 +5,7 @@
 #
 #   bdev up [--ttl 24h] [--home DIR] [--repo DIR] [--browser] [-- ARGS]
 #   bdev down        # stop the stack, release the env, drop its configs
-#   bdev status      # run_blue_director.sh -S for this worktree's env
+#   bdev status      # blauncher -S for this worktree's env
 #   bdev env         # env name, ports, expiry
 #
 # `up` calls the keeper's `env create blue-director`: the keeper names
@@ -18,7 +18,7 @@
 # with every identity minted through that env key:
 #
 # - The minter key rides in PKEEPER_MASTER_KEY for the launch only
-#   (run_blue_director.sh unsets it after minting) and is kept, with the
+#   (blauncher unsets it after minting) and is kept, with the
 #   env name, in <repo>/.dev-env/state (0600) so `down` can release
 #   the env. Nothing is written to ~/.config/port-keeper/.
 # - Port Keeper is reached over HTTP through the stdlib client
@@ -127,7 +127,7 @@ remove_configs() {
   rm -f "$d/$ENV.config.yaml" "$d/$ENV.agent_config.yaml"
 }
 
-# run_blue_director.sh args shared by up/down/status.
+# blauncher args shared by up/down/status.
 stack_args() {
   STACK=(
     -e "$ENV" --home "$HOME_DIR"
@@ -146,11 +146,10 @@ stack_args() {
   STACK+=(-p "$PORTS_ARG")
 }
 
-# The env lifecycle launcher — the Python port by default; the frozen
-# bash remains as a fallback.
+# The env lifecycle launcher — blauncher is the only host engine; its
+# absence is a broken checkout, not a downgrade path.
 LAUNCHER="$REPO/scripts/blauncher/blauncher"
-# LAUNCHER="$REPO/scripts/run_blue_director.sh"   # legacy bash fallback
-[[ -x $LAUNCHER ]] || LAUNCHER="$REPO/scripts/run_blue_director.sh"
+[[ -x $LAUNCHER ]] || die "launcher missing: $LAUNCHER"
 
 run_stack() {
   PATH="$STATE_DIR/bin:$PATH" "$LAUNCHER" "$@"

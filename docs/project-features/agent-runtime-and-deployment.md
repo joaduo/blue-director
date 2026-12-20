@@ -42,8 +42,7 @@ summarized in `docs/project-features/docker-runtime.md`.
   `docs/operations/bdocker.md` for the routing table. `bdirector`
   (`scripts/bdirector`) is a thin alias mapping its legacy spellings
   (`-dev`/`-beta`/`-e`, `-S/-k/-r/-s/-b`, `-ls`, `-pull`) onto `bdocker`.
-- `scripts/blauncher` (Python port of the frozen
-  `scripts/run_blue_director.sh` fallback) is the host window engine
+- `scripts/blauncher` is the host window engine
   `bdocker` delegates to — the whole env for host modes, the host-window
   subset for docker-multi. It runs
   one `screen` (or daemon-supervisor) session per env, one window per service:

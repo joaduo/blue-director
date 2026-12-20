@@ -1,6 +1,6 @@
 """blauncherlib — the Python implementation of the env lifecycle
-launcher behind scripts/blauncher/blauncher (the run_blue_director.sh
-port, split one file per concern like bdockerlib).
+launcher behind scripts/blauncher/blauncher (the host window engine,
+split one file per concern like bdockerlib).
 
     state.py     Launcher state (ports/env/dirs/flags), the subprocess
                  seam, and the ports-file/.hist/.pgid record helpers.

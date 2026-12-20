@@ -27,7 +27,7 @@ ATTACH=0
 STATUS=0
 
 # ----------------------------------------------------------------------
-# Small helpers (mirror run_blue_director.sh conventions)
+# Small helpers (mirror blauncher conventions)
 # ----------------------------------------------------------------------
 usage() {
   cat <<EOF

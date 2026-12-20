@@ -26,7 +26,7 @@ from .runner import Runner
 from .services import BY_KEY
 
 # Env-scoped keeper roles a host env owns — the same set bdirector
-# registered for run_blue_director.sh. The sidecar's ``blue-agent``
+# registered for the host launcher. The sidecar's ``blue-agent``
 # record and the shared ``stt-server`` join separately (the sidecar
 # rides the *dev* record when launches share a checkout's blue-agent).
 ENV_ROLES = ("voice-server", "blue-director", "blue-agent-secretary",
@@ -102,8 +102,7 @@ class HostStack:
         prof = self.launch_profile(env).get("folder")
         if prof:
             p = Path(prof).expanduser()
-            if ((p / "scripts" / "blauncher" / "blauncher").is_file()
-                    or (p / "scripts" / "run_blue_director.sh").is_file()):
+            if (p / "scripts" / "blauncher" / "blauncher").is_file():
                 return p
             warn(f"launch profile folder {p} is not readable — "
                  "using the local checkout")

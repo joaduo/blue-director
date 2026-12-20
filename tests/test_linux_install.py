@@ -86,13 +86,12 @@ class LinuxScriptsTest(unittest.TestCase):
             env=env, timeout=10,
         )
 
-    def test_blue_button_usage_is_literal_and_has_no_side_effects(self):
+    def test_blauncher_usage_is_literal_and_has_no_side_effects(self):
         with tempfile.TemporaryDirectory(prefix="blue launcher ") as tmp:
             root = Path(tmp)
             scripts = root / "scripts"
             scripts.mkdir()
-            launcher = scripts / "run_blue_director.sh"
-            launcher.write_text((ROOT / "scripts/run_blue_director.sh").read_text())
+            launcher = ROOT / "scripts" / "blauncher" / "blauncher"
             calls = root / "calls"
             stub = '#!/bin/sh\nprintf "%s\\n" "$0 $*" >> "$CALLS"\n'
             for name in ("bsec", "npm", "preview"):
@@ -103,14 +102,17 @@ class LinuxScriptsTest(unittest.TestCase):
             for args, rc in ((["--help"], 0), (["-h"], 0), (["--invalid"], 1),
                              (["-e", "audit", "--help"], 0)):
                 with self.subTest(args=args):
-                    result = self.run_script(launcher, *args, env=env)
+                    result = subprocess.run(
+                        [sys.executable, str(launcher), *args],
+                        check=False, capture_output=True, text=True,
+                        env=env, timeout=10)
                     self.assertEqual(result.returncode, rc, result.stderr)
                     output = result.stdout if rc == 0 else result.stderr
-                    self.assertIn("Usage: run_blue_director.sh", output)
-                    self.assertIn("`bsec gitserver down`", output)
-                    self.assertIn("`npm run dev`", output)
-                    self.assertIn(str(root / "secretary-home"), output)
+                    self.assertIn("Usage: blauncher", output)
                     if rc == 0:
+                        self.assertIn("`bsec gitserver down`", output)
+                        self.assertIn("`npm run dev`", output)
+                        self.assertIn(str(ROOT / "secretary-home"), output)
                         self.assertEqual(result.stderr, "")
                     self.assertFalse(calls.exists(), calls.read_text() if calls.exists() else "")
                     self.assertFalse((root / ".cache").exists())
@@ -196,15 +198,17 @@ class LinuxScriptsTest(unittest.TestCase):
     def test_restart_flags_reject_terminal_ops(self):
         # The --attach conflict guard fires inside validate_options —
         # the lib resolves off a stub so no screen stack is needed.
+        launcher = ROOT / "scripts" / "blauncher" / "blauncher"
         for args in (
             ("-x", "-k", "env"),
             ("--attach", "-r", "dr"),
             ("-x", "-S"),
         ):
             with self.subTest(args=args):
-                result = self.run_script(
-                    "scripts/run_blue_director.sh", *args
-                )
+                result = subprocess.run(
+                    [sys.executable, str(launcher), *args],
+                    check=False, capture_output=True, text=True,
+                    timeout=10)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("can't be combined", result.stderr)
 

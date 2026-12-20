@@ -22,7 +22,7 @@ docker-single actions (envs declaring agent.env_mode: docker-single):
   reset  fresh container · clean  down + image + volumes ·
   shell|exec  into the container
 
-Service ops (run_blue_director-compatible; LIST = keys/aliases/roles or
+Service ops (blauncher-compatible; LIST = keys/aliases/roles or
 env|shared|all, comma-separated):
   -s LIST start · -r LIST restart · -k/--stop LIST stop · -b LIST build · -S [LIST] status
 

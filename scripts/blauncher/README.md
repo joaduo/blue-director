@@ -1,9 +1,10 @@
 # blauncher — the bluebutton stack launcher
 
-The Python port of `scripts/run_blue_director.sh`: boots the
-bluedirector stack (voice server, director, blue-agent sidecars, vite
-client, telegram/sms clients) into the windows of a
-`bluebutton[-ENV]` session and runs its service ops.
+The host window engine of the bluedirector stack (a Python port of
+the retired bash `run_blue_director.sh`): boots the stack (voice
+server, director, blue-agent sidecars, vite client, telegram/sms
+clients) into the windows of a `bluebutton[-ENV]` session and runs
+its service ops.
 
 ```sh
 scripts/blauncher/blauncher [-e ENV]          # boot the env's session
@@ -42,16 +43,10 @@ echo `bsec android|gitserver status` verbatim.
   `screen_stack_<fn>` per call). `SCREEN_STACK_*` configuration rides
   the subprocess environment; window env is inlined into the command
   strings the builders emit.
-- Tests live in `tests/test_run_blue_director.py`, including a parity
-  harness that diffs the Python builders' shell strings against the
-  same builders of the frozen bash script (pinned to the cutover
-  commit).
+- Tests live in `tests/test_blauncher.py` — the unit suite plus the
+  docker-plumbing mapping tests.
 
-## Fallback switch
-
-`scripts/run_blue_director.sh` remains in the repo, frozen — the
-manual fallback. `scripts/bdirector`, `scripts/bdev` and
-`scripts/e2e/e2e-env-reset.sh` pick the implementation through one
-`LAUNCHER` variable at each exec site; the commented line flips back
-to bash. New lifecycle work lands here, in Python — the bash script
-receives no further feature mirrors.
+`scripts/blauncher` is the ONLY host launcher — `bdocker` delegates
+host envs here (`bdockerlib/paths.py::host_launcher`), and `bdev` /
+`scripts/e2e/e2e-env-reset.sh` exec it directly. There is no bash
+fallback: a missing `blauncher` is a broken checkout, not a downgrade.

@@ -1,22 +1,16 @@
-"""Unit tests + bash parity harness for the blauncher package —
-the Python port of scripts/run_blue_director.sh living in
-scripts/blauncher/blauncherlib/.
+"""Unit tests for the blauncher package — the host window engine
+living in scripts/blauncher/blauncherlib/.
 
 Covers flag parsing, the service table (lookup by key/alias/keeper
 role), group expansion (env/shared/all + env_services overrides), ops
-dispatch order, the tailscale control ops and the window-command
-builders. The parity harness diffs the Python builders' shell strings
-against the same builders of the frozen bash launcher — the golden
-source is pinned to the cutover commit (GOLDEN_BASH_SHA below); update
-it deliberately when builders intentionally change.
+dispatch order, the tailscale control ops, the docker runtime plumbing
+(detect/bring-up/svc_restart mapping) and the window-command builders.
 
-Run: .venv/bin/python -m unittest tests.test_run_blue_director -v
+Run: .venv/bin/python -m unittest tests.test_blauncher -v
 """
 
 import io
 import os
-import shlex
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -1087,247 +1081,179 @@ https://box.ts.net:8443 (tailnet only)
         self.assertIn("published (/ /agent)", out.getvalue())
 
 
-# ----------------------------------------------------------------------
-# Bash parity harness — diff the Python builders' shell strings against
-# the same builders of the frozen bash launcher across a flag matrix.
-# The golden source is pinned to the cutover commit — after the switch
-# the bash is frozen and the pin is updated deliberately when builders
-# intentionally change.
-# ----------------------------------------------------------------------
-GOLDEN_BASH_SHA = "cc317aebb2dfc41066155b04494385aa5c3d9407"
+class TestDockerPlumbing(unittest.TestCase):
+    """docker_detect / docker_bringup / svc_restart mapping — the bsec
+    probes the launcher emits and the argv it derives from them."""
 
+    def _launcher(self, answers=None, rc=None, **kw):
+        """A Launcher whose subprocess seam replays `answers`
+        ({argv-fragment-tuple: stdout}) and `rc` per fragment."""
+        l = launcher(**kw)
+        l.env = "dev"
+        l.session = "bluebutton-dev"
+        l.denv = "dev"
+        l.bsec = "/fake/bsec"
+        answers = answers or {}
+        rc = rc or {}
+        calls = []
 
-def _bash_source():
-    """run_blue_director.sh pinned to the cutover commit."""
-    proc = subprocess.run(
-        ["git", "-C", str(ROOT), "show",
-         f"{GOLDEN_BASH_SHA}:scripts/run_blue_director.sh"],
-        capture_output=True, text=True)
-    if proc.returncode == 0:
-        return proc.stdout
-    path = ROOT / "scripts" / "run_blue_director.sh"
-    if path.is_file():
-        return path.read_text()
-    return None
+        def fake_run(argv, capture=False, env_extra=None, cwd=None):
+            argv = [str(a) for a in argv]
+            calls.append(argv)
+            code = next((v for frag, v in rc.items()
+                         if all(f in argv for f in frag)), 0)
+            return mock.Mock(returncode=code, stdout="", stderr="")
 
+        def fake_out(argv, env_extra=None):
+            argv = [str(a) for a in argv]
+            return next((v for frag, v in answers.items()
+                         if all(f in argv for f in frag)), "")
 
-BUILDER_NAMES = ["voice", "agent", "sidecar", "secagent", "client",
-                 "client_preview", "shared_sidecar", "shared_stt",
-                 "telegram", "smsclient"]
+        l.run = mock.Mock(side_effect=fake_run)
+        l.out = mock.Mock(side_effect=fake_out)
+        l.calls = calls
+        return l
 
+    def test_detect_picks_up_secagent(self):
+        l = self._launcher(
+            answers={("docker", "secagent"): "secretary",
+                     ("docker", "users"): "work\nsecretary"},
+            rc={("docker", "secretary"): 1})
+        l.docker_detect()
+        self.assertEqual(l.docker_secagent, "secretary")
+        self.assertEqual(l.run_secagent, 0)
+        self.assertEqual(l.docker_users, "work secretary")
 
-def _bash_builders(state):
-    """Run the bash builders in a sourced copy of the script (minus
-    `main "$@"`) and return {name: command}."""
-    src = _bash_source()
-    if src is None:
-        return None
-    lines = [l for l in src.splitlines() if l.strip() != 'main "$@"']
-    # ROOT is computed from the script's own path at source time; the
-    # assigns below pin it to the real repo so $ROOT/... paths match
-    # the Python builders' self.root.
-    assigns = "\n".join(f"{k}={shlex.quote(str(v))}" for k, v in state.items())
-    dump = "\n".join(
-        [f"printf '### {n}\\n'; build_cmd_{n}" for n in BUILDER_NAMES]
-        + ["printf '### docker_tail\\n'; build_cmd_docker_tail 'blue-agent-dev-jd'"])
-    # window_env ends on `[ -n "$BLUEDIRECTOR_DOCKER_SIDECARS" ] && ...`
-    # → rc 1 when the var is empty; `|| true` keeps errexit from
-    # aborting the harness.
-    script = "\n".join(lines) + f"\n{assigns}\nwindow_env || true\n{dump}\n"
-    with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
-        f.write(script)
-        fpath = f.name
-    try:
-        env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp")}
-        proc = subprocess.run(["bash", fpath], capture_output=True, text=True,
-                              env=env)
-        if proc.returncode != 0:
-            return {"__error__": proc.stderr}
-    finally:
-        os.unlink(fpath)
-    out = {}
-    name = None
-    for line in proc.stdout.splitlines():
-        if line.startswith("### "):
-            name = line[4:]
-            out[name] = ""
-        elif name:
-            out[name] += line
-    return out
+    def test_no_secagent_excludes_container(self):
+        l = self._launcher(
+            answers={("docker", "secagent"): "secretary",
+                     ("docker", "users", "--no-secagent"): "work"},
+            rc={("docker", "secretary"): 1},
+            no_secagent=1)
+        l.docker_detect()
+        # Probed (for teardown coverage) but filtered from the
+        # bring-up set via the users list.
+        self.assertEqual(l.docker_secagent, "secretary")
+        self.assertEqual(l.run_secagent, 0)
+        self.assertEqual(l.docker_users, "work")
 
+    def test_host_secagent_keeps_window_path(self):
+        l = self._launcher()   # every probe empty/failing
+        l.docker_detect()
+        self.assertEqual(l.docker_secagent, "")
+        self.assertEqual(l.run_secagent, 1)
+        self.assertEqual(l.docker_users, "")
 
-def _python_builders(state):
-    """The Python builders for the same state dict."""
-    l = launcher(environ={"PATH": os.environ["PATH"],
-                          "HOME": os.environ.get("HOME", "/tmp")})
-    l.env = state["ENV"]
-    l.session = state["SESSION"]
-    l.ports_dir = state["PORTS_DIR"]
-    l.home_dir = state["HOME_DIR"]
-    l.sidecar_dir = state["SIDECAR_DIR"]
-    l.pkeeper_port = int(state["PKEEPER_PORT"])
-    l.voice_port = int(state["VOICE_PORT"])
-    l.agent_port = int(state["AGENT_PORT"])
-    l.sidecar_port = int(state["SIDECAR_PORT"])
-    l.secagent_port = int(state["SECAGENT_PORT"])
-    l.client_port = int(state["CLIENT_PORT"])
-    l.stt_port = int(state["STT_PORT"])
-    l.sms_port = int(state["SMS_PORT"])
-    l.run_stt = int(state["RUN_STT"])
-    l.reload = int(state["RELOAD"])
-    l.echo = int(state["ECHO"])
-    l.sidecar_mode = state["SIDECAR_MODE"]
-    l.ident_voice = state["IDENT_VOICE"]
-    l.ident_agent = state["IDENT_AGENT"]
-    l.ident_sidecar = state["IDENT_SIDECAR"]
-    l.ident_secagent = state["IDENT_SECAGENT"]
-    l.ident_stt = state["IDENT_STT"]
-    l.ident_telegram = state["IDENT_TELEGRAM"]
-    l.ident_smsclient = state["IDENT_SMSCLIENT"]
-    l.sidecar_ident_env = state["SIDECAR_IDENT_ENV"]
-    l.tg_token = state["TG_TOKEN"]
-    l.tg_dir_token = state["TG_DIR_TOKEN"]
-    l.tg_stt_token = state["TG_STT_TOKEN"]
-    l.tg_config = state["TG_CONFIG"]
-    l.sms_config = state["SMS_CONFIG"]
-    l.sms_dir_token = state["SMS_DIR_TOKEN"]
-    if state.get("BLUEDIRECTOR_DOCKER_SIDECARS"):
-        l.environ["BLUEDIRECTOR_DOCKER_SIDECARS"] = \
-            state["BLUEDIRECTOR_DOCKER_SIDECARS"]
-    for var in ("VOICE_SERVER_ALLOW_ORIGIN", "BLUE_DIRECTOR_ALLOW_ORIGIN",
-                "BLUE_WEB_CLIENT_ALLOW_HOST"):
-        if state.get(var):
-            l.environ[var] = state[var]
-    l.window_env()
-    out = {}
-    for n in BUILDER_NAMES:
-        err = io.StringIO()
-        with redirect_stderr(err):
-            out[n] = getattr(l, f"build_cmd_{n}")()
-    out["docker_tail"] = l.build_cmd_docker_tail("blue-agent-dev-jd")
-    return out
+    def test_bringup_passes_home(self):
+        l = self._launcher(
+            docker_secagent="secretary", docker_users="secretary",
+            home_dir="/sec/home")
+        l.environ["BLUEDIRECTOR_DOCKER_SIDECARS"] = "u"
+        l.docker_bringup()
+        self.assertTrue(any(
+            c[:4] == [l.bsec, "docker", "up", "--env"]
+            and c[4:] == ["dev", "--home", "/sec/home"]
+            for c in l.calls), l.calls)
 
+    def test_bringup_no_secagent_flag(self):
+        l = self._launcher(
+            docker_secagent="secretary", docker_users="work",
+            home_dir="/sec/home", no_secagent=1)
+        l.environ["BLUEDIRECTOR_DOCKER_SIDECARS"] = "u"
+        l.docker_bringup()
+        [up] = [c for c in l.calls
+                if c[:3] == [l.bsec, "docker", "up"]]
+        self.assertIn("--no-secagent", up)
+        self.assertNotIn("--home", up)
 
-class TestBuilderParity(unittest.TestCase):
-    """Python builders emit byte-identical strings to the bash builders."""
+    def test_restart_secagent_bounces_container(self):
+        l = self._launcher(docker_secagent="sec",
+                           rc={("inspect",): 0, ("restart",): 0})
+        l.restart_wait_up = mock.Mock(return_value=0)
+        l.svc_restart("secagent")
+        self.assertIn(["docker", "restart", "blue-secagent-dev"], l.calls)
 
-    @classmethod
-    def setUpClass(cls):
-        if _bash_source() is None:
-            raise unittest.SkipTest("no bash run_blue_director.sh to diff against")
-        # A throwaway git repo stands in for the sidecar checkout so
-        # BLUE_REPO_* is exercised on both sides.
-        cls.sidecar = tempfile.mkdtemp(prefix="parity-sidecar-")
-        for args in (["init", "-q"], ["-c", "user.email=t@t", "-c",
-                      "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"]):
-            subprocess.run(["git", "-C", cls.sidecar, *args],
-                           capture_output=True, check=True)
-        # Client configs that already exist — the builders' seed steps
-        # then stay quiet on both sides.
-        cls.tg_config = tempfile.mktemp(prefix="parity-tg-", suffix=".yaml")
-        cls.sms_config = tempfile.mktemp(prefix="parity-sms-", suffix=".yaml")
-        Path(cls.tg_config).write_text("# telegram client\n")
-        Path(cls.sms_config).write_text("# sms client\n")
+    def _window_launcher(self, tmp, kind="daemon", **kw):
+        """A Launcher wired for the window-launch path: svc 'down',
+        backend `kind`, every ss probe stubbed, new_window recorded."""
+        l = launcher(**kw)
+        l.env = "dev"
+        l.session = "bluebutton-dev"
+        l.ports_dir = str(tmp)
+        l.svc_env_state = mock.Mock(return_value="down")
+        l.svc_foreign_port = mock.Mock(return_value=False)
+        l.restart_wait_up = mock.Mock(return_value=0)
+        l.win_session_pgid = mock.Mock(return_value="")
+        launched = []
+        ok = mock.Mock(returncode=0, stdout=kind + "\n", stderr="")
 
-    def state(self, **over):
-        s = {
-            "ENV": "", "SESSION": "bluebutton",
-            "ROOT": str(ROOT),
-            "PORTS_DIR": tempfile.mkdtemp(prefix="parity-ports-"),
-            "HOME_DIR": tempfile.mkdtemp(prefix="parity-home-"),
-            "SIDECAR_DIR": self.sidecar,
-            "PKEEPER_PORT": 3000,
-            "VOICE_PORT": 8765, "AGENT_PORT": 8766, "SIDECAR_PORT": 8767,
-            "SECAGENT_PORT": 8771, "CLIENT_PORT": 5177,
-            "STT_PORT": 8773, "SMS_PORT": 8791,
-            "RUN_STT": 1, "RELOAD": 0, "ECHO": 0,
-            "SIDECAR_MODE": "private",
-            "IDENT_VOICE": "vk", "IDENT_AGENT": "ak",
-            "IDENT_SIDECAR": "wk", "IDENT_SECAGENT": "sk",
-            "IDENT_STT": "tk", "IDENT_TELEGRAM": "tgk",
-            "IDENT_SMSCLIENT": "smk",
-            "SIDECAR_IDENT_ENV": "dev",
-            "BLUEDIRECTOR_DOCKER_SIDECARS": "",
-            # Telegram/SMS wiring pre-resolved — the harness never
-            # touches a real keeper.
-            "TG_RESOLVED": 1, "TG_TOKEN": "bottok", "TG_DIR_TOKEN": "dt",
-            "TG_STT_TOKEN": "st", "TG_CONFIG": self.tg_config,
-            "SMS_RESOLVED": 1, "SMS_CONFIG": self.sms_config,
-            "SMS_DIR_TOKEN": "sdt",
-        }
-        s.update(over)
-        if s["ENV"]:
-            s["SESSION"] = f"bluebutton-{s['ENV']}"
-        return s
+        def fake_ss(*a, **k):
+            if a and a[0] == "new_window":
+                launched.append(a)
+            return ok
 
-    def check(self, label, state):
-        bash = _bash_builders(state)
-        self.assertIsNotNone(bash)
-        self.assertNotIn("__error__", bash, bash.get("__error__"))
-        py = _python_builders(state)
-        for name in sorted(set(bash) | set(py)):
-            self.assertEqual(py.get(name), bash.get(name),
-                             f"{label}: builder '{name}' diverged")
+        def fake_ss_out(*a, **k):
+            if a and a[0] == "session_kind":
+                return kind
+            return ""
 
-    def test_base(self):
-        self.check("base", self.state())
+        l.ss = mock.Mock(side_effect=fake_ss)
+        l.ss_out = mock.Mock(side_effect=fake_ss_out)
+        l.launched = launched
+        return l
 
-    def test_env_label(self):
-        self.check("env", self.state(ENV="dev"))
-        self.check("env", self.state(ENV="dev_e2e"))
+    def test_start_builds_fresh_command_ignoring_hist(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            l = self._window_launcher(tmp)
+            hist = Path(l.win_hist(l.session, l.ports_dir,
+                                   l.svc_title("voice")))
+            hist.parent.mkdir(parents=True, exist_ok=True)
+            hist.write_text("cd /x && pnpm dev -- --port 9999 "
+                            "--strictPort\n")
+            l.build_cmd = mock.Mock(return_value="fresh-cmd --port 8765")
+            l.svc_start("voice")
+        [call] = l.launched
+        self.assertEqual(call[3], "fresh-cmd --port 8765")
+        l.build_cmd.assert_called_once_with("voice")
 
-    def test_reload_echo(self):
-        self.check("reload", self.state(RELOAD=1))
-        self.check("echo", self.state(ECHO=1))
-        self.check("both", self.state(RELOAD=1, ECHO=1))
+    def test_restart_rebuilds_fresh_command_ignoring_hist(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            l = self._window_launcher(tmp)
+            l.svc_env_state = mock.Mock(return_value="up")
+            title = l.svc_title("voice")
+            hist = Path(l.win_hist(l.session, l.ports_dir, title))
+            hist.parent.mkdir(parents=True, exist_ok=True)
+            hist.write_text("cd /x && pnpm dev -- --port 9999 "
+                            "--strictPort\n")
+            pidfile = tmp / "pidfile"
+            pidfile.write_text("4242\n")
+            l.ss_out = mock.Mock(side_effect=lambda *a, **k: {
+                "session_kind": "daemon",
+                "port_listeners": "111",
+                "daemon_pidfile": str(pidfile),
+            }.get(a[0], "") if a else "")
+            l.out = mock.Mock(side_effect=lambda *a, **k: "4242")
+            l.restart_kill_group = mock.Mock()
+            launched = []
+            def fake_ss(*a, **k):
+                if a and a[0] == "new_window":
+                    launched.append(a)
+                return mock.Mock(returncode=0)
+            l.ss = mock.Mock(side_effect=fake_ss)
+            l.build_cmd = mock.Mock(return_value="fresh-cmd --port 8765")
+            l.restart_service("voice")
+        [call] = launched
+        self.assertEqual(call[3], "fresh-cmd --port 8765")
+        l.build_cmd.assert_called_once_with("voice")
 
-    def test_no_stt(self):
-        self.check("nostt", self.state(RUN_STT=0))
-
-    def test_no_idents(self):
-        self.check("noident", self.state(
-            IDENT_VOICE="", IDENT_AGENT="", IDENT_SIDECAR="",
-            IDENT_SECAGENT="", IDENT_STT="", IDENT_TELEGRAM="",
-            IDENT_SMSCLIENT=""))
-
-    def test_no_telegram_token(self):
-        """The skip path — no bot token: both sides emit nothing for
-        telegram (the notice goes to stderr)."""
-        self.check("notg", self.state(TG_TOKEN=""))
-
-    def test_docker_sidecars(self):
-        self.check("dockersc", self.state(
-            BLUEDIRECTOR_DOCKER_SIDECARS='{"jd":"http://127.0.0.1:8767"}'))
-
-    def test_allow_origins(self):
-        s = self.state()
-        s["VOICE_SERVER_ALLOW_ORIGIN"] = "a.ts.net,b.ts.net"
-        s["BLUE_DIRECTOR_ALLOW_ORIGIN"] = "a.ts.net"
-        s["BLUE_WEB_CLIENT_ALLOW_HOST"] = "a.ts.net"
-        self.check("origins", s)
-
-    def test_custom_ports(self):
-        self.check("ports", self.state(
-            VOICE_PORT=9765, AGENT_PORT=9766, SIDECAR_PORT=9767,
-            SECAGENT_PORT=9771, CLIENT_PORT=6177,
-            STT_PORT=9773, SMS_PORT=9791, PKEEPER_PORT=3001))
-
-    def test_shared_sidecar(self):
-        self.check("shared", self.state(
-            SIDECAR_MODE="shared", SIDECAR_IDENT_ENV="dev", ENV="beta"))
-
-    def test_nongit_sidecar(self):
-        self.check("nogit", self.state(
-            SIDECAR_DIR=tempfile.mkdtemp(prefix="parity-nogit-")))
-
-    def test_kitchen_sink(self):
-        s = self.state(ENV="e2e_x", RUN_STT=0, RELOAD=1, ECHO=1,
-                       SIDECAR_MODE="shared",
-                       BLUEDIRECTOR_DOCKER_SIDECARS='{"u":"http://x:1"}',
-                       CLIENT_PORT=4000)
-        s["VOICE_SERVER_ALLOW_ORIGIN"] = "h"
-        s["SESSION"] = "bluebutton-e2e_x"
-        self.check("sink", s)
+    def test_preview_flag_selects_preview_command(self):
+        l = launcher()
+        l.client_preview = 0
+        self.assertIn("npm run dev", l.build_cmd("client"))
+        l.client_preview = 1
+        self.assertIn("npm run preview", l.build_cmd("client"))
 
 
 if __name__ == "__main__":

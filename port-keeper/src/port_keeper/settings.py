@@ -62,7 +62,7 @@ class EphemeralSettings:
 
 
 # Built-in template: the Blue Director stack (mirrors
-# run_blue_director.sh seed_grants, plus the voice server's read of the
+# blauncher's seed_grants, plus the voice server's read of the
 # shared STT token). The `:*` grants hand each role the canonical
 # secrets stored on its `shared` mirror (API keys, CLI tokens) — the
 # services fall back to them when their own role has no such secret.

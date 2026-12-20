@@ -331,7 +331,7 @@ def env_services(
     env: str = ENV_OPTION,
 ):
     """Print the env's `env_services` tokens (agent_config.yaml root
-    key), one per line — consumed by run_blue_director.sh to resolve
+    key), one per line — consumed by blauncher to resolve
     the `env` service group. Empty output = built-in default set."""
     try:
         for token in users.env_services_tokens(config, env):

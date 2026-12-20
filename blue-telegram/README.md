@@ -181,7 +181,7 @@ that gains a token or a new director restarts the service to pick it
 up.
 
 Bare-metal envs run the same client as a `telegram:<env>` host window
-(the `tg` service in `run_blue_director.sh`); dockerized envs get the
+(the `tg` service in `blauncher`); dockerized envs get the
 container through `docker_bringup`/`bdocker` (`bdocker.telegram:
 true`).
 

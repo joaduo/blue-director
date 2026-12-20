@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """blauncher — lifecycle launcher for the bluedirector stack (the
-Python port of scripts/run_blue_director.sh; see README.md).
+host window engine; see README.md).
 
 Resolves its own location (works through the ~/.local/bin symlink), then
 runs blauncherlib.cli under the repo's .venv (Typer + PyYAML), re-executing

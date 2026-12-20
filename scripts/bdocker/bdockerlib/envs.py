@@ -38,7 +38,7 @@ EPHEMERAL_RE = re.compile(r"^dev-[0-9a-f]{4,}$")
 TS_PORTS = {"beta": "443", "dev": "8443"}
 
 # Keeper role -> host launcher -p key (host-service delegation;
-# "legacy" refers to the run_blue_director.sh service table, kept for
+# "legacy" refers to the blauncher service table, kept for
 # the legacy_* symbol names — the delegation target is scripts/blauncher).
 LEGACY_PORT_KEYS = {
     "voice-server": "vo",

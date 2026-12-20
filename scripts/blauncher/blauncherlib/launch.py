@@ -431,11 +431,11 @@ class LaunchMixin:
         if self.ss_out("session_kind", self.session) == "daemon":
             print(f"session up (daemon) — logs: tail -f "
                   f"{self.screen_stack_log_dir}/{self.session}-*.log · "
-                  f"stop: ./scripts/run_blue_director.sh -k env"
+                  f"stop: ./scripts/blauncher/blauncher -k env"
                   f"{f' -e {self.env}' if self.env else ''}")
         else:
             print(f"session up — attach: screen -r {self.session} · "
-                  f"stop: ./scripts/run_blue_director.sh -k env"
+                  f"stop: ./scripts/blauncher/blauncher -k env"
                   f"{f' -e {self.env}' if self.env else ''}")
         if self.ts_warn:
             print(f"WARNING: {self.ts_warn}", file=sys.stderr)

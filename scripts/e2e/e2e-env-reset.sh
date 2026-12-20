@@ -114,11 +114,10 @@ echo "e2e-env-reset: env=$ENV profile=$PROFILE home=$HOME_DIR"
 # ----------------------------------------------------------------------
 # 1 — kill the env's stack (also downs its docker containers)
 # ----------------------------------------------------------------------
-# The env tears down through whichever implementation booted it — the
-# Python launcher by default, the frozen bash as a fallback.
+# The env tears down through blauncher — the only host launcher; its
+# absence is a broken checkout, not a downgrade path.
 LAUNCHER="$ROOT/scripts/blauncher/blauncher"
-# LAUNCHER="$ROOT/scripts/run_blue_director.sh"   # legacy bash fallback
-[[ -x $LAUNCHER ]] || LAUNCHER="$ROOT/scripts/run_blue_director.sh"
+[[ -x $LAUNCHER ]] || die "launcher missing: $LAUNCHER"
 
 "$LAUNCHER" -k env -e "$ENV" --home "$HOME_DIR" \
   || warn "kill reported errors — continuing (env may already be down)"

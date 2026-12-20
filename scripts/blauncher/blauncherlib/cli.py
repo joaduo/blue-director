@@ -367,8 +367,8 @@ def _early_meta(argv):
 
 app = typer.Typer(
     name="blauncher",
-    help="Blue Director env lifecycle launcher (the "
-         "run_blue_director.sh port)",
+    help="Blue Director env lifecycle launcher (the host window "
+         "engine)",
     context_settings={"help_option_names": ["-h", "--help"],
                       "allow_extra_args": False,
                       "ignore_unknown_options": False},

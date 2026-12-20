@@ -53,14 +53,10 @@ def bsec_bin(repo: Path = REPO) -> Path:
 
 
 def host_launcher(repo: Path = REPO) -> Path:
-    """The env's host window engine — ``scripts/blauncher`` (the
-    run_blue_director.sh port). The frozen bash script remains as the
-    fallback on checkouts that predate the port — the same selection
-    ``bdirector`` applied."""
-    launcher = repo / "scripts" / "blauncher" / "blauncher"
-    if os.access(launcher, os.X_OK):
-        return launcher
-    return repo / "scripts" / "run_blue_director.sh"
+    """The env's host window engine — ``scripts/blauncher``. It is the
+    only host launcher; a missing file is a broken checkout and the
+    exec fails loudly."""
+    return repo / "scripts" / "blauncher" / "blauncher"
 
 
 def keeper_client(repo: Path = REPO) -> Path:

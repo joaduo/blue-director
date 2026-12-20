@@ -147,7 +147,7 @@ step_git_tools() {
 }
 
 step_screen_stack() {
-    # bagent, run_blue_director.sh and run_port_keeper_server.sh hard-fail
+    # bagent, blauncher and run_port_keeper_server.sh hard-fail
     # without this shared screen-session lifecycle lib.
     ln -sfn "$REPO/port-keeper/scripts/screen_stack.sh" \
         "$LIB_DIR/screen_stack.sh"
@@ -187,7 +187,7 @@ PY
 }
 
 step_client() {
-    # run_blue_director.sh also does this lazily on first launch; doing it
+    # blauncher also does this lazily on first launch; doing it
     # here just makes first boot faster.
     if ! command -v npm >/dev/null 2>&1; then
         echo ">> warning: npm not on PATH — skipping blueclient deps" >&2
