@@ -133,6 +133,14 @@ vault secret is exported into their env — say no and it stays manual:
 `blue-setup --only agent` later, `blue-launch -r sec,wk` to load creds.
 An explicit non-echo choice is never clobbered by a later enrollment.
 
+`blue-setup --check` is the read-only twin — a verify report over every
+setup surface: enrolled admin clients, each vault slot's set/unset
+state, the secretary agent value, a real gitserver ssh handshake
+(`git ls-remote` on `secretary-home.git`, not just the banner),
+tailscale login state, and the `blue-launch -S` env-services probe.
+Unset secrets report only (a zero-credential baseline is valid); a
+failed handshake or a down service exits 1.
+
 The agent list is a small registry in `docker/release/setup.sh` — one
 `key|bin|label` entry plus a `step_<key>()` that runs the vendor's own
 auth flow and `vault_write`s the result; adding an ACP-compatible CLI
@@ -239,6 +247,35 @@ docker push ghcr.io/<owner>/blue-director:<tag>
 6. `blue-setup --dry-run` exits clean.
 7. `gitserver` lane: the in-container sshd answers on :8011 with an
    ssh banner.
+
+## E2E testing (`scripts/e2e/release-e2e.sh`)
+
+A manual, deeper harness — never run by CI or `smoke`. It boots a
+throwaway container (`stack.sh` with mktemp `--state-dir`/`--config-dir`
+and no `/data` volume), enrolls a throwaway web-login client for Basic
+auth, and drives the secretary through real `POST /chat` turns.
+`--keep` preserves the container and dirs for debugging; otherwise
+`down` + `rm -rf` runs on exit.
+
+```sh
+scripts/e2e/release-e2e.sh fast   # zero credentials — run after touching release/deploy code
+scripts/e2e/release-e2e.sh live   # real credentials — slow, manual only
+```
+
+- **fast** — the echo secretary's `__cmd:<tool> [json]` directive runs
+  `scripts/secretary-tools` from inside the turn and replies with the
+  JSON (echo-acp is a test-only agent; `ECHO_ACP_TOOLCALLS=0` disables
+  it). The lane asserts the tool surface, `project_create`, a
+  `create_plan_draft` + `dispatch_plan` round-trip on an `agent: echo`
+  worker, a real `git ls-remote`+clone over `ssh://git@127.0.0.1:8011`,
+  and restart resilience (`docker restart` → `blue-launch -r env` —
+  the stale-pidfile regression), then a `blue-setup --check` baseline.
+- **live** — seeds `DEVIN_API_KEY` (+ optional `GROQ_API_KEY`,
+  `GITHUB_TOKEN`) through `blue-setup --only` itself (smoke-testing
+  setup), switches `agent.secretary.agent` to `devin`, recreates the
+  conversation, then natural-language prompts create a project and
+  dispatch a real worker. Keys come from the environment or a
+  gitignored `.env.release-e2e` at the repo root — never committed.
 
 ## Honest limits
 

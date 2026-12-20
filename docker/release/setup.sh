@@ -10,6 +10,11 @@
 #   blue-setup --dry-run       print every action, write nothing
 #   blue-setup --only STEPS    comma list: admin,devin,claude,groq,
 #                              github,tailscale,agent
+#   blue-setup --check         read-only verify report — vault slots,
+#                              gitserver ssh, tailscale, secretary
+#                              agent, env services (exit 1 on a
+#                              failed probe; unset secrets report
+#                              only)
 #
 # With a TTY and no --only, blue-setup opens a checklist — pick the
 # steps to run (agent auth is opt-in, one CLI at a time; Tailscale is
@@ -39,10 +44,12 @@ ENV_NAME="${RELEASE_ENV:-${DOCKER_SINGLE_ENV:-$ENV_NAME}}"
 GROUP=blue-director
 DRY=0
 ONLY=""
+CHECK=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
+    --check)   CHECK=1 ;;
     --only)    ONLY="${2:?--only needs a step list}"; shift ;;
     -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option '$1'" >&2; exit 1 ;;
@@ -440,7 +447,72 @@ step_agent() {
 }
 
 # ---------------------------------------------------------------------
+# --check — read-only verify report over every setup surface. Secrets
+# report set/unset only (a zero-credential baseline is valid); the
+# gitserver ssh handshake and the env-services probe are the failing
+# checks — exit 1 when one is down.
+check_row() { printf '  %-42s %s\n' "$1" "$2"; }
+slot_state() { is_set "$1" "$2" && echo set || echo unset; }
+
+cmd_check() {
+  local rc=0
+  echo "blue-setup --check — env '$ENV_NAME' (read-only)"
+
+  local clients
+  clients="$(port-keeper client list 2>/dev/null \
+    | grep -vc '^no clients$' || true)"
+  check_row "admin web-login clients" "${clients:-0} enrolled"
+  check_row "shared/blue-agent: DEVIN / ANTHROPIC / CLAUDE_OAUTH" \
+    "$(slot_state shared/blue-agent DEVIN_API_KEY) / \
+$(slot_state shared/blue-agent ANTHROPIC_API_KEY) / \
+$(slot_state shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN)"
+  check_row "env/blue-director: GROQ / GITHUB" \
+    "$(slot_state blue-director GROQ_API_KEY) / \
+$(slot_state blue-director GITHUB_TOKEN)"
+  check_row "env/blue-agent-secretary: GH_TOKEN" \
+    "$(slot_state blue-agent-secretary GH_TOKEN)"
+  check_row "secretary agent (agent.secretary.agent)" \
+    "$(secretary_agent)"
+
+  local git_port="${RELEASE_GIT_PORT:-${DOCKER_SINGLE_GIT_PORT:-${BLUE_GIT_PORT:-8011}}}"
+  case "${RELEASE_GIT:-${DOCKER_SINGLE_GIT:-${BLUE_GIT:-gitserver}}}" in
+    gitserver)
+      # Full handshake — the banner probe only proves sshd listens;
+      # ls-remote exercises the enrolled client key + git-serve.
+      if timeout 15 git ls-remote \
+          "ssh://git@127.0.0.1:$git_port/secretary-home.git" HEAD \
+          >/dev/null 2>&1; then
+        check_row "gitserver ssh (:$git_port)" \
+          "ok — ls-remote secretary-home.git"
+      else
+        check_row "gitserver ssh (:$git_port)" \
+          "FAIL — ssh handshake/ls-remote failed"
+        rc=1
+      fi ;;
+    local) check_row "gitserver ssh" "n/a — git lane is 'local'" ;;
+    *)     check_row "gitserver ssh" "n/a — unknown lane" ;;
+  esac
+
+  if ! command -v tailscale >/dev/null 2>&1; then
+    check_row "tailscale" "not installed"
+  elif ! pgrep -x tailscaled >/dev/null 2>&1; then
+    check_row "tailscale" "tailscaled not running"
+  elif tailscale status >/dev/null 2>&1; then
+    check_row "tailscale" \
+      "logged in — $(tailscale status --self --peers=false 2>/dev/null | awk 'NR==1{print $2}')"
+  else
+    check_row "tailscale" "not logged in"
+  fi
+
+  echo "  services (env + pkeeper):"
+  blue-launch -S env || rc=1
+  blue-launch -S pk || rc=1
+  return "$rc"
+}
+
+# ---------------------------------------------------------------------
 echo "blue-setup — env '$ENV_NAME' (vault: /root/.config/port-keeper/registry.yaml)"
+[ "$CHECK" = 1 ] && { cmd_check; exit $?; }
 [ "$DRY" = 1 ] && echo "== dry run: nothing will be written =="
 [ -n "$ONLY" ] || menu_pick
 [ "$ONLY" = "none" ] && { echo ">> nothing selected — done"; exit 0; }

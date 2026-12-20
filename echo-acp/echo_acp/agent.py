@@ -16,8 +16,9 @@ Speaks newline-delimited JSON-RPC over stdio — the subset of ACP that
 
 Reply resolution (``_reply``): ``!sleep N <text>``, ``!fail <text>``,
 ``!reply <text>``, the ``ECHO_ACP_SCRIPT`` JSON script
-(``{"map": {...}, "queue": [...]}``, re-read on mtime change), then a
-verbatim echo.
+(``{"map": {...}, "queue": [...]}``, re-read on mtime change), a
+``__cmd:<tool> [json-args]`` secretary-tool call (see ``_tool_call``),
+then a verbatim echo.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sys
 import uuid
 from typing import Any, Optional
@@ -34,6 +36,17 @@ SLEEP_CAP_S = 30.0
 #: Reply stream granularity — small enough that delta plumbing is
 #: exercised on short replies.
 CHUNK = 40
+
+#: `__cmd:<tool> [json-args]` — the prompt runs the secretary's own
+#: tool surface (``scripts/secretary-tools`` in the session workspace)
+#: and replies with its JSON output. Test-harness contract: an
+#: echo-driven turn can then prove the whole tool path (project
+#: create, dispatch) deterministically. Enabled by default (this is a
+#: test-only agent); ``ECHO_ACP_TOOLCALLS=0`` opts out, and
+#: ``ECHO_ACP_TOOLS`` overrides the tools-script path.
+CMD_PREFIX = "__cmd:"
+CMD_TIMEOUT_S = 120.0
+CMD_REPLY_CAP = 12000
 
 PROTOCOL_VERSION = 2
 MIN_PROTOCOL_VERSION = 1
@@ -98,9 +111,47 @@ class _Script:
         return None
 
 
+def _toolcalls_enabled() -> bool:
+    return os.environ.get("ECHO_ACP_TOOLCALLS", "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _tools_script(cwd: str) -> Optional[str]:
+    """Locate ``scripts/secretary-tools``: ``ECHO_ACP_TOOLS`` wins,
+    then the session workspace's ``scripts/`` (the secretary home
+    ships it), then the release container's env homes
+    (``~/.local/share/blue-director/<env>``), then PATH."""
+    override = os.environ.get("ECHO_ACP_TOOLS")
+    if override:
+        return override if os.path.isfile(override) else None
+    candidates = []
+    if cwd:
+        candidates.append(os.path.join(cwd, "scripts", "secretary-tools"))
+    homes = os.path.expanduser("~/.local/share/blue-director")
+    try:
+        for env_dir in sorted(os.listdir(homes)):
+            candidates.append(
+                os.path.join(homes, env_dir, "scripts", "secretary-tools")
+            )
+    except OSError:
+        pass
+    candidates.append(shutil.which("secretary-tools") or "")
+    for c in candidates:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
 class _Session:
-    def __init__(self, sid: str) -> None:
+    def __init__(self, sid: str, cwd: str = "") -> None:
         self.id = sid
+        #: Session workspace (session/new's ``cwd``) — the subprocess
+        #: cwd and ``scripts/secretary-tools`` anchor for ``__cmd:``.
+        self.cwd = cwd
         self.cancel = asyncio.Event()
 
 
@@ -215,11 +266,14 @@ class Agent:
             return {}
         if method == "session/new":
             sid = f"echo-{uuid.uuid4().hex[:12]}"
-            self.sessions[sid] = _Session(sid)
+            self.sessions[sid] = _Session(
+                sid, cwd=str(params.get("cwd") or "")
+            )
             return {"sessionId": sid}
         if method == "session/load":
             sid = str(params.get("sessionId") or "")
-            self.sessions.setdefault(sid, _Session(sid))
+            sess = self.sessions.setdefault(sid, _Session(sid))
+            sess.cwd = str(params.get("cwd") or "") or sess.cwd
             return {"sessionId": sid}
         if method == "session/delete":
             self.sessions.pop(str(params.get("sessionId") or ""), None)
@@ -236,7 +290,9 @@ class Agent:
 
     async def _prompt(self, params: dict) -> dict:
         sid = str(params.get("sessionId") or "")
-        sess = self.sessions.get(sid) or _Session(sid)
+        sess = self.sessions.get(sid) or _Session(
+            sid, cwd=str(params.get("cwd") or "")
+        )
         self.sessions[sid] = sess
         sess.cancel.clear()
         text = "".join(
@@ -289,7 +345,80 @@ class Agent:
         scripted = self.script.resolve(stripped)
         if scripted is not None:
             return scripted
+        if stripped.startswith(CMD_PREFIX) and _toolcalls_enabled():
+            return await self._tool_call(sess, stripped[len(CMD_PREFIX):])
         return text  # verbatim echo of the unwrapped user text
+
+    async def _tool_call(self, sess: _Session, spec: str) -> str:
+        """``__cmd:<tool> [json-args]`` — run ``secretary-tools`` as a
+        subprocess in the session workspace and reply with its JSON
+        output (failures surface stderr as a JSON error reply; a
+        session cancel kills the subprocess and cancels the turn)."""
+        tool, _, raw = spec.strip().partition(" ")
+        if not tool:
+            return json.dumps({"error": "__cmd: empty tool name"})
+        script = _tools_script(sess.cwd)
+        if not script:
+            return json.dumps(
+                {
+                    "error": "__cmd: no secretary-tools script reachable",
+                    "cwd": sess.cwd,
+                }
+            )
+        argv = [script, tool]
+        if raw.strip():
+            argv.append(raw.strip())
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=sess.cwd or None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as e:
+            return json.dumps({"error": f"__cmd:{tool} spawn failed: {e}"})
+        comm = asyncio.ensure_future(proc.communicate())
+        cancel_wait = asyncio.create_task(sess.cancel.wait())
+        done, _ = await asyncio.wait(
+            {comm, cancel_wait},
+            timeout=CMD_TIMEOUT_S,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        cancel_wait.cancel()
+        if comm not in done:
+            proc.kill()
+            try:
+                await asyncio.wait_for(asyncio.shield(comm), 5)
+            except Exception:
+                comm.cancel()
+            if sess.cancel.is_set():
+                raise _Cancelled
+            return json.dumps(
+                {
+                    "error": f"__cmd:{tool} timed out "
+                    f"after {CMD_TIMEOUT_S:.0f}s"
+                }
+            )
+        out, err = comm.result()
+        stdout = out.decode(errors="replace").strip()
+        stderr = err.decode(errors="replace").strip()
+        if proc.returncode != 0:
+            return json.dumps(
+                {
+                    "error": f"__cmd:{tool} exited {proc.returncode}",
+                    "stderr": stderr[-2000:],
+                    "stdout": stdout[-2000:],
+                },
+                indent=2,
+            )
+        if len(stdout) > CMD_REPLY_CAP:
+            stdout = (
+                stdout[:CMD_REPLY_CAP]
+                + f"\n… truncated ({len(stdout)} chars total)"
+            )
+        return stdout or json.dumps(
+            {"error": f"__cmd:{tool} produced no output"}
+        )
 
 
 class _Fail(Exception):

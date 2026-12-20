@@ -113,7 +113,11 @@ agent:
                              # Hot-reloaded: affects new conversations only.
                              # `echo` is the testing ACP agent (echo-acp):
                              # verbatim replies, `!sleep N` holds a turn —
-                             # what the e2e stack binds conversations to
+                             # what the e2e stack binds conversations to.
+                             # `__cmd:<tool> [json]` runs the secretary
+                             # tool (scripts/secretary-tools) and replies
+                             # with its JSON — the release E2E fast lane
+                             # drives it (ECHO_ACP_TOOLCALLS=0 disables)
     # model: swe-1             # default model of new conversations on the
     #                        # default agent (unset = the agent's own
     #                        # default; the sidecar's GET /models lists
