@@ -5,6 +5,7 @@ import {
   Brain,
   ChevronRight,
   Clock,
+  GitFork,
   Globe,
   Mic,
   Square,
@@ -70,6 +71,9 @@ const props = withDefaults(
      * (undefined hides it: sidecar-journal rows have no stored bus
      * event to anchor on). */
     bookmarked?: (eventId: number) => boolean
+    /** Show the per-bubble fork/quote action on rows carrying a
+     * stored event id (secretary stage only). */
+    forkable?: boolean
     /** A `data-search-key` row to scroll to + flash once — the
      * bookmark deep-link target. */
     anchor?: string | null
@@ -90,6 +94,9 @@ const emit = defineEmits<{
   closeSearch: []
   toggleBookmark: [eventId: number]
   anchorConsumed: []
+  /** Fork/quote picker request — the bubble's stored event id + the
+   * click for card placement. */
+  fork: [eventId: number, ev: MouseEvent]
 }>()
 
 const scroller = ref<HTMLElement | null>(null)
@@ -355,6 +362,12 @@ function toggleBookmark(item: { eventId?: number }) {
   if (item.eventId != null) emit('toggleBookmark', item.eventId)
 }
 
+/** Fork/quote request — only rows carrying a stored event id can
+ * anchor one (the guard also narrows `eventId` for the emit). */
+function forkAt(item: { eventId?: number }, ev: MouseEvent) {
+  if (item.eventId != null) emit('fork', item.eventId, ev)
+}
+
 const fmtTs = (ts: number) => formatTime(ts * 1000)
 
 function toggleThought(key: string) {
@@ -476,24 +489,36 @@ watch(
             <div
               class="mt-1 flex items-center justify-between gap-2 text-[10px] text-sky-300/50"
             >
-              <span
-                v-if="props.bookmarked && item.eventId != null"
-                class="flex gap-0.5"
-                :class="bookmarked(item) ? '' : 'reveal-on-hover'"
-              >
-                <IconButton
-                  :tip="
-                    bookmarked(item)
-                      ? 'Remove the bookmark'
-                      : 'Bookmark this message — saves it in the bookmarks drawer'
-                  "
-                  :active="bookmarked(item)"
-                  @click="toggleBookmark(item)"
+              <span class="flex gap-0.5">
+                <span
+                  v-if="props.bookmarked && item.eventId != null"
+                  class="flex gap-0.5"
+                  :class="bookmarked(item) ? '' : 'reveal-on-hover'"
                 >
-                  <Bookmark class="h-3.5 w-3.5" />
-                </IconButton>
+                  <IconButton
+                    :tip="
+                      bookmarked(item)
+                        ? 'Remove the bookmark'
+                        : 'Bookmark this message — saves it in the bookmarks drawer'
+                    "
+                    :active="bookmarked(item)"
+                    @click="toggleBookmark(item)"
+                  >
+                    <Bookmark class="h-3.5 w-3.5" />
+                  </IconButton>
+                </span>
+                <span
+                  v-if="props.forkable && item.eventId != null"
+                  class="flex gap-0.5 reveal-on-hover"
+                >
+                  <IconButton
+                    tip="Fork / quote from here — start a new conversation seeded at this message"
+                    @click="forkAt(item, $event)"
+                  >
+                    <GitFork class="h-3.5 w-3.5" />
+                  </IconButton>
+                </span>
               </span>
-              <span v-else />
               <span>{{ fmtTs(item.ts) }}</span>
             </div>
           </div>
@@ -543,6 +568,17 @@ watch(
                     @click="toggleBookmark(item)"
                   >
                     <Bookmark class="h-3.5 w-3.5" />
+                  </IconButton>
+                </span>
+                <span
+                  v-if="props.forkable && item.eventId != null"
+                  class="flex gap-0.5 reveal-on-hover"
+                >
+                  <IconButton
+                    tip="Fork / quote from here — start a new conversation seeded at this message"
+                    @click="forkAt(item, $event)"
+                  >
+                    <GitFork class="h-3.5 w-3.5" />
                   </IconButton>
                 </span>
                 <span class="flex gap-0.5 reveal-on-hover">

@@ -21,6 +21,7 @@ from .core import (
     _sentence_deltas,
     config_backend,
 )
+from .fork import ForkError, ForkMixin
 from .oncall import ONCALL_TAG, ONCALL_TITLE, OncallMixin
 from .plans import PlansMixin
 from .tools import ToolsMixin
@@ -31,6 +32,7 @@ __all__ = [
     "BACKENDS",
     "ConvContext",
     "ConversationChoiceError",
+    "ForkError",
     "ModeConflictError",
     "ONCALL_TAG",
     "ONCALL_TITLE",
@@ -48,6 +50,7 @@ class Secretary(
     PlansMixin,
     CheckoutMixin,
     ToolsMixin,
+    ForkMixin,
 ):
     """Owns the conversations, the backend chats and the tools.
 

@@ -59,6 +59,28 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
   `POST /sessions/{id}/fork`; the anchor is a node id for devin, a
   message uuid for claude); the new `blue_id` lands as a
   meta record so a resume follows the fork.
+- Conversation forks (`bluedirector/secretary/fork.py` `ForkMixin`)
+  seed a NEW conversation from a slice of an existing one — the source
+  is untouched. `fork_conversation(ref, mode=...)` has two modes over
+  one anchor bubble (a stored `journal` event id — `fork_messages(ref)`
+  lists the user/agent `msg` records paired to their anchor ids):
+  `quote` copies the `before`/`after` window of messages (cap 50 each)
+  into the new file as `msg` records + synthetic `journal` events (the
+  stage renders the same bubbles) and the fresh agent session gets the
+  extract through the resume primer; `full` maps the anchor to the
+  bound session's forkable step — claude pairs `user`/`assistant` steps
+  to same-kind frames, devin snaps an agent-bubble anchor to its turn's
+  `prompt` step — forks it (`POST /sessions/{id}/fork`), copies every
+  non-meta record up to the anchor (fresh event ids) and binds the new
+  conversation to the forked `blue_id`. A full fork that can't map —
+  no session bound, no forkable steps, journal out of coverage —
+  degrades to a `[0, anchor]` quote (`fallback: "quote"` in the
+  response); a busy source is the only refusal (409
+  `conversation_busy`). Session forks carry transcript/context only —
+  file state is never rewound. Provenance rides a `meta.forked_from`
+  record (mode, source ref/title, its plan names, the range/target)
+  plus a stored `notice` ("Quoted N messages from…"), and the
+  primer's system note names the forked source to the new agent.
 - `SessionStore.check_mode` stamps the backend family (`journal` vs
   `records`) in `index.json`; a mismatch boots unbound
   (`mode_conflict`, 409 on turn paths) rather than touching foreign-era
@@ -140,6 +162,11 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
   `bookmarks_changed`.
 - `GET /projects/overview[/stream]` — progressive project/checkout probe
   (skeleton SSE event first, per-project events as probes finish).
+- `POST /conversations/{ref}/fork` — create a NEW conversation seeded
+  from a slice of `ref` (`{mode: "quote"|"full", anchor_event_id,
+  before, after, title?, activate?}`); `GET
+  /conversations/{ref}/fork/messages` lists the anchorable messages
+  (fork semantics above — 400 `ForkError` detail, 409 while busy).
 - `POST /conversations/{ref}/...` — rename, delete (two-phase with
   preview), prompt-queue ops; `GET /conversations/{ref}/identity`.
   Filing: `POST /conversations/organize {ref, projects, tags}` (project
@@ -168,7 +195,10 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
   `new_conversation` (`projects` files it at create),
   `resume_conversation`, `rename_conversation`,
   `delete_conversation`, `list_conversations` (`project`/`tag`
-  filters), `organize_conversation`, `set_plan_project`
+  filters), `conversation_history` (read-only message pages of ANY
+  conversation — `ref` + `n`/`before` paging — so a forked or quoted
+  conversation can look its source up), `organize_conversation`,
+  `set_plan_project`
   (`create_plan_draft` takes `project` too), `agent_backend`,
   `agent_model`, `host_sleep`,
   `gitserver_mirror`, `version`, `memory_read`/`memory_write`.

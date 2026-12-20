@@ -2335,13 +2335,31 @@ class CoreMixin:
         ]
         if not msgs:
             return ""
+        header = "this conversation continues an earlier session"
+        fork = self._forked_from_meta(ctx)
+        if fork is not None:
+            # A forked/quoted seed — name the source (title, ref) and
+            # its plans so the fresh session can look the rest up via
+            # the conversation tools.
+            header += (
+                f" — forked from “{fork.get('title') or fork.get('ref')}”"
+            )
+            if fork.get("ref"):
+                header += f" ({fork['ref']})"
+            if fork.get("mode") == "quote":
+                header += (
+                    f" as an extract of {fork.get('messages') or 0} "
+                    "message(s)"
+                )
+            plans = [str(p) for p in (fork.get("plans") or []) if p]
+            if plans:
+                header += f"; source plans: {', '.join(plans)}"
         tail = [
             f"{m['role']}: {str(m.get('text') or '')[:300]}"
             for m in msgs[-30:]
         ]
         lines = [
-            "[System note: this conversation continues an earlier "
-            "session. Prior transcript:",
+            f"[System note: {header}. Prior transcript:",
             *tail,
             "End of transcript. Reply only to what follows.]",
             "",

@@ -36,6 +36,7 @@ export { ApiError, apiErrorText } from './api/http'
 export type { Bookmark } from './api/bookmarks'
 export type {
   ConversationIdentity,
+  ForkMessage,
   ModeConflict,
   SessionIdentity,
 } from './api/conversations'

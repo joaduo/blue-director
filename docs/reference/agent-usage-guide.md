@@ -105,6 +105,11 @@ at `<home>/.service-token`.
   `POST /conversations/resume`,
   `POST /conversations/rename` `{ref, title}`,
   `POST /conversations/archive` `{ref, archived}`.
+- `POST /conversations/{ref}/fork` `{mode, anchor_event_id, before,
+  after, title?, activate?}` — new conversation seeded from a slice of
+  `ref` (quote range copy or agent-session fork);
+  `GET /conversations/{ref}/fork/messages` lists the anchorable
+  bubbles for the range picker.
 - `GET /conversations`, `GET /conversations/{ref:path}`.
 - `POST /dispatch` `{plan_path, project?, agent?}` — run a plan file
   on a project (`project` = directory name from `GET /projects`). The

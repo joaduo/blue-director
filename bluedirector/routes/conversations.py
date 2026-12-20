@@ -13,6 +13,7 @@ from ..events import now_ms
 from ..secretary import (
     ActiveConversationError,
     ConversationChoiceError,
+    ForkError,
     ModeConflictError,
 )
 from ..sessions import archived_view, organize_view
@@ -320,6 +321,60 @@ def unqueue_prompt(ref: str, turn_id: str):
     if _unqueue_prompt(turn_id, ref) is None:
         raise HTTPException(404, f"prompt {turn_id!r} is not queued in {ref!r}")
     return {"ref": ref, "turn_id": turn_id, "unqueued": True}
+
+
+@router.get("/conversations/{ref:path}/fork/messages")
+def fork_messages(ref: str):
+    """Quotable messages of a conversation — the fork picker's range
+    list: every user/agent message with the stored ``journal`` event
+    id its bubble anchors to (``event_id`` null = not forkable)."""
+    try:
+        return state.secretary.fork_messages(ref)
+    except KeyError:
+        raise HTTPException(404, f"unknown conversation {ref!r}")
+
+
+class ForkRequest(BaseModel):
+    #: ``quote`` copies a message range onto a fresh agent session;
+    #: ``full`` forks the bound agent session at the anchor's step and
+    #: carries everything up to it (falls back to a ``[0, anchor]``
+    #: quote when the session can't fork).
+    mode: str = "quote"
+    #: Stored event id anchoring the slice — a ``journal`` bubble's
+    #: event id (``fork/messages`` lists them).
+    anchor_event_id: int
+    #: Messages before/after the anchor for a quote — clamped to 50.
+    before: int = 0
+    after: int = 0
+    title: Optional[str] = None
+    activate: bool = True
+
+
+@router.post("/conversations/{ref:path}/fork")
+def fork_conversation(ref: str, req: ForkRequest):
+    """Create a NEW conversation seeded from a slice of ``ref`` — the
+    source stays untouched. 404 unknown ref, 409 while the source has
+    a turn running (full fork only), 400 with a structured
+    ``ForkError`` detail (``code``: ``unknown_anchor`` |
+    ``empty_history`` | ``invalid_mode`` | …) otherwise. A degraded
+    full fork reports ``fallback: "quote"``."""
+    try:
+        return state.secretary.fork_conversation(
+            ref,
+            mode=req.mode,
+            anchor_event_id=req.anchor_event_id,
+            before=req.before,
+            after=req.after,
+            title=req.title,
+            activate=req.activate,
+        )
+    except KeyError:
+        raise HTTPException(404, f"unknown conversation {ref!r}")
+    except ForkError as e:
+        raise HTTPException(
+            409 if e.detail.get("code") == "conversation_busy" else 400,
+            detail=e.detail,
+        )
 
 
 @router.delete("/conversations/{ref:path}")

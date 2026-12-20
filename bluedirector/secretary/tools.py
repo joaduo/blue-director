@@ -35,6 +35,7 @@ from .core import (
     _slugify,
     _truthy,
 )
+from .fork import HISTORY_TOOL_MAX
 
 
 logger = logging.getLogger(__name__)
@@ -1120,6 +1121,60 @@ class ToolsMixin:
         return {
             "day": day,
             "conversations": view(entries),
+        }
+
+    def _tool_conversation_history(
+        self,
+        ref: str,
+        n: Optional[str] = None,
+        before: Optional[str] = None,
+    ) -> dict:
+        """Messages of ANY conversation, read-only — look up what a
+        forked or quoted conversation came from, or any earlier
+        discussion list_conversations surfaced. ``ref`` accepts what
+        list_conversations shows (``YYYY-MM-DD#NNN``, a title,
+        ``latest``). ``n`` (default 20, max 100) most recent
+        user/agent/system messages; ``before`` pages back — pass the
+        smallest ``i`` of the previous page."""
+        canonical = self.store.resolve(ref) if self.store else None
+        if canonical is None:
+            return {
+                "error": f"unknown conversation {ref!r}",
+                "recent": self.store.recent()[:5],
+            }
+        msgs = []
+        for r in self.store.records(canonical):
+            if r.get("kind") == "msg" and r.get("role") in (
+                "user",
+                "agent",
+                "system",
+            ):
+                msgs.append(
+                    {
+                        "i": len(msgs),
+                        "role": r["role"],
+                        "text": str(r.get("text") or ""),
+                        "ts": r.get("ts"),
+                    }
+                )
+        try:
+            page_size = max(1, min(int(n or 20), HISTORY_TOOL_MAX))
+        except (TypeError, ValueError):
+            page_size = 20
+        try:
+            cutoff = int(before) if before is not None else len(msgs)
+        except (TypeError, ValueError):
+            cutoff = len(msgs)
+        page = [m for m in msgs if m["i"] < cutoff][-page_size:]
+        for m in page:
+            m["text"] = m["text"][:4000]
+        entry = self.store.entry(canonical) or {}
+        return {
+            "ref": canonical,
+            "title": entry.get("title"),
+            "total": len(msgs),
+            "has_more": bool(page) and page[0]["i"] > 0,
+            "messages": page,
         }
 
     def _tool_organize_conversation(

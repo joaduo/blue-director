@@ -22,6 +22,7 @@ import AuthModal from './components/ui/AuthModal.vue'
 import Composer from './components/chat/Composer.vue'
 import AgentChatView from './components/chat/AgentChatView.vue'
 import AgentFrameList from './components/chat/AgentFrameList.vue'
+import ForkPicker from './components/chat/ForkPicker.vue'
 import ConversationsDrawer from './components/drawers/ConversationsDrawer.vue'
 import ProjectsDrawer from './components/drawers/ProjectsDrawer.vue'
 import AgentsDrawer from './components/drawers/AgentsDrawer.vue'
@@ -92,6 +93,14 @@ const stageQueued = computed(() =>
 )
 
 const stageSearchOpen = ref(false)
+
+/** Anchor of the open fork/quote picker — a bubble's stored journal
+ * event id + the click height for card placement. */
+const forkAnchor = ref<{ eventId: number; y: number } | null>(null)
+
+function onFork(eventId: number, ev: MouseEvent) {
+  forkAnchor.value = { eventId, y: ev.clientY }
+}
 
 const secView = computed(() => agentViewState(frames.frames))
 const secTokens = computed(() => {
@@ -398,12 +407,21 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             :ready="frames.ready"
             :search="stageSearchOpen"
             :bookmarked="bookmarks.isBookmarked"
+            :forkable="true"
             :anchor="bookmarks.pendingAnchor"
             empty-text="No messages yet — say something to the secretary."
             :on-load-older="frames.loadOlder"
             @close-search="stageSearchOpen = false"
             @toggle-bookmark="bookmarks.toggle"
             @anchor-consumed="bookmarks.pendingAnchor = null"
+            @fork="onFork"
+          />
+          <ForkPicker
+            v-if="forkAnchor && chat.conversationRef"
+            :conv-ref="chat.conversationRef"
+            :anchor-event-id="forkAnchor.eventId"
+            :anchor-y="forkAnchor.y"
+            @close="forkAnchor = null"
           />
           <Composer />
         </template>

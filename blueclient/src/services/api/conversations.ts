@@ -176,6 +176,52 @@ export const archiveConversation = (ref: string, archived: boolean) =>
     { ref, archived }
   )
 
+/** Quotable message of a conversation (`GET .../fork/messages`) —
+ * `event_id` is the stored journal event its bubble anchors to
+ * (null: the pairing drifted, that row can't anchor a fork). */
+export interface ForkMessage {
+  i: number
+  role: 'user' | 'agent'
+  event_id: number | null
+  ts?: string | null
+  preview: string
+}
+
+/** The fork picker's range list — user/agent messages + bubble
+ * anchor ids. */
+export const forkMessages = (ref: string) =>
+  get<{ ref: string; messages: ForkMessage[] }>(
+    AGENT,
+    `/conversations/${encodeURIComponent(ref)}/fork/messages`
+  )
+
+/** Create a NEW conversation seeded from a slice of `ref`
+ * (`POST .../fork`): `quote` copies `before`/`after` messages around
+ * the anchor onto a fresh agent session; `full` forks the bound
+ * agent session at the anchor's step and carries records up to it —
+ * the response's `fallback: "quote"` reports a degraded full fork.
+ * `activate` (default) makes the new conversation server-current. */
+export const forkConversation = (
+  ref: string,
+  req: {
+    mode: 'quote' | 'full'
+    anchor_event_id: number
+    before?: number
+    after?: number
+    title?: string
+    activate?: boolean
+  }
+) =>
+  post<{
+    ref: string
+    title: string
+    mode: 'quote' | 'full'
+    messages?: number
+    blue_id?: string
+    fallback?: string
+    fallback_reason?: string
+  }>(AGENT, `/conversations/${encodeURIComponent(ref)}/fork`, req)
+
 export const deleteConversation = (ref: string) =>
   del<{
     ref: string

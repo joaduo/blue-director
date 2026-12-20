@@ -125,6 +125,16 @@ dispatched agents and projects, and renders assigned speech with
   restart per session, so leaked state would collide).
   In-conversation search indexes the folded members and
   auto-expands the chip to reach a hit.
+- Fork/quote: every user and assistant bubble carries a hover `GitFork`
+  action (alongside bookmark/speak) that opens `chat/ForkPicker.vue`
+  anchored at that bubble — back/forward sliders (cap 50) preview the
+  quote range live over `GET /conversations/{ref}/fork/messages`, and
+  the two mode buttons POST `/conversations/{ref}/fork`: "Quote into
+  new conversation" copies the range with provenance, "Fork agent
+  session" replays the session up to the anchor when the backend can
+  map it (server-side fallback to quote otherwise). The response's new
+  ref activates the forked conversation (`activate` flag lets the
+  server switch current too).
 - Secretary stage (`stores/secretaryFrames.ts`): stored `journal` events
   of the bound session interleaved with the secretary's own records
   (`user_message`/`agent_message`/`notice`/`event_message`/
