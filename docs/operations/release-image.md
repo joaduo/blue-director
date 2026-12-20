@@ -59,6 +59,8 @@ down/shell/exec/status/logs/setup — same UX as
 ```sh
 docker/release/stack.sh build                 # docker build (context = repo root)
 docker/release/stack.sh up                    # run + wait for /health
+docker/release/stack.sh dev                   # dev-mode container (see Dev mode)
+docker/release/stack.sh dev-sync all          # staged sync inside the dev container
 docker/release/stack.sh smoke                 # gate (below)
 docker/release/stack.sh setup                 # interactive blue-setup
 docker/release/stack.sh down | clean | shell
@@ -276,6 +278,65 @@ scripts/e2e/release-e2e.sh live   # real credentials — slow, manual only
   conversation, then natural-language prompts create a project and
   dispatch a real worker. Keys come from the environment or a
   gitignored `.env.release-e2e` at the repo root — never committed.
+- **`--dev`** — boots the lane through `stack.sh dev` (the mount/sync
+  path below) instead of `up`, so the fast lane exercises the same
+  live-source loop agents use daily. `up` stays the default so the
+  harness still validates the real image.
+
+## Dev mode (`stack.sh dev`)
+
+Fast iteration on the release stack **without image rebuilds** —
+`stack.sh dev` boots the same image with the checkout mounted at
+`/opt/blue` (`-e BLUE_DEV_SOURCE=1`), so source edits apply on the next
+service restart. The loop is *edit → `dev-sync <stage>` →
+`blue-launch -r <svc>` → verify*; a real `build && up && smoke` only
+happens once, at the end, as final validation.
+
+```sh
+docker/release/stack.sh dev            # first boot: populates toolchain
+                                       # caches (uv sync + npm ci + vite
+                                       # build), then launches — minutes
+                                       # once, near-instant after
+docker/release/stack.sh dev-sync web   # rebuild the client bundle
+docker/release/stack.sh exec blue-launch -r web
+scripts/e2e/release-e2e.sh --dev fast  # gate the live source
+```
+
+How it works:
+
+- **Live source** — the whole checkout binds over `/opt/blue` (`.git`
+  comes along, so `/version` reports real identity). `BLUE_DEV_SOURCE=1`
+  makes the orchestration entry points (`blue-director-entrypoint`,
+  `blue-provision`, `blue-launch`, `blue-setup`, `blue-sync`) re-exec
+  their mounted twin under `docker/release/`; the `~/.local/bin` shims
+  (`bsec`, `blauncher`, `pkeeper`, …) already resolve through it.
+- **Toolchain cache volumes** — named volumes shadow `.venv`,
+  `port-keeper/.venv`, `blueclient/node_modules`, `blueclient/dist`
+  (plus `blue-agent/`/`echo-acp` `.venv` when the host has them, and
+  the uv/npm caches) so a Linux toolchain never clobbers the host
+  checkout's own env. They survive `down`/`dev` cycles; `clean` drops
+  them. Empty on the very first dev boot — the entrypoint populates
+  them (`blue-sync all`) before launching.
+- **Throwaway state** — `dev` mktemps `--state-dir`/`--config-dir`
+  under `${BLUE_DEV_TMP:-~/.cache}` and uses its own `NAME-dev-data`
+  volume, so it never touches a real deployment's dirs; pass the flags
+  to persist state across `down`/`dev` cycles.
+- **`blue-sync <stage>`** (in-container; `dev-sync` is the host-side
+  one-liner) — compartmentalized, idempotent stages for the repair
+  loop: `deps` (uv sync per project + `npm ci`), `web` (`npm run build`
+  → `dist/` for `vite preview`), `tools` (re-install the
+  `/usr/local/bin` orchestration scripts + the port-keeper uv tool from
+  the mount), `provision` (re-run `blue-provision`), `all` (in order,
+  stops naming the failed stage). `blue-sync --check` is the read-only
+  "what is stale right now" report — installed-vs-mounted tool drift,
+  `uv sync --dry-run` drift, `dist/` older than sources, and the
+  `blue-launch -S env` service probe (credential/vault state stays with
+  `blue-setup --check`).
+
+When a **real build** is still needed: changes to the Dockerfile itself
+(base packages, baked tool versions, the `COPY` layout) and the final
+pre-publish validation — `stack.sh build && up && smoke`, or
+`release-e2e.sh fast` on the fresh image.
 
 ## Honest limits
 

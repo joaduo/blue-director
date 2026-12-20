@@ -11,6 +11,13 @@
 # interface so the host's port mapping reaches it.
 set -euo pipefail
 
+# Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): re-exec the mounted
+# twin so orchestration edits apply without an image rebuild.
+if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
+  _dev="/opt/blue/docker/release/launch.sh"
+  [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$_dev" ] || exec bash "$_dev" "$@"
+fi
+
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
 export BLUE_WEB_CLIENT_BIND=0.0.0.0
 # The container's only write-capable identity is root — services and

@@ -29,6 +29,12 @@
 #
 #   build        docker build the release image
 #   up           create + boot the container, wait for director /health
+#   dev          like up, but the checkout is mounted at /opt/blue and
+#                the toolchain dirs are named cache volumes — the env
+#                runs the LIVE source (BLUE_DEV_SOURCE=1); state dirs
+#                are throwaway unless --state-dir/--config-dir are given
+#   dev-sync [S] blue-sync inside the dev container — stages
+#                deps|web|tools|provision|all (default) or check
 #   smoke        gate — /health, web client answers, REAL auth round
 #                trip (vault client + Basic login + one echo turn),
 #                setup --dry-run, secret set/get/del round-trip
@@ -59,6 +65,7 @@ NO_VOLUME=0
 STATE_DIR="${BLUE_RELEASE_STATE_DIR:-$HOME/.local/share/blue-director}"
 CONFIG_DIR="${BLUE_RELEASE_CONFIG_DIR:-$HOME/.config/blue-director}"
 NO_MOUNTS=0
+STATE_SET=0 CONFIG_SET=0 VOLUME_SET=0
 
 CMD=""
 CMDARGS=()
@@ -73,18 +80,24 @@ while [ $# -gt 0 ]; do
     --context)     CONTEXT="${2:?}"; shift ;;
     -e|--env)      ENV_NAME="${2:?}"; shift ;;
     --publish)     PUBLISH="${2:?}"; shift ;;
-    --volume|-v)   VOLUME="${2:?}"; shift ;;
+    --volume|-v)   VOLUME="${2:?}"; VOLUME_SET=1; shift ;;
     --inner-users) INNER="${2:?--inner-users needs single|multi}"; shift ;;
     --multi)       INNER=multi ;;
     --git)         GIT_MODE="${2:?--git needs gitserver|local}"; shift ;;
     --git-port)    GIT_PUBLISH="${2:?--git-port needs HOST:PORT}"; shift ;;
     --seed)        SEED="${2:?--seed needs a file}"; shift ;;
     --no-volume)   NO_VOLUME=1 ;;
-    --state-dir)   STATE_DIR="${2:?--state-dir needs a dir}"; shift ;;
-    --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; shift ;;
+    --state-dir)   STATE_DIR="${2:?--state-dir needs a dir}"; STATE_SET=1; shift ;;
+    --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; CONFIG_SET=1; shift ;;
     --no-mounts)   NO_MOUNTS=1 ;;
     -h|--help)     sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    -*)            die "unknown option '$1'" ;;
+    --)            shift; CMDARGS+=("$@"); break ;;
+    -*)            case "$CMD" in
+                     # arg-taking commands pass unknown dashes through
+                     # (`exec blue-launch -r env`, `dev-sync --check`)
+                     exec|dev-sync) CMDARGS+=("$1") ;;
+                     *)             die "unknown option '$1'" ;;
+                   esac ;;
     *)             if [ -z "$CMD" ]; then CMD="$1"; else CMDARGS+=("$1"); fi ;;
   esac
   shift
@@ -109,8 +122,8 @@ resolve_publish() {
 }
 
 wait_health() {
-  local i
-  for i in $(seq 1 240); do
+  local i limit="${1:-240}"
+  for i in $(seq 1 "$limit"); do
     if dexec curl -sf --max-time 2 http://127.0.0.1:8766/health >/dev/null 2>&1; then
       echo "release: director healthy (env $ENV_NAME, http://$(resolve_publish)/)"
       return 0
@@ -139,6 +152,56 @@ cmd_build() {
     "$ROOT"
 }
 
+# build_mount_args — the /data volume + the durable-state host binds,
+# shared by `up` and `dev`. Fills MOUNT_ARGS.
+MOUNT_ARGS=()
+build_mount_args() {
+  MOUNT_ARGS=()
+  [ "$NO_VOLUME" = 1 ] || MOUNT_ARGS+=(-v "$VOLUME:/data")
+  if [ "$NO_MOUNTS" = 0 ]; then
+    # All durable user state lives on host binds — `docker rmi` + `rm`
+    # loses nothing. /data/config holds the keeper vault + the ssh
+    # identity + the tailscale node key: keep it owner-only (0700).
+    mkdir -p "$STATE_DIR/home" "$STATE_DIR/git" "$STATE_DIR/homes" \
+             "$CONFIG_DIR" "$CONFIG_DIR/ssh" "$CONFIG_DIR/etc-blue" \
+             "$CONFIG_DIR/tailscale"
+    chmod 700 "$STATE_DIR" "$CONFIG_DIR" "$CONFIG_DIR/ssh" \
+              "$CONFIG_DIR/etc-blue" "$CONFIG_DIR/tailscale"
+    MOUNT_ARGS+=(
+      -v "$STATE_DIR/home:/data/home"
+      -v "$STATE_DIR/git:/data/git"
+      -v "$STATE_DIR/homes:/data/homes"
+      -v "$CONFIG_DIR:/data/config"
+      -v "$CONFIG_DIR/ssh:/data/ssh"
+      -v "$CONFIG_DIR/etc-blue:/data/etc-blue"
+      -v "$CONFIG_DIR/tailscale:/data/tailscale")
+  fi
+}
+
+# dev_vol_prefix — volume namespace for a dev container. With the
+# default name it is `blue-director-dev-*` (never shares the prod
+# lane's `blue-director-data`); with a custom --name it is `<name>-*`.
+dev_vol_prefix() {
+  if [ "$NAME" = blue-director ]; then echo "$NAME-dev"; else echo "$NAME"; fi
+}
+
+# dev_volumes — named toolchain caches shadowing the mounted checkout's
+# venvs/node_modules/dist, mirroring docker-single's VOLUME_MAP: a Linux
+# toolchain never clobbers the host tree, and the caches survive `down`
+# (clean drops them) so later dev boots are near-instant. $1 = prefix.
+dev_volumes() {
+  echo "$1-venv:/opt/blue/.venv"
+  echo "$1-venv-pkeeper:/opt/blue/port-keeper/.venv"
+  [ -d "$ROOT/blue-agent/.venv" ] \
+    && echo "$1-venv-agent:/opt/blue/blue-agent/.venv"
+  [ -d "$ROOT/echo-acp/.venv" ] \
+    && echo "$1-venv-echo:/opt/blue/echo-acp/.venv"
+  echo "$1-node-modules:/opt/blue/blueclient/node_modules"
+  echo "$1-dist:/opt/blue/blueclient/dist"
+  echo "$1-uvcache:/root/.cache/uv"
+  echo "$1-npm:/root/.npm"
+}
+
 cmd_up() {
   "${docker_cmd[@]}" info >/dev/null 2>&1 \
     || die "docker daemon unreachable — start it first"
@@ -154,25 +217,8 @@ cmd_up() {
     -e "BLUE_ENV=$ENV_NAME"
     -e "BLUE_INNER_USERS=$INNER"
     -e "BLUE_GIT=$GIT_MODE")
-  [ "$NO_VOLUME" = 1 ] || run_args+=(-v "$VOLUME:/data")
-  if [ "$NO_MOUNTS" = 0 ]; then
-    # All durable user state lives on host binds — `docker rmi` + `rm`
-    # loses nothing. /data/config holds the keeper vault + the ssh
-    # identity + the tailscale node key: keep it owner-only (0700).
-    mkdir -p "$STATE_DIR/home" "$STATE_DIR/git" "$STATE_DIR/homes" \
-             "$CONFIG_DIR" "$CONFIG_DIR/ssh" "$CONFIG_DIR/etc-blue" \
-             "$CONFIG_DIR/tailscale"
-    chmod 700 "$STATE_DIR" "$CONFIG_DIR" "$CONFIG_DIR/ssh" \
-              "$CONFIG_DIR/etc-blue" "$CONFIG_DIR/tailscale"
-    run_args+=(
-      -v "$STATE_DIR/home:/data/home"
-      -v "$STATE_DIR/git:/data/git"
-      -v "$STATE_DIR/homes:/data/homes"
-      -v "$CONFIG_DIR:/data/config"
-      -v "$CONFIG_DIR/ssh:/data/ssh"
-      -v "$CONFIG_DIR/etc-blue:/data/etc-blue"
-      -v "$CONFIG_DIR/tailscale:/data/tailscale")
-  fi
+  build_mount_args
+  run_args+=("${MOUNT_ARGS[@]}")
   [ -z "$GIT_PUBLISH" ] || run_args+=(-p "$GIT_PUBLISH:8011")
   if [ -n "$SEED" ]; then
     [ -f "$SEED" ] || die "--seed not found: $SEED"
@@ -181,6 +227,68 @@ cmd_up() {
   run_args+=("$IMAGE")
   "${docker_cmd[@]}" "${run_args[@]}" >/dev/null
   wait_health
+}
+
+cmd_dev() {
+  "${docker_cmd[@]}" info >/dev/null 2>&1 \
+    || die "docker daemon unreachable — start it first"
+  case "$(container_state)" in
+    "")        ;;
+    running)   die "container already running — dev-sync, reload, or down first" ;;
+    *)         die "container exists ($(container_state)) — down or: docker rm $NAME" ;;
+  esac
+  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 || cmd_build
+
+  # Throwaway state by default — a dev workbench must not touch a real
+  # deployment's dirs; --state-dir/--config-dir opt into persistence.
+  if [ "$NO_MOUNTS" = 0 ]; then
+    local tmpbase="${BLUE_DEV_TMP:-$HOME/.cache}"
+    mkdir -p "$tmpbase"
+    [ "$STATE_SET" = 1 ] \
+      || STATE_DIR="$(mktemp -d "$tmpbase/release-dev-state.XXXXXX")"
+    [ "$CONFIG_SET" = 1 ] \
+      || CONFIG_DIR="$(mktemp -d "$tmpbase/release-dev-config.XXXXXX")"
+  fi
+  # A dev /data volume of its own — never shares the prod lane's.
+  local vol_prefix
+  vol_prefix="$(dev_vol_prefix)"
+  { [ "$VOLUME_SET" = 1 ] || [ "$NO_VOLUME" = 1 ]; } \
+    || VOLUME="$vol_prefix-data"
+
+  local run_args=(run -d --init --name "$NAME" --hostname blue-director
+    --entrypoint /opt/blue/docker/release/entrypoint.sh
+    -p "$PUBLISH"
+    -e "BLUE_ENV=$ENV_NAME"
+    -e "BLUE_INNER_USERS=$INNER"
+    -e "BLUE_GIT=$GIT_MODE"
+    -e BLUE_DEV_SOURCE=1
+    -v "$ROOT:/opt/blue")
+  local v
+  while IFS= read -r v; do run_args+=(-v "$v"); done \
+    < <(dev_volumes "$vol_prefix")
+  build_mount_args
+  run_args+=("${MOUNT_ARGS[@]}")
+  [ -z "$GIT_PUBLISH" ] || run_args+=(-p "$GIT_PUBLISH:8011")
+  if [ -n "$SEED" ]; then
+    [ -f "$SEED" ] || die "--seed not found: $SEED"
+    run_args+=(-v "$SEED:/seed/users.yaml:ro" -e BLUE_USERS_SEED=/seed/users.yaml)
+  fi
+  run_args+=("$IMAGE")
+  "${docker_cmd[@]}" "${run_args[@]}" >/dev/null
+  echo "release: dev container — $ROOT mounted at /opt/blue"
+  [ "$NO_MOUNTS" = 1 ] || \
+    echo "release: throwaway state $STATE_DIR + $CONFIG_DIR (wipe freely)"
+  echo "release: iterate with '$0 --name $NAME dev-sync <stage>' + 'exec blue-launch -r <svc>'"
+  # First boot populates the toolchain volumes (uv sync + npm ci +
+  # vite build inside the entrypoint) — allow real time for it.
+  wait_health 900
+}
+
+cmd_dev_sync() {
+  [ "$(container_state)" = running ] || die "no running container — 'dev' first"
+  # By path, not PATH: in dev the mounted twin runs; on an image
+  # predating blue-sync this still resolves (the checkout IS the mount).
+  dexec bash /opt/blue/docker/release/sync.sh "${CMDARGS[@]:-all}"
 }
 
 cmd_smoke() {
@@ -289,6 +397,11 @@ cmd_clean() {
   "${docker_cmd[@]}" rmi "$IMAGE" >/dev/null 2>&1 || true
   [ "$NO_VOLUME" = 1 ] || \
     "${docker_cmd[@]}" volume rm -f "$VOLUME" >/dev/null 2>&1 || true
+  "${docker_cmd[@]}" volume rm -f "$(dev_vol_prefix)-data" >/dev/null 2>&1 || true
+  local dvols
+  dvols="$("${docker_cmd[@]}" volume ls -q --filter "name=$(dev_vol_prefix)-" 2>/dev/null || true)"
+  # shellcheck disable=SC2086
+  [ -z "$dvols" ] || "${docker_cmd[@]}" volume rm -f $dvols >/dev/null 2>&1 || true
   echo "release: image + volume removed"
   [ "$NO_MOUNTS" = 1 ] || \
     echo "release: host state kept — $STATE_DIR, $CONFIG_DIR (delete by hand to wipe)"
@@ -316,6 +429,8 @@ cmd_logs() {
 case "$CMD" in
   build)   cmd_build ;;
   up)      cmd_up ;;
+  dev)     cmd_dev ;;
+  dev-sync) cmd_dev_sync ;;
   smoke)   cmd_smoke ;;
   setup)   cmd_setup ;;
   reload)  cmd_reload ;;

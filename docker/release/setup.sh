@@ -33,6 +33,13 @@
 #   clients:<user>                            web-login credential
 set -euo pipefail
 
+# Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): re-exec the mounted
+# twin so orchestration edits apply without an image rebuild.
+if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
+  _dev="/opt/blue/docker/release/setup.sh"
+  [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$_dev" ] || exec bash "$_dev" "$@"
+fi
+
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
 CONF=/root/.config/blue-director
 ENV_NAME="${BLUE_ENV:-prod}"

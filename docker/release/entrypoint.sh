@@ -14,6 +14,14 @@
 # graceful env teardown.
 set -euo pipefail
 
+# Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): the checkout is mounted
+# over /opt/blue; re-exec the mounted twin so orchestration edits apply
+# without an image rebuild.
+if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
+  _dev="/opt/blue/docker/release/entrypoint.sh"
+  [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$_dev" ] || exec bash "$_dev" "$@"
+fi
+
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
 SRC=/opt/blue
 CONF=/root/.config/blue-director
@@ -39,6 +47,16 @@ WATCHDOG_PID="" SLEEP_PID=""
 
 echo ">> provisioning (env $ENV_NAME)"
 blue-provision
+
+# Dev mode: the toolchain dirs are named cache volumes shadowing the
+# mount — empty on the first dev boot (the .dockerignore keeps them out
+# of the image). Populate them once; later boots skip straight to launch.
+if [ "${BLUE_DEV_SOURCE:-}" = 1 ] \
+   && ! "$SRC/.venv/bin/python" -c 'pass' >/dev/null 2>&1; then
+  echo ">> dev mode: populating toolchain volumes (first boot — sync all)"
+  # The mounted copy directly — the image's blue-sync may predate it.
+  "$SRC/docker/release/sync.sh" all
+fi
 
 # tailscaled — userspace networking works unprivileged inside a
 # container (no /dev/net/tun, no NET_ADMIN) and still serves

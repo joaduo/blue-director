@@ -19,6 +19,9 @@
 #   --context NAME   docker context   (default: active)
 #   --env NAME       inner env        (default release-e2e — 'e2e' is
 #                    reserved: the launcher rewrites it to dev_e2e)
+#   --dev            boot via `stack.sh dev` instead of `up` — the
+#                    checkout mounts at /opt/blue and the env runs the
+#                    LIVE source (toolchain cache volumes keep it fast)
 #   --keep           keep the container + temp state dirs on exit
 #                    (debugging — print their paths, skip teardown)
 #
@@ -43,6 +46,7 @@ IMAGE="blue-director:local"
 CONTEXT=""
 ENV_NAME="release-e2e"
 KEEP=0
+DEV=0
 
 die()  { echo "release-e2e: $*" >&2; exit 1; }
 warn() { echo "release-e2e: $*" >&2; }
@@ -55,6 +59,7 @@ while [ $# -gt 0 ]; do
     --image)   IMAGE="${2:?}"; shift ;;
     --context) CONTEXT="${2:?}"; shift ;;
     --env)     ENV_NAME="${2:?}"; shift ;;
+    --dev)     DEV=1 ;;
     --keep)    KEEP=1 ;;
     -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     fast|live) [ -z "$LANE" ] || die "two lanes given"; LANE="$1" ;;
@@ -123,11 +128,14 @@ boot() {
   # --no-volume + mktemp state/config binds: the vault, env home and
   # store live in the two throwaway dirs — `down` + rm leaves nothing.
   # The web client publishes on an ephemeral host port (5177 must be
-  # bound; the runner asserts it via the resolved mapping).
+  # bound; the runner asserts it via the resolved mapping). --dev boots
+  # `stack.sh dev`: the live checkout mounts at /opt/blue.
+  local boot_cmd=up
+  [ "$DEV" = 1 ] && boot_cmd=dev
   "$STACK" --name "$NAME" ${CONTEXT:+--context "$CONTEXT"} \
     --env "$ENV_NAME" --image "$IMAGE" \
     --state-dir "$STATE_DIR" --config-dir "$CONFIG_DIR" \
-    --no-volume --publish 127.0.0.1:0:5177 up
+    --no-volume --publish 127.0.0.1:0:5177 "$boot_cmd"
 
   say "waiting for the full env (secagent + sidecar + client)"
   wait_services
