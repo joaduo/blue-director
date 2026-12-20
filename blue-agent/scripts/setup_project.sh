@@ -63,9 +63,11 @@ log() { echo "setup_project[$PROJECT_NAME]: $*"; }
 
 # -- break-glass: caller == agent user -----------------------------------------
 # The project is the caller's own checkout — nothing to provision,
-# nothing to re-group. Verify only.
-if [ "$AGENT_USER" = "$(id -un)" ]; then
-    [ -d "$PROJECT_PATH" ] || { echo "setup_project: $PROJECT_PATH missing" >&2; exit 1; }
+# nothing to re-group. Verify only when it already exists; a missing
+# path on a remote-registered project (canonical gitserver) falls
+# through to the clone path — the first dispatch materializes the
+# checkout, same as for dedicated agent users.
+if [ "$AGENT_USER" = "$(id -un)" ] && [ -d "$PROJECT_PATH" ]; then
     agent_skel_inject
     log "self-user project — verify only"
     exit 0

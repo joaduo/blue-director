@@ -115,7 +115,10 @@ agent:
     permission:
       mode: bypass
   runner:
-    agents: [devin, claude]
+    # echo is the zero-credential dispatch backend — a deterministic
+    # ACP test agent, useful for smoke-testing a deployment before
+    # keys are enrolled (and the e2e fast lane's dispatch target).
+    agents: [devin, claude, echo]
     projects_paths: []
     # blue-agent repo-relative lifecycle scripts (same defaults
     # docs/agent_config.example.yaml ships).

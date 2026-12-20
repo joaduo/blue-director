@@ -59,6 +59,18 @@ grep -qxF "$line" /etc/blue/authorized_keys \
   || echo "$line" >> /etc/blue/authorized_keys
 chmod 644 /etc/blue/authorized_keys
 
+# bsec's wire verbs (`project_create` mints, `seed_store_repo`,
+# guarded deletes) resolve the client key at the docker-multi layout
+# path ~/.config/blue-director/docker/gitserver_id_ed25519 — inside
+# the fat container the enrolled identity is root's key, so alias
+# the expected path to it (`_keypair()` only generates when the
+# files are absent).
+mkdir -p /root/.config/blue-director/docker
+ln -sfn /root/.ssh/id_ed25519 \
+  /root/.config/blue-director/docker/gitserver_id_ed25519
+ln -sfn /root/.ssh/id_ed25519.pub \
+  /root/.config/blue-director/docker/gitserver_id_ed25519.pub
+
 # sshd as a container process — the dedicated image runs `sshd -D` as
 # its entrypoint; here the fat container's init is `sleep infinity`, so
 # plain daemon mode is the lifecycle (provision re-asserts, `reset`

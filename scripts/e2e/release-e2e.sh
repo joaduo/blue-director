@@ -17,7 +17,8 @@
 #   --name NAME      container name   (default blue-rel-e2e-<lane>)
 #   --image IMG      image ref        (default blue-director:local)
 #   --context NAME   docker context   (default: active)
-#   --env NAME       inner env        (default e2e)
+#   --env NAME       inner env        (default release-e2e — 'e2e' is
+#                    reserved: the launcher rewrites it to dev_e2e)
 #   --keep           keep the container + temp state dirs on exit
 #                    (debugging — print their paths, skip teardown)
 #
@@ -25,6 +26,12 @@
 # GROQ_API_KEY and GITHUB_TOKEN are optional. Read from the
 # environment, or from a gitignored .env.release-e2e at the repo root
 # (KEY=value lines — never committed).
+#
+# Temp dirs live under ${BLUE_RELEASE_E2E_TMP:-$HOME/.cache} — NOT
+# /tmp: bind-mount sources resolve on the docker DAEMON's filesystem,
+# and /tmp is not host-shared on Docker Desktop / colima (the VM
+# would silently autocreate its own empty dirs, and stale state would
+# leak between runs).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -34,7 +41,7 @@ LANE=""
 NAME=""
 IMAGE="blue-director:local"
 CONTEXT=""
-ENV_NAME="e2e"
+ENV_NAME="release-e2e"
 KEEP=0
 
 die()  { echo "release-e2e: $*" >&2; exit 1; }
@@ -104,8 +111,10 @@ boot() {
   [ -z "$(container_state)" ] \
     || die "container '$NAME' already exists — docker rm -f $NAME, or --name/--keep"
 
-  STATE_DIR="$(mktemp -d /tmp/release-e2e-state.XXXXXX)"
-  CONFIG_DIR="$(mktemp -d /tmp/release-e2e-config.XXXXXX)"
+  local tmpbase="${BLUE_RELEASE_E2E_TMP:-$HOME/.cache}"
+  mkdir -p "$tmpbase"
+  STATE_DIR="$(mktemp -d "$tmpbase/release-e2e-state.XXXXXX")"
+  CONFIG_DIR="$(mktemp -d "$tmpbase/release-e2e-config.XXXXXX")"
   chmod 700 "$STATE_DIR" "$CONFIG_DIR"
 
   say "booting $NAME (image $IMAGE, env $ENV_NAME)"
@@ -119,6 +128,9 @@ boot() {
     --env "$ENV_NAME" --image "$IMAGE" \
     --state-dir "$STATE_DIR" --config-dir "$CONFIG_DIR" \
     --no-volume --publish 127.0.0.1:0:5177 up
+
+  say "waiting for the full env (secagent + sidecar + client)"
+  wait_services
 
   say "enrolling throwaway web-login client"
   E2E_AUTH="$(dexec bash -c '
@@ -150,16 +162,30 @@ wait_health() {
 }
 
 # chat TEXT — one /chat turn on the active conversation; prints the
-# reply field verbatim (a tool JSON dump for __cmd: prompts).
+# reply field verbatim (a tool JSON dump for __cmd: prompts), or the
+# raw body when it isn't JSON (500 pages).
 chat() {
   dexec bash -s -- "$1" <<'EOS'
     set -e
     payload="$(jq -nc --arg t "$1" '{text:$t}')"
-    curl -sS --max-time 900 -u "$E2E_AUTH" \
+    body="$(curl -sS --max-time 900 -u "$E2E_AUTH" \
       -X POST http://127.0.0.1:8766/chat \
-      -H 'content-type: application/json' -d "$payload" \
-      | jq -r '.reply // .'
+      -H 'content-type: application/json' -d "$payload")"
+    printf '%s' "$body" | jq -r '.reply // .' 2>/dev/null \
+      || printf '%s' "$body"
 EOS
+}
+
+# wait_services — every declared env service healthy (-S env probes
+# ports + health endpoints; the bare /health gate covers the director
+# only).
+wait_services() {
+  local i
+  for i in $(seq 1 120); do
+    dexec blue-launch -S env >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  die "env services never came up — docker logs $NAME"
 }
 
 # jget JSON EXPR — jq inside the container (jq is baked into the
@@ -197,10 +223,19 @@ lane_fast() {
   dexec blue-setup --check || die "blue-setup --check failed"
 
   step "project_create release-e2e (canonical gitserver remote)"
-  reply="$(chat '__cmd:project_create {"name":"release-e2e"}')"
+  # github defaults ON for minting — no identity exists in the
+  # zero-credential lane, so mint the gitserver-store remote only.
+  reply="$(chat '__cmd:project_create {"name":"release-e2e","github":false}')"
   no_error "$reply"
-  reply="$(chat '__cmd:list_projects')"
-  contains 'release-e2e' "$reply"
+  # ConfigWatcher hot-reloads agent_config.yaml asynchronously —
+  # poll until the registration lands in the running server.
+  local i
+  for i in $(seq 1 30); do
+    reply="$(chat '__cmd:list_projects')"
+    grep -q 'release-e2e' <<<"$reply" && break
+    [ "$i" = 30 ] && die "project never appeared in list_projects: $reply"
+    sleep 1
+  done
   say "project registered"
 
   step "plan draft + dispatch_plan (agent: echo)"
@@ -252,12 +287,15 @@ lane_fast() {
   "${docker_cmd[@]}" restart "$NAME" >/dev/null
   wait_health
   # Regression: stale daemon pidfiles in ~/.cache once made -r refuse
-  # with "another user's service" after a container restart.
+  # with "another user's service" after a container restart. The web
+  # client re-bundles on start — give the env time before asserting.
+  wait_services
   dexec blue-launch -S env \
     || die "post-restart -S env reports unhealthy services"
   dexec blue-launch -r env \
     || die "post-restart 'blue-launch -r env' failed (stale-pidfile regression?)"
   wait_health
+  wait_services
   reply="$(chat 'release-e2e-after-restart')"
   contains 'release-e2e-after-restart' "$reply"
   say "post-restart echo turn ok"
