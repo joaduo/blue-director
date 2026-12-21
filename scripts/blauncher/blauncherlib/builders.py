@@ -95,6 +95,21 @@ class BuildersMixin:
             f"--port {self.secagent_port} "
             f"--config '{self.home_dir}/temp/secagent-config.json'")
 
+    # The client's Host allow-list value: the operator's
+    # BLUE_WEB_CLIENT_ALLOW_HOST plus the tailnet name this env is
+    # published under (--ts-port), resolved live from tailscaled —
+    # vite's Host check (dev and preview alike) then accepts the
+    # remote Host with no manual export, on Linux and inside the
+    # release container too where bdocker's allow_env stays off.
+    def web_allow_hosts(self):
+        hosts = [h.strip()
+                 for h in self.environ.get("BLUE_WEB_CLIENT_ALLOW_HOST",
+                                           "").split(",") if h.strip()]
+        ts_host = self.ts_client_host()
+        if ts_host and ts_host not in hosts:
+            hosts.append(ts_host)
+        return ",".join(hosts)
+
     def web_client_env(self):
         return (
             f"{self.win_pk_env} {self.win_repo_env} "
@@ -103,7 +118,7 @@ class BuildersMixin:
             f"BLUEBUTTON_AGENT_PORT={self.agent_port} "
             f"BLUE_WEB_CLIENT_PORT={self.client_port} "
             f"BLUE_WEB_CLIENT_ALLOW_HOST="
-            f"'{self.environ.get('BLUE_WEB_CLIENT_ALLOW_HOST', '')}'")
+            f"'{self.web_allow_hosts()}'")
 
     def build_cmd_client(self):
         return (

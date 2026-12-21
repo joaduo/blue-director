@@ -152,7 +152,10 @@ summarized in `docs/project-features/docker-runtime.md`.
   Every server listens on loopback only.
 - Host allow-lists (one env var per service, comma-separated,
   `.suffix`/`*` wildcards, loopback always allowed):
-  `BLUE_WEB_CLIENT_ALLOW_HOST` → vite `server.allowedHosts`;
+  `BLUE_WEB_CLIENT_ALLOW_HOST` → vite `server.allowedHosts` (a
+  `--ts-port` env merges the published tailnet hostname itself — the
+  launcher reads it from `tailscale serve status`, or `status --json`
+  before the mounts apply, when building the client window);
   `BLUE_DIRECTOR_ALLOW_ORIGIN`/`VOICE_SERVER_ALLOW_ORIGIN` →
   `bluedirector/net_access.py` `OriginGate` (ASGI, HTTP + WS);
   `PKEEPER_SERVER_ALLOW_ORIGIN` → Port Keeper. Requests without `Origin`

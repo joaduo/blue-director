@@ -237,7 +237,7 @@ Env vars on `docker run -e`:
 | `BLUE_GIT_PORT` | `8011` | store sshd port |
 | `BLUE_USERS_SEED` | `docker/release/users.yaml` | multi-lane account seed (`{env}` placeholders ok) |
 | `BLUE_WEB_CLIENT_BIND` | — | client listener bind — `launch.sh` exports `0.0.0.0` so the publish mapping reaches the Caddy listener |
-| `BLUE_WEB_CLIENT_ALLOW_HOST` | — | extra hostnames vite's Host check accepts — only on the `--preview` fallback path; the Caddy listener has no Host check |
+| `BLUE_WEB_CLIENT_ALLOW_HOST` | — | extra hostnames vite's Host check accepts (comma-separated) — only on the `--preview` fallback path; the Caddy listener has no Host check. When the stack is published on the tailnet (`--ts-port`), the launcher derives the published hostname from tailscaled itself (`serve status`, falling back to `status --json`'s Self.DNSName) and merges it in — no manual `-e` needed. On images predating that, pass `-e BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net` at `docker run` so `vite preview` accepts the published Host |
 
 Per-env config files are seeded once under `/data/config/blue-director/`
 (`<env>.config.yaml`, `<env>.agent_config.yaml`) — edit them freely;

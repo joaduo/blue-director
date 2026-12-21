@@ -1098,6 +1098,91 @@ https://box.ts.net:8443 (tailnet only)
         self.assertIn("published (/ /agent)", out.getvalue())
 
 
+class TestWebAllowHosts(unittest.TestCase):
+    """web_allow_hosts — the client window's Host allow-list: the
+    operator's BLUE_WEB_CLIENT_ALLOW_HOST plus the tailnet hostname
+    derived live from tailscaled when --ts-port publishes the env."""
+
+    SERVE = """https://box.ts.net:443 (tailnet only)
+|-- / proxy http://127.0.0.1:5177
+|-- /agent proxy http://127.0.0.1:8766
+https://box.ts.net:8443 (tailnet only)
+|-- /other proxy http://127.0.0.1:9999
+"""
+    STATUS_JSON = '{"Self": {"DNSName": "box.ts.net."}}'
+
+    def ts_launcher(self, serve_rc=0, serve_out="", status_out="", **kw):
+        l = launcher(**kw)
+        l.ts_cli = lambda: "ts"
+
+        def fake_run(argv, capture=False, env_extra=None, cwd=None):
+            argv = [str(a) for a in argv]
+            if argv[1:] == ["serve", "status"]:
+                return mock.Mock(returncode=serve_rc, stdout=serve_out)
+            if argv[1:] == ["status", "--json"]:
+                return mock.Mock(returncode=0, stdout=status_out)
+            return mock.Mock(returncode=1, stdout="")
+
+        l.run = mock.Mock(side_effect=fake_run)
+        return l
+
+    def test_serve_host_parses_bound_block(self):
+        l = self.ts_launcher(serve_out=self.SERVE, ts_port="8443")
+        self.assertEqual(l.ts_serve_host("ts"), "box.ts.net")
+
+    def test_host_from_serve_status(self):
+        l = self.ts_launcher(serve_out=self.SERVE, ts_port="443")
+        self.assertEqual(l.ts_client_host(), "box.ts.net")
+        self.assertEqual(l.web_allow_hosts(), "box.ts.net")
+        self.assertIn("BLUE_WEB_CLIENT_ALLOW_HOST='box.ts.net'",
+                      l.web_client_env())
+
+    def test_operator_list_preserved_and_merged(self):
+        l = self.ts_launcher(serve_out=self.SERVE, ts_port="443",
+                             environ={"PATH": os.environ["PATH"],
+                                      "HOME": tempfile.gettempdir(),
+                                      "BLUE_WEB_CLIENT_ALLOW_HOST":
+                                          "extra.example.com"})
+        self.assertEqual(l.web_allow_hosts(),
+                         "extra.example.com,box.ts.net")
+        # Already listed → not appended twice.
+        l.environ["BLUE_WEB_CLIENT_ALLOW_HOST"] = "box.ts.net"
+        self.assertEqual(l.web_allow_hosts(), "box.ts.net")
+
+    def test_fallback_to_self_dnsname(self):
+        """Serve-status unavailable/empty (mounts not applied on a
+        first boot) → the machine's own MagicDNS name."""
+        l = self.ts_launcher(serve_rc=1, status_out=self.STATUS_JSON,
+                             ts_port="443")
+        self.assertEqual(l.ts_client_host(), "box.ts.net")
+        self.assertEqual(l.web_allow_hosts(), "box.ts.net")
+        # A matching block on another port falls through to the same
+        # fallback.
+        l = self.ts_launcher(serve_out=self.SERVE,
+                             status_out=self.STATUS_JSON, ts_port="9999")
+        self.assertEqual(l.ts_client_host(), "box.ts.net")
+
+    def test_no_ts_port_keeps_operator_env(self):
+        l = launcher(environ={"PATH": os.environ["PATH"],
+                              "HOME": tempfile.gettempdir(),
+                              "BLUE_WEB_CLIENT_ALLOW_HOST": "a.example.com"})
+        l.run = mock.Mock(side_effect=AssertionError("no ts probes"))
+        l.ts_cli = mock.Mock(side_effect=AssertionError("no ts probes"))
+        self.assertEqual(l.web_allow_hosts(), "a.example.com")
+
+    def test_no_cli_or_login_leaves_list_unchanged(self):
+        l = launcher(ts_port="443")
+        l.ts_cli = lambda: ""
+        self.assertEqual(l.ts_client_host(), "")
+        l = self.ts_launcher(serve_rc=1, status_out="", ts_port="443")
+        self.assertEqual(l.ts_client_host(), "")
+        # Not logged in — `status --json` without Self.DNSName.
+        l = self.ts_launcher(serve_rc=1,
+                             status_out='{"BackendState": "NeedsLogin"}',
+                             ts_port="443")
+        self.assertEqual(l.ts_client_host(), "")
+
+
 class TestDockerPlumbing(unittest.TestCase):
     """docker_detect / docker_bringup / svc_restart mapping — the bsec
     probes the launcher emits and the argv it derives from them."""

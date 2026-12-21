@@ -11,6 +11,7 @@ The key joins the `env` group only while TS_PORT is set (svc_group).
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -70,6 +71,48 @@ class TailscaleMixin:
         if self.environ.get("TAILNET_NAME"):
             return f"https://{self.environ['TAILNET_NAME']}:{self.ts_port}"
         return f"https://<machine>.ts.net:{self.ts_port}"
+
+    # The DNS name `serve status` binds to :$TS_PORT — '' when no block
+    # matches (mounts not applied yet, or other ports only).
+    def ts_serve_host(self, ts):
+        out = self.run([ts, "serve", "status"], capture=True)
+        if out.returncode != 0:
+            return ""
+        for line in out.stdout.splitlines():
+            m = re.match(r"^https://(\S+)", line)
+            if not m:
+                continue
+            netloc = m.group(1)
+            p = netloc.rsplit(":", 1)[-1] if ":" in netloc else "443"
+            if p == str(self.ts_port):
+                return netloc.rsplit(":", 1)[0] if ":" in netloc else netloc
+        return ""
+
+    # The hostname this env is reachable at on the tailnet — the live
+    # serve config once mounted, else the machine's own MagicDNS name
+    # (`status --json` Self.DNSName): a first-boot client window builds
+    # before `-s tail` applies, but the name is knowable the moment the
+    # machine joins. '' without --ts-port, without the CLI, or before
+    # the machine logs into a tailnet.
+    def ts_client_host(self):
+        if not self.ts_port:
+            return ""
+        ts = self.ts_cli()
+        if not ts:
+            return ""
+        host = self.ts_serve_host(ts)
+        if host:
+            return host
+        out = self.run([ts, "status", "--json"], capture=True)
+        if out.returncode == 0:
+            try:
+                dns = (json.loads(out.stdout).get("Self") or {}) \
+                    .get("DNSName", "")
+            except ValueError:
+                dns = ""
+            if dns:
+                return dns.rstrip(".")
+        return ""
 
     # `path backend-port` pairs of this env's :$TS_PORT block — the
     # canonical bdockerlib `serve status` parser:

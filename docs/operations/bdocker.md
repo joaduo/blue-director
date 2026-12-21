@@ -313,7 +313,12 @@ published env
 also exports the tailnet allow-lists (`TAILNET_NAME`,
 `BLUE_WEB_CLIENT_ALLOW_HOST`, `BLUE_DIRECTOR_ALLOW_ORIGIN`,
 `VOICE_SERVER_ALLOW_ORIGIN`) to its host windows and docker children —
-an operator's own values always win.
+an operator's own values always win. On Linux (and inside the release
+container) that export stays off; `--ts-port` still works because the
+launcher resolves the published hostname from tailscaled itself —
+`serve status` first, `status --json`'s Self.DNSName when the mounts
+aren't applied yet — and merges it into the client window's
+allow-list at build time.
 
 ## Ephemeral envs
 

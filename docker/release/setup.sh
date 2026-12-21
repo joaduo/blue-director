@@ -446,6 +446,11 @@ step_tailscale() {
     echo "RELEASE_TS_PORT=$ts_port" >> "$LANE_FILE"
   fi
   blue-launch -s tail --ts-port "$ts_port" || true
+  # The client window's Host allow-list bakes at window build — bounce
+  # it so a vite-preview client picks up the just-published tailnet
+  # name now (the launcher derives it from tailscaled; Caddy does no
+  # Host check, so for the default lane this restart is a no-op cost).
+  blue-launch -r web >/dev/null 2>&1 || true
   note "published — 'blue-launch -S tail' shows the tailnet URL"
 }
 
