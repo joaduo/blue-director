@@ -927,6 +927,242 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.bus.sent, [])
 
 
+class LoggingTest(unittest.TestCase):
+    """The outbound delivery trail: turn decision, send/queue/drain
+    and every drop leave id-correlated log lines so a missing reply
+    can be pinned to the hop that lost it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.config_path = Path(self.tmp.name) / "config.yaml"
+        write_config(self.config_path, outbound=[SENDER],
+                     director_url="ws://127.0.0.1:1")
+        cfg = client.Config(str(self.config_path))
+        self.bus = FakeBus()
+        self.svc = client.SmsClient(cfg, bus=self.bus)
+        self.app = FakeApp()
+        self.svc._apps.append(self.app)
+        self.svc.on_bus_hello({"type": "hello_ack", "ref": REF})
+        self.svc.on_sms_in(self.app, sms_in(SENDER, "hola"))  # session
+        self.prompt_tid = self.bus.of_type("prompt")[-1]["turn_id"]
+        self.bus.sent.clear()
+        self.logs = []
+        handler = logging.Handler()
+        handler.emit = lambda record: self.logs.append(record.getMessage())
+        logging.getLogger("blue-sms-client").addHandler(handler)
+        logging.getLogger("blue-sms-client").setLevel(logging.INFO)
+        self._handler = handler
+
+    def tearDown(self):
+        logging.getLogger("blue-sms-client").removeHandler(self._handler)
+        self.tmp.cleanup()
+
+    def feed(self, turn_id, *events, **end):
+        for ev in events:
+            ev.setdefault("type", "agent_message")
+            ev.setdefault("turn_id", turn_id)
+            ev.setdefault("ref", REF)
+            self.svc.on_bus_event(ev)
+        end.setdefault("type", "turn_end")
+        end.setdefault("turn_id", turn_id)
+        end.setdefault("ref", REF)
+        self.svc.on_bus_event(end)
+
+    # -- client -> app -----------------------------------------------------
+
+    def test_send_logs_id_dest_and_preview(self):
+        self.svc._send_sms(SENDER, "hola")
+        oid = [
+            m for m in self.app.sent if m.get("type") == "sms_out"
+        ][-1]["id"]
+        self.assertTrue(
+            any(f"sms_out {oid} to {SENDER!r}: 'hola'" in m
+                for m in self.logs), self.logs)
+
+    def test_queued_send_logs_id_and_preview(self):
+        self.svc._apps.clear()
+        self.svc._send_sms(SENDER, "queued body")
+        oid = self.svc._pending_out[0]["id"]
+        self.assertTrue(
+            any(f"queued sms_out {oid} to {SENDER!r}" in m
+                for m in self.logs), self.logs)
+        self.assertTrue(
+            any("'queued body'" in m for m in self.logs), self.logs)
+
+    def test_queue_overflow_names_the_dropped_id(self):
+        self.svc._apps.clear()
+        self.svc._send_sms(SENDER, "first")
+        first_id = self.svc._pending_out[0]["id"]
+        for i in range(client.PENDING_OUT_MAX):
+            self.svc._send_sms(SENDER, f"m{i}")
+        self.assertEqual(len(self.svc._pending_out),
+                         client.PENDING_OUT_MAX)
+        self.assertTrue(
+            any(f"dropped oldest sms_out {first_id} to {SENDER!r}" in m
+                for m in self.logs), self.logs)
+
+    def test_drain_logs_each_frame(self):
+        self.svc._apps.clear()
+        self.svc._send_sms(SENDER, "one")
+        self.svc._send_sms(SENDER, "two")
+        ids = [f["id"] for f in self.svc._pending_out]
+        self.svc._apps.append(self.app)
+        self.svc._drain_pending(self.app)
+        self.assertTrue(
+            any("draining 2 queued sms_out" in m for m in self.logs),
+            self.logs)
+        for oid in ids:
+            self.assertTrue(
+                any(f"drained sms_out {oid} to {SENDER!r}" in m
+                    for m in self.logs), self.logs)
+
+    def test_drain_aborted_by_dead_app_warns(self):
+        self.svc._apps.clear()
+        self.svc._send_sms(SENDER, "one")
+        dead = FakeApp()
+        dead.send = lambda obj: False
+        self.svc._drain_pending(dead)
+        self.assertEqual(len(self.svc._pending_out), 1)
+        self.assertTrue(
+            any("drain aborted" in m for m in self.logs), self.logs)
+
+    def test_failed_app_send_queues_with_warning(self):
+        self.app.send = lambda obj: False
+        self.svc._send_sms(SENDER, "hola")
+        self.assertEqual(len(self.svc._pending_out), 1)
+        self.assertTrue(
+            any("app send failed — queued" in m for m in self.logs),
+            self.logs)
+
+    def test_empty_body_drop_warns(self):
+        self.assertFalse(self.svc._send_sms(SENDER, "  "))
+        self.assertTrue(
+            any("empty body" in m for m in self.logs), self.logs)
+
+    # -- turn decision --------------------------------------------------------
+
+    def test_flush_decision_log(self):
+        self.feed("t1", {"text": "uno", "n": 0},
+                  {"text": "dos", "n": 1}, source_kind="user")
+        self.assertTrue(
+            any(f"turn t1 flush: 2 buffered msg(s) -> 1 sms_out to "
+                f"{SENDER!r}" in m and "v=last" in m
+                for m in self.logs), self.logs)
+
+    def test_all_quiet_turn_logs_reason(self):
+        self.feed("t2", {"text": "nota interna", "n": 0, "quiet": True},
+                  source_kind="user")
+        self.assertTrue(
+            any("turn t2 flush: nothing to send" in m
+                and "all messages quiet" in m
+                for m in self.logs), self.logs)
+
+    def test_automation_without_important_logs_reason(self):
+        self.feed("t3", {"text": "chatter", "n": 0,
+                         "source_kind": "automation"})
+        self.assertTrue(
+            any("turn t3 flush: nothing to send" in m
+                and "automation with no __IMPORTANT__" in m
+                for m in self.logs), self.logs)
+
+    def test_silent_turn_logs_reason(self):
+        self.svc.on_bus_event({
+            "type": "turn_end", "turn_id": self.prompt_tid, "ref": REF,
+            "source_kind": "user",
+        })
+        self.assertTrue(
+            any("nothing to send" in m and "no agent messages" in m
+                for m in self.logs), self.logs)
+
+    def test_no_destination_names_the_turn(self):
+        self.svc._close_session("test")
+        self.feed("t4", {"text": "hola?", "n": 0}, source_kind="user")
+        self.assertTrue(
+            any("turn t4 flush: no destination sender — dropped" in m
+                for m in self.logs), self.logs)
+
+    def test_merged_turn_logs_the_batch(self):
+        self.svc.on_bus_event({
+            "type": "turn_end", "turn_id": self.prompt_tid, "ref": REF,
+            "source_kind": "user", "merged_into": "batch1",
+        })
+        self.assertTrue(
+            any(f"turn {self.prompt_tid} merged into batch1" in m
+                for m in self.logs), self.logs)
+
+    def test_unqueued_turn_logs_the_drop(self):
+        self.svc.on_bus_event({
+            "type": "turn_end", "turn_id": self.prompt_tid, "ref": REF,
+            "source_kind": "user", "unqueued": True,
+        })
+        self.assertTrue(
+            any(f"turn {self.prompt_tid} unqueued" in m
+                for m in self.logs), self.logs)
+
+    def test_turn_end_on_a_moved_ref_logs_the_drop(self):
+        # Register a turn on the tracked ref, then move tracking out
+        # from under it before its turn_end arrives.
+        self.svc.on_bus_event({
+            "type": "agent_message", "turn_id": "t8", "ref": REF,
+            "source_kind": "user", "text": "x", "n": 0,
+        })
+        self.svc.on_bus_event(
+            {"type": "conversation_changed", "ref": "2026-12-07#002"})
+        self.svc.on_bus_event({
+            "type": "turn_end", "turn_id": "t8", "ref": REF,
+            "source_kind": "user",
+        })
+        self.assertTrue(
+            any("turn t8 ended on" in m and "while tracking" in m
+                for m in self.logs), self.logs)
+
+    def test_sms_session_end_without_session_logs(self):
+        self.svc._close_session("test")
+        self.logs.clear()
+        self.svc.on_bus_event({"type": "sms_session", "action": "end"})
+        self.assertTrue(
+            any("sms_session end — no live SMS session" in m
+                for m in self.logs), self.logs)
+
+    # -- delivery tracking -----------------------------------------------------
+
+    def test_delivery_eviction_warns(self):
+        for i in range(client.PENDING_DELIVERY_MAX + 1):
+            self.svc._send_sms(SENDER, f"m{i}")
+        self.assertTrue(
+            any("delivery tracking full — evicted sms_out" in m
+                for m in self.logs), self.logs)
+
+    def test_failed_ack_logs_error_code(self):
+        self.svc._send_sms(SENDER, "hola")
+        oid = [
+            m for m in self.app.sent if m.get("type") == "sms_out"
+        ][-1]["id"]
+        self.svc.handle(self.app, {
+            "type": "ack", "id": oid, "to": SENDER, "ok": False,
+            "state": "failed", "attempt": 4, "max_attempts": 4,
+            "error": "generic_failure", "error_code": 1,
+        })
+        self.assertTrue(
+            any("failed after 4 attempts" in m and "code=1" in m
+                for m in self.logs), self.logs)
+
+    def test_nonreporting_failure_logs_no_note(self):
+        self.svc._send_sms(SENDER, "hola", notify_on_failure=False)
+        oid = [
+            m for m in self.app.sent if m.get("type") == "sms_out"
+        ][-1]["id"]
+        self.svc.handle(self.app, {
+            "type": "ack", "id": oid, "to": SENDER, "ok": False,
+            "state": "failed", "attempt": 1, "max_attempts": 1,
+            "error": "radio_off",
+        })
+        self.assertTrue(
+            any("non-reporting send — no delivery-failure note" in m
+                for m in self.logs), self.logs)
+        self.assertEqual(self.bus.of_type("system_note"), [])
+
+
 class SessionTest(unittest.TestCase):
     """The mono-session: implicit open, phone handoff, bus-event and
     `ses=off` close, idle sweep — and who receives what while it lives."""

@@ -202,6 +202,55 @@ if it also fails, the failure is logged but raises no second note.
 With no director configured (echo mode) a final failure is logged
 only.
 
+## Debugging: the delivery trail
+
+Every outbound SMS leaves a log trail across the whole path —
+director turn → bus → client → app → radio — so a missing reply can
+be pinned to the hop that dropped it. Bus-side hops carry the
+`turn <tid>`; once a frame is minted, everything carries the
+`sms_out <id>` (`out` + 10 hex). Happy path is `INFO`, drops and
+failures `WARNING`.
+
+On the client (`blue-sms-client` logger):
+
+- **Director → client** (the crossing decision at `turn_end`):
+  `turn <tid> flush: N buffered msg(s) -> M sms_out to <dest>
+  (source=<kind> v=<verbosity>)` — or the reason nothing crossed:
+  `nothing to send to <dest> (all messages quiet | automation with no
+  __IMPORTANT__ | no agent messages | no non-empty text)`,
+  `no destination sender`, `<dest> not in outbound_senders`,
+  `turn <tid> merged into <tid2>`, `turn <tid> unqueued`,
+  `turn <tid> ended on <ref> while tracking <ref>`,
+  `turn <tid> ended untracked`.
+- **Client → app**: `sms_out <id> to <dest>: '<preview>'` when the
+  frame goes on the socket; `queued sms_out <id> to <dest>` while no
+  app is connected; `draining N queued sms_out` /
+  `drained sms_out <id> to <dest>` on the next connect. Drops warn:
+  `sms_out to <dest> dropped: empty body`,
+  `sms_out <id> ... app send failed — queued`,
+  `outbound queue full — dropped oldest sms_out <id>`,
+  `delivery tracking full — evicted sms_out <id>`,
+  `drain aborted: app link lost`.
+- **App → radio → ack**: the app logs (`AppLog` ring buffer — the
+  in-app Log screen, or logcat) `sms_out <id> accepted`,
+  `attempt n/m -> <dest>`, `sent to <dest>`, `retrying in Ns`,
+  `failed after n attempts`. The client mirrors each `ack` by id:
+  `retrying in Ns`, `sent on attempt n/m`,
+  `failed after n attempts (<error> code=N)` — plus one automated
+  `system_note` when reporting traffic terminally fails
+  (`non-reporting send — no delivery-failure note` marks the loop
+  guard), and `unknown/evicted delivery` for stale/duplicate acks.
+
+Where the client log actually lands:
+
+- **Dockerized env** (`blue-sms-<env>` container):
+  `bdocker -e <env> logs sms` — or `docker logs -f blue-sms-<env>`
+  directly.
+- **Host window** (the env's screen stack): `bdirector -<env> -x sms`
+  attaches the smsclient window (via bdocker: `bdocker -e <env> -x`
+  attaches the session). On the daemon supervisor backend,
+  `tail -f ~/.cache/blue-director/logs/<session>-*.log` instead.
+
 ## Control header (`__hdr`)
 
 A message's first line may be a compact control header — a

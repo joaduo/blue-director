@@ -666,7 +666,9 @@ class SmsClient:
             }
             self._pending_deliveries.move_to_end(frame["id"])
             while len(self._pending_deliveries) > PENDING_DELIVERY_MAX:
-                self._pending_deliveries.popitem(last=False)
+                evicted, _ = self._pending_deliveries.popitem(last=False)
+                LOG.warning("delivery tracking full — evicted sms_out "
+                            "%s; its ack resolves as unknown", evicted)
 
     def _send_sms(self, dest: str, text: str, fields: "dict | None" = None,
                   sim=None, notify_on_failure: bool = True) -> bool:
@@ -678,6 +680,7 @@ class SmsClient:
         if fields:
             body = format_header(fields) + ("\n" + text if text else "")
         if not body.strip():
+            LOG.warning("sms_out to %r dropped: empty body", dest)
             return False
         if sim is None:
             sim = self._senders.get(dest, {}).get("sim")
@@ -689,17 +692,28 @@ class SmsClient:
                 if not apps[0].send(out):
                     self._drop(apps[0])
                     self._pending_out.append(out)
+                    LOG.warning("sms_out %s to %r: app send failed — "
+                                "queued for the next connect",
+                                out["id"], dest)
                     return False
-                LOG.info("sms_out to %r: %r", dest, body[:80])
+                LOG.info("sms_out %s to %r: %r", out["id"], dest,
+                         body[:80])
                 return True
             if len(self._pending_out) >= PENDING_OUT_MAX:
-                self._pending_out.popleft()
-                LOG.warning("outbound queue full — dropped oldest SMS")
+                dropped = self._pending_out.popleft()
+                LOG.warning("outbound queue full — dropped oldest "
+                            "sms_out %s to %r", dropped["id"],
+                            dropped["to"])
             self._pending_out.append(out)
-            LOG.info("queued sms_out to %r (no app connected)", dest)
+            LOG.info("queued sms_out %s to %r (no app connected): %r",
+                     out["id"], dest, body[:80])
             return False
 
     def _drain_pending(self, app: AppConn):
+        with self._lock:
+            queued = len(self._pending_out)
+        if queued:
+            LOG.info("draining %d queued sms_out frame(s)", queued)
         while True:
             with self._lock:
                 if not self._pending_out or not app.alive:
@@ -707,10 +721,18 @@ class SmsClient:
                 frame = self._pending_out[0]
             if not app.send(frame):
                 self._drop(app)
+                with self._lock:
+                    left = len(self._pending_out)
+                LOG.warning("drain aborted: app link lost — %d "
+                            "sms_out frame(s) still queued", left)
                 return
             with self._lock:
                 if self._pending_out and self._pending_out[0] is frame:
                     self._pending_out.popleft()
+                preview = self._pending_deliveries.get(
+                    frame["id"], {}).get("text_preview")
+            LOG.info("drained sms_out %s to %r: %r",
+                     frame["id"], frame["to"], preview)
 
     # -- inbound path: SMS -> prompt ---------------------------------------
 
@@ -867,9 +889,11 @@ class SmsClient:
         # Nobody to report to without a bus leg — logged only.
         self._track_delivery(out, body, notify_on_failure=False)
         if app.send(out):
-            LOG.info("echoed sms_out to %r", sender)
+            LOG.info("echoed sms_out %s to %r", out["id"], sender)
         else:
             self._drop(app)
+            LOG.warning("echo sms_out %s to %r: app send failed — "
+                        "dropped", out["id"], sender)
 
     # -- outbound path: bus -> SMS -----------------------------------------
 
@@ -922,6 +946,8 @@ class SmsClient:
             # Secretary tool (`sms_session_end`) -> bus: the user asked
             # to end the SMS session — voice or an online UI. Silent.
             if ev.get("action") == "end":
+                if self._session is None:
+                    LOG.info("sms_session end — no live SMS session")
                 self._close_session("sms_session bus event")
         elif kind == "focus_refused":
             if ev.get("client_id") == self.config.client_id:
@@ -983,25 +1009,43 @@ class SmsClient:
                 # A folded report turn keeps its flag on the batch.
                 if self._report_turns.pop(turn_id, None) is not None:
                     self._report_turns[ev["merged_into"]] = True
-                self._turns.pop(turn_id, None)
+                tracked = self._turns.pop(turn_id, None) is not None
+                if sender is not None or tracked:
+                    LOG.info("turn %s merged into %s — its reply "
+                             "rides the batch turn",
+                             turn_id, ev["merged_into"])
                 return
             if ev.get("unqueued"):
-                self._turn_senders.pop(turn_id, None)
-                self._turns.pop(turn_id, None)
-                self._report_turns.pop(turn_id, None)
+                orphaned = (
+                    self._turn_senders.pop(turn_id, None) is not None
+                    or self._turns.pop(turn_id, None) is not None
+                    or self._report_turns.pop(turn_id, None) is not None
+                )
+                if orphaned:
+                    LOG.info("turn %s unqueued — reply dropped",
+                             turn_id)
                 return
             turn = self._turns.pop(turn_id, None)
             sender = self._turn_senders.pop(turn_id, None)
             report_turn = self._report_turns.pop(turn_id, None) is not None
             dest = sender or self._session_number()
             ref = self.tracked_ref()
-        if turn is None or turn.get("ref") != ref:
+        if turn is None:
+            if sender is not None:
+                LOG.info("turn %s ended untracked — reply to %r "
+                         "dropped (tracked ref %r)",
+                         turn_id, sender, ref)
             return
-        self._flush_turn(turn, dest, error=ev.get("error"),
+        if turn.get("ref") != ref:
+            LOG.info("turn %s ended on %r while tracking %r — "
+                     "reply to %r dropped",
+                     turn_id, turn.get("ref"), ref, dest)
+            return
+        self._flush_turn(turn_id, turn, dest, error=ev.get("error"),
                          notify=not report_turn)
 
-    def _flush_turn(self, turn: dict, dest: "str | None", error=None,
-                    notify: bool = True):
+    def _flush_turn(self, turn_id: str, turn: dict, dest: "str | None",
+                    error=None, notify: bool = True):
         """What of this turn crosses the air. User turns: non-quiet
         messages — the last one, or all of them under `v=all`.
         Automated turns: only `__IMPORTANT__`-marked ones. `notify`
@@ -1009,23 +1053,43 @@ class SmsClient:
         marked non-reporting so a failed one cannot loop a new
         system note."""
         if not dest:
-            LOG.info("turn flush: no destination sender — dropped")
+            LOG.info("turn %s flush: no destination sender — dropped",
+                     turn_id)
             return
         if not glob_match(self.config.outbound_senders, dest):
-            LOG.info("turn flush: %r not in outbound_senders", dest)
+            LOG.info("turn %s flush: %r not in outbound_senders",
+                     turn_id, dest)
             return
         msgs = [(n, text, quiet, imp)
                 for n, text, quiet, imp in turn["msgs"] if not quiet]
-        if turn.get("source_kind") == "automation":
+        nonquiet = len(msgs)
+        automation = turn.get("source_kind") == "automation"
+        if automation:
             msgs = [m for m in msgs if m[3]]
         texts = [text.strip() for _n, text, _q, _i in msgs if text.strip()]
         if error and not texts:
             texts = [f"Error: {error}"]
         if not texts:
+            if automation and nonquiet:
+                reason = "automation with no __IMPORTANT__"
+            elif turn["msgs"] and not nonquiet:
+                reason = "all messages quiet"
+            elif not turn["msgs"]:
+                reason = "no agent messages"
+            else:
+                reason = "no non-empty text"
+            LOG.info("turn %s flush: nothing to send to %r (%s)",
+                     turn_id, dest, reason)
             return
         st = self._senders.get(dest, {})
-        if st.get("verbosity") != "all":
+        verbosity = st.get("verbosity") or "last"
+        if verbosity != "all":
             texts = texts[-1:]
+        LOG.info("turn %s flush: %d buffered msg(s) -> %d sms_out to "
+                 "%r (source=%s v=%s%s)",
+                 turn_id, len(turn["msgs"]), len(texts), dest,
+                 turn.get("source_kind") or "-", verbosity,
+                 "" if notify else " non-reporting")
         for text in texts:
             self._send_sms(dest, text, notify_on_failure=notify)
 
@@ -1077,11 +1141,16 @@ class SmsClient:
             LOG.info("sms_out %s to %r: sent on attempt %s/%s",
                      oid, to, msg.get("attempt"), msg.get("max_attempts"))
         elif state == "failed":
+            code = msg.get("error_code")
             LOG.warning("sms_out %s to %r: failed after %s attempts "
-                        "(%s)", oid, to, msg.get("attempt"),
-                        msg.get("error"))
+                        "(%s%s)", oid, to, msg.get("attempt"),
+                        msg.get("error"),
+                        f" code={code}" if code is not None else "")
             if info.get("notify_on_failure"):
                 self._report_delivery_failure(info, msg)
+            else:
+                LOG.info("sms_out %s: non-reporting send — no "
+                         "delivery-failure note", oid)
         else:
             LOG.info("sms_out %s to %r: unknown delivery state %r",
                      oid, to, state)
@@ -1232,7 +1301,10 @@ class SmsClient:
             pass
         finally:
             self._drop(app)
-            LOG.info("app disconnected: %s:%d", *addr)
+            with self._lock:
+                left = len(self._pending_out)
+            LOG.info("app disconnected: %s:%d%s", *addr,
+                     f" — {left} sms_out still queued" if left else "")
 
     def run(self, port: int, bind: str = "0.0.0.0"):
         watcher = threading.Thread(target=self._watch_config, daemon=True)

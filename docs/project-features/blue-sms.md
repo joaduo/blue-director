@@ -37,7 +37,11 @@ detail (wire protocol, `__hdr` header grammar, config, quick start):
   send by `id`: a terminal `failed` status for normal traffic submits
   one automated `system_note` bus message (docs/reference/event-bus.md)
   the secretary decides on — replies to such a note send
-  non-reporting, so failures never loop. Config file watched
+  non-reporting, so failures never loop. Outbound delivery is
+  end-to-end logged — turn decision, every `sms_out` send/queue/drain,
+  every drop and each `ack` status carry the `turn`/`sms_out` id
+  (line inventory and where to tail: `blue-sms/README.md`
+  "Debugging: the delivery trail"). Config file watched
   and hot-reloaded (`client/config.example.yaml`); no `director.url` =
   echo mode.
 - Bus leg: the client hellos the director's `WS /events` as
