@@ -29,7 +29,10 @@
 #                                             the canonical mirror BOTH
 #                                             sidecars export at boot
 #   blue-director/<env>/blue-director        GROQ_API_KEY, GITHUB_TOKEN
-#   blue-director/<env>/blue-agent-secretary GH_TOKEN (secagent push id)
+#                                            (operator entry point:
+#                                            GITHUB_TOKEN_DIRECTOR)
+#   blue-director/<env>/blue-agent-secretary GH_TOKEN (secagent push id;
+#                                            entry: GH_TOKEN_SECRETARY)
 #   clients:<user>                            web-login credential
 set -euo pipefail
 
@@ -221,7 +224,7 @@ menu_label() {
   case "$1" in
     admin)     echo "admin web login (port-keeper client)" ;;
     groq)      echo "Groq STT key (GROQ_API_KEY)" ;;
-    github)    echo "GitHub push tokens (GITHUB_TOKEN / GH_TOKEN)" ;;
+    github)    echo "GitHub push tokens (GITHUB_TOKEN_DIRECTOR / GH_TOKEN_SECRETARY)" ;;
     tailscale) echo "Tailscale — join tailnet + publish stack (optional)" ;;
     agent)     echo "secretary agent switch (agent.secretary.agent)" ;;
     *)
@@ -388,17 +391,19 @@ step_groq() {
 }
 
 step_github() {
+  # Destination-scoped entry-point names — they map onto the unchanged
+  # keeper slots GITHUB_TOKEN (director) and GH_TOKEN (secagent).
   say "github — optional push/mirror identities"
-  note "GITHUB_TOKEN → director role (project_create remote minting)"
-  note "GH_TOKEN → secagent role (the secretary's own pushes only;"
-  note "workers never see it)"
+  note "GITHUB_TOKEN_DIRECTOR → director role (project_create remote minting)"
+  note "GH_TOKEN_SECRETARY → secagent role (the secretary's own pushes"
+  note "only; workers never see it)"
   local k=""
-  is_set blue-director GITHUB_TOKEN && note "GITHUB_TOKEN currently set"
-  prompt_secret k "   GITHUB_TOKEN (blank = skip)"
+  is_set blue-director GITHUB_TOKEN && note "GITHUB_TOKEN_DIRECTOR currently set"
+  prompt_secret k "   GITHUB_TOKEN_DIRECTOR (blank = skip)"
   [ -z "$k" ] || printf '%s' "$k" | vault_write blue-director GITHUB_TOKEN
   k=""
-  is_set blue-agent-secretary GH_TOKEN && note "GH_TOKEN currently set"
-  prompt_secret k "   GH_TOKEN (blank = skip)"
+  is_set blue-agent-secretary GH_TOKEN && note "GH_TOKEN_SECRETARY currently set"
+  prompt_secret k "   GH_TOKEN_SECRETARY (blank = skip)"
   [ -z "$k" ] || printf '%s' "$k" | vault_write blue-agent-secretary GH_TOKEN
   return 0
 }
@@ -490,10 +495,10 @@ cmd_check() {
     "$(slot_state shared/blue-agent DEVIN_API_KEY) / \
 $(slot_state shared/blue-agent ANTHROPIC_API_KEY) / \
 $(slot_state shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN)"
-  check_row "env/blue-director: GROQ / GITHUB" \
+  check_row "env/blue-director: GROQ / GITHUB_TOKEN_DIRECTOR" \
     "$(slot_state blue-director GROQ_API_KEY) / \
 $(slot_state blue-director GITHUB_TOKEN)"
-  check_row "env/blue-agent-secretary: GH_TOKEN" \
+  check_row "env/blue-agent-secretary: GH_TOKEN_SECRETARY" \
     "$(slot_state blue-agent-secretary GH_TOKEN)"
   check_row "secretary agent (agent.secretary.agent)" \
     "$(secretary_agent)"

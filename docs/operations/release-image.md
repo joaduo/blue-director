@@ -148,8 +148,12 @@ endpoints and the Credentials UI use — one secrets path:
   headless path) or a pasted token → `CLAUDE_CODE_OAUTH_TOKEN` /
   `ANTHROPIC_API_KEY` on the same shared mirror.
 - **groq** — `GROQ_API_KEY` → `blue-director/<env>/blue-director`.
-- **github** — `GITHUB_TOKEN` → `blue-director` (project_create);
-  `GH_TOKEN` → `blue-agent-secretary` (secretary pushes only).
+- **github** — `GITHUB_TOKEN_DIRECTOR` → the `GITHUB_TOKEN` slot on
+  `blue-director/<env>/blue-director` (project_create);
+  `GH_TOKEN_SECRETARY` → the `GH_TOKEN` slot on
+  `blue-director/<env>/blue-agent-secretary` (secretary pushes only).
+  These destination-scoped names are what the prompts ask for; the
+  keeper slot names are unchanged.
 - **tailscale** *(optional)* — `tailscale up` (prints the auth URL to
   open), then publishes the stack with `tailscale serve` on the chosen
   https port (`/` client, `/agent` director) — persisted in the lane
@@ -314,11 +318,12 @@ scripts/e2e/release-e2e.sh live   # real credentials — slow, manual only
   and restart resilience (`docker restart` → `blue-launch -r env` —
   the stale-pidfile regression), then a `blue-setup --check` baseline.
 - **live** — seeds `DEVIN_API_KEY` (+ optional `GROQ_API_KEY`,
-  `GITHUB_TOKEN`) through `blue-setup --only` itself (smoke-testing
-  setup), switches `agent.secretary.agent` to `devin`, recreates the
-  conversation, then natural-language prompts create a project and
-  dispatch a real worker. Keys come from the environment or a
-  gitignored `.env.release-e2e` at the repo root — never committed.
+  `GITHUB_TOKEN_DIRECTOR`, `GH_TOKEN_SECRETARY`) through
+  `blue-setup --only` itself (smoke-testing setup), switches
+  `agent.secretary.agent` to `devin`, recreates the conversation, then
+  natural-language prompts create a project and dispatch a real worker.
+  Keys come from the environment or a gitignored `.env.release-e2e` at
+  the repo root — never committed.
 - **`--dev`** — boots the lane through `stack.sh dev` (the mount/sync
   path below) instead of `up`, so the fast lane exercises the same
   live-source loop agents use daily. `up` stays the default so the

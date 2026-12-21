@@ -83,6 +83,7 @@ agent:
   #   - name: DEVIN_API_KEY
   #     target: blue-agent
   #   - name: GITHUB_TOKEN        # → <group>/<env>/blue-director
+  #                             # (operator entry point: GITHUB_TOKEN_DIRECTOR)
   speech:
     # Who speaks automated turns (a dispatched agent finished) when no
     # connected client shows their conversation and it is the
@@ -198,11 +199,14 @@ agent:
       # PAT resolution: token_file > $GITHUB_TOKEN > an authed `gh`
       # CLI. $GITHUB_TOKEN is the Port Keeper named secret on the
       # director role (frozen into the docker director's seed, exported
-      # at boot) — no file needed in dockerized envs:
+      # at boot) — no file needed in dockerized envs. Operators seed it
+      # under the destination-scoped entry-point name
+      # GITHUB_TOKEN_DIRECTOR (blue-setup prompt, .env.release-e2e);
+      # the keeper slot stays GITHUB_TOKEN:
       #   port-keeper secret set blue-director/<env>/blue-director GITHUB_TOKEN
-      # The secretary's push identity is a separate keeper secret,
-      # GH_TOKEN on blue-agent-secretary (secagent only; workers never
-      # get it):
+      # The secretary's push identity is a separate keeper secret —
+      # entry point GH_TOKEN_SECRETARY → GH_TOKEN on
+      # blue-agent-secretary (secagent only; workers never get it):
       #   port-keeper secret set blue-director/<env>/blue-agent-secretary GH_TOKEN
       user: "blue-director-bot"  # the dedicated account's login
       # owner: "my-org"           # org/owner new remotes land under

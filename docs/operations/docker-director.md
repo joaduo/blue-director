@@ -257,7 +257,11 @@ Each service's `credentials.json` carries:
     `blue-director/<env>/blue-agent-secretary`, and `gh` reads it
     natively.
   Both are self-reads, so they need no grant:
-  `port-keeper secret set <group>/<env>/<role> <NAME>`.
+  `port-keeper secret set <group>/<env>/<role> <NAME>`. At the
+  operator-facing entry points (`blue-setup` prompts,
+  `.env.release-e2e`) they appear under destination-scoped names —
+  `GITHUB_TOKEN_DIRECTOR` and `GH_TOKEN_SECRETARY` — which map onto
+  these unchanged keeper slots.
 - `identity_key` — the role's keeper identity key (`pkeeper identity
   g/e/r`, minted on first use; **director + secagent only, never
   workers** — their egress guard drops the keeper route anyway). It

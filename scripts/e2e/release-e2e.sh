@@ -26,9 +26,11 @@
 #                    (debugging — print their paths, skip teardown)
 #
 # Credentials (live lane only): DEVIN_API_KEY is required;
-# GROQ_API_KEY and GITHUB_TOKEN are optional. Read from the
-# environment, or from a gitignored .env.release-e2e at the repo root
-# (KEY=value lines — never committed).
+# GROQ_API_KEY, GITHUB_TOKEN_DIRECTOR and GH_TOKEN_SECRETARY are
+# optional (destination-scoped entry-point names — they map onto the
+# GITHUB_TOKEN / GH_TOKEN keeper slots). Read from the environment, or
+# from a gitignored .env.release-e2e at the repo root (KEY=value lines
+# — never committed).
 #
 # Temp dirs live under ${BLUE_RELEASE_E2E_TMP:-$HOME/.cache} — NOT
 # /tmp: bind-mount sources resolve on the docker DAEMON's filesystem,
@@ -338,8 +340,12 @@ lane_live() {
     || die "live needs DEVIN_API_KEY (env or $ENV_FILE)"
 
   step "seeding credentials (blue-setup --only devin,groq,github)"
+  # Destination-scoped entry-point names win; the legacy names still
+  # resolve so existing .env.release-e2e files keep working.
+  local gh_director="${GITHUB_TOKEN_DIRECTOR:-${GITHUB_TOKEN:-}}"
+  local gh_secretary="${GH_TOKEN_SECRETARY:-${GH_TOKEN:-}}"
   printf '%s\n%s\n%s\n%s\n' \
-    "$DEVIN_API_KEY" "${GROQ_API_KEY:-}" "${GITHUB_TOKEN:-}" "${GH_TOKEN:-}" \
+    "$DEVIN_API_KEY" "${GROQ_API_KEY:-}" "$gh_director" "$gh_secretary" \
     | dexec blue-setup --only devin,groq,github \
     || die "blue-setup credential seeding failed"
 
