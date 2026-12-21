@@ -13,8 +13,12 @@ Run: .venv/bin/python -m unittest tests.test_lane_env -v
 """
 
 import os
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -353,6 +357,105 @@ class TestStackShDir(unittest.TestCase):
     def test_dir_needs_a_value(self):
         r = self.run_stack("--dir")
         self.assertNotEqual(r.returncode, 0)
+
+
+class TestInstallFullSelfInstall(unittest.TestCase):
+    """offer_blue_command — a TTY run offers `blue` on PATH; a piped
+    (curl|bash) or non-TTY run only prints the recipe, and nothing
+    about it can fail the install."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = FakeDocker(Path(self.tmp.name))
+        self.blue = self.fake.home / ".local" / "bin" / "blue"
+
+    def run_piped(self, **overrides):
+        """The curl|bash shape: script text piped to a bare `bash`
+        ($0 has no path; stdin is never a TTY)."""
+        return subprocess.run(
+            ["bash"], input=INSTALL_FULL.read_text(),
+            env=self.fake.env(**overrides),
+            capture_output=True, text=True, timeout=30)
+
+    def run_tty(self, answer, **env):
+        """A pty via script(1) — `[ -t 0 ]` is true; the answer is fed
+        repeatedly so one always lands after `read` opens (early bytes
+        can race the pty setup and get dropped)."""
+        script_bin = shutil.which("script")
+        if script_bin is None:
+            self.skipTest("script(1) not available")
+        if sys.platform == "darwin":
+            argv = [script_bin, "-q", "/dev/null", "bash",
+                    str(INSTALL_FULL)]
+        else:
+            argv = [script_bin, "-qec",
+                    f"bash {shlex.quote(str(INSTALL_FULL))}", "/dev/null"]
+        proc = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, env=self.fake.env(**env))
+        for _ in range(20):
+            if proc.poll() is not None:
+                break
+            try:
+                proc.stdin.write(answer)
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                break
+            time.sleep(0.25)
+        out, _ = proc.communicate(timeout=30)
+        return proc.returncode, out.decode(errors="replace")
+
+    def test_tty_yes_installs_blue(self):
+        """~/.local/bin not on PATH → file lands + the PATH hint."""
+        rc, out = self.run_tty(b"y\n")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.blue.is_file())
+        self.assertTrue(os.access(self.blue, os.X_OK))
+        self.assertEqual(self.blue.read_text(),
+                         INSTALL_FULL.read_text())
+        self.assertIn("installed:", out)
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', out)
+
+    def test_tty_yes_already_on_path(self):
+        bindir = self.fake.home / ".local" / "bin"
+        bindir.mkdir(parents=True)
+        rc, out = self.run_tty(
+            b"y\n", PATH=f"{self.fake.bin}:{bindir}:/usr/bin:/bin")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.blue.is_file())
+        self.assertIn("installed: blue", out)
+        self.assertNotIn("export PATH", out)
+
+    def test_tty_no_skips(self):
+        rc, out = self.run_tty(b"n\n")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(self.blue.exists())
+        self.assertIn("skipped", out)
+
+    def test_tty_collision_note(self):
+        """A `blue` already on PATH shows up in the prompt."""
+        (self.fake.bin / "blue").write_text("#!/bin/sh\n")
+        rc, out = self.run_tty(b"y\n")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("already exists", out)
+        self.assertTrue(self.blue.is_file())
+
+    def test_piped_prints_recipe_only(self):
+        r = self.run_piped()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("curl -fsSL", r.stdout)
+        self.assertIn("install-full.sh", r.stdout)
+        self.assertFalse(self.blue.exists())
+
+    def test_piped_path_hint_only_when_needed(self):
+        r = self.run_piped()
+        self.assertIn("(then add", r.stdout)
+        bindir = self.fake.home / ".local" / "bin"
+        bindir.mkdir(parents=True)
+        r = self.run_piped(
+            PATH=f"{self.fake.bin}:{bindir}:/usr/bin:/bin")
+        self.assertNotIn("(then add", r.stdout)
 
 
 if __name__ == "__main__":
