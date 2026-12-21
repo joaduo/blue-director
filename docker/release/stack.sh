@@ -327,6 +327,21 @@ cmd_smoke() {
       | grep -vx "$$" && exit 1 || true
   ' || die "director not running as the 'blue' service account"
 
+  echo "smoke: sudoers drop-in reconciled with lane state"
+  dexec bash -c '
+    want=off
+    for f in /var/lib/blue/.config/blue-director/release.env \
+             /var/lib/blue/.config/blue-director/docker-single.env; do
+      [ ! -f "$f" ] || . "$f"
+    done
+    [ "${RELEASE_SUDO:-off}" = on ] && want=on
+    if [ "$want" = on ]; then
+      [ -f /etc/sudoers.d/blue ]
+    else
+      [ ! -f /etc/sudoers.d/blue ]
+    fi
+  ' || die "sudoers drop-in does not match lane RELEASE_SUDO"
+
   local pub i
   pub="$(resolve_publish)"
   [ -n "$pub" ] || die "no 5177 publication on $NAME"

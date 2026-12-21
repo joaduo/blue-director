@@ -116,6 +116,8 @@ stage_tools() {
     /usr/local/bin/blue-launch || return 1
   install -m 755 "$SRC/docker/release/sync.sh" \
     /usr/local/bin/blue-sync || return 1
+  install -m 755 "$SRC/docker/release/sudo-apply.sh" \
+    /usr/local/bin/blue-sudo-apply || return 1
   say "tools: uv tool install --force ./port-keeper"
   uv tool install --force "$SRC/port-keeper" || return 1
 }
@@ -140,7 +142,8 @@ cmd_check() {
               setup.sh:blue-setup \
               provision.sh:blue-provision \
               launch.sh:blue-launch \
-              sync.sh:blue-sync; do
+              sync.sh:blue-sync \
+              sudo-apply.sh:blue-sudo-apply; do
     s="$SRC/docker/release/${pair%%:*}"
     b="/usr/local/bin/${pair##*:}"
     if [ ! -f "$b" ]; then

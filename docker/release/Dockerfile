@@ -246,7 +246,8 @@ RUN install -m 755 docker/release/entrypoint.sh /usr/local/bin/blue-director-ent
  && install -m 755 docker/release/setup.sh /usr/local/bin/blue-setup \
  && install -m 755 docker/release/provision.sh /usr/local/bin/blue-provision \
  && install -m 755 docker/release/launch.sh /usr/local/bin/blue-launch \
- && install -m 755 docker/release/sync.sh /usr/local/bin/blue-sync
+ && install -m 755 docker/release/sync.sh /usr/local/bin/blue-sync \
+ && install -m 755 docker/release/sudo-apply.sh /usr/local/bin/blue-sudo-apply
 
 # 5177 web client · 8766 director · 8011 gitserver sshd (optional
 # publication). 3000 Port Keeper is intentionally NOT exposed.

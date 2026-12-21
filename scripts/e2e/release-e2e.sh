@@ -306,6 +306,20 @@ lane_fast() {
     || die "git clone over ssh failed"
   say "ssh clone ok (ssh://git@127.0.0.1:$git_port/release-e2e.git)"
 
+  step "sudo toggle — enable via blue-setup, verified as blue"
+  # The documented path: root-invoked blue-setup drops to the service
+  # account for the step (lane-key write), then the root wrapper
+  # installs the validated drop-in on exit.
+  printf 'on\n' | dexec blue-setup --only sudo \
+    || die "blue-setup --only sudo (on) failed"
+  dexec test -f /etc/sudoers.d/blue \
+    || die "sudoers drop-in not installed after toggle"
+  dexec bash -c \
+    '[ "$(stat -c %U:%G:%a /etc/sudoers.d/blue)" = root:root:440 ]' \
+    || die "sudoers drop-in has wrong ownership/mode"
+  dexec_svc sudo -n true \
+    || die "service account cannot sudo after enabling"
+
   step "restart resilience — docker restart → /health → blue-launch -r"
   "${docker_cmd[@]}" restart "$NAME" >/dev/null
   wait_health
@@ -322,6 +336,18 @@ lane_fast() {
   reply="$(chat 'release-e2e-after-restart')"
   contains 'release-e2e-after-restart' "$reply"
   say "post-restart echo turn ok"
+
+  step "sudo persisted across restart — then disable"
+  dexec test -f /etc/sudoers.d/blue \
+    || die "sudoers drop-in lost across docker restart"
+  dexec_svc sudo -n true \
+    || die "service-account sudo lost across docker restart"
+  printf 'off\n' | dexec blue-setup --only sudo \
+    || die "blue-setup --only sudo (off) failed"
+  dexec test ! -f /etc/sudoers.d/blue \
+    || die "sudoers drop-in not removed after disabling"
+  dexec_svc bash -c '! sudo -n true 2>/dev/null' \
+    || die "service account can still sudo after disabling"
 
   step "final blue-setup --check + -S env"
   dexec blue-setup --check || die "final --check failed"

@@ -110,6 +110,20 @@ Three uids inside the container — **the service tree is not root**:
   sshd) and `docker exec` ops shells. The entrypoint drops to `blue`
   via `setpriv --init-groups` for everything it launches.
 
+**Optional passwordless sudo for `blue`** — off by default. Some
+projects need `apt install`/build-level root inside the container;
+`blue-setup`'s `sudo` step toggles it (or `-e BLUE_SUDO=on` on
+`docker run`). ON writes `/etc/sudoers.d/blue`
+(`blue ALL=(ALL) NOPASSWD:ALL`, root:root 0440, `visudo -cf`
+validated); OFF removes it. The choice persists as `RELEASE_SUDO` in
+the lane file and provisioning re-applies it on every boot — the
+drop-in itself lives in the container layer. **Risk note**: agent
+sessions run as `blue`, so enabling this hands full container root to
+every session — enable it only when your projects actually need it.
+The toggle has no service-account path to root: `blue-setup` writes
+only the lane key; the reconcile runs from the root side (the
+`docker exec` wrapper that spawned it, or `blue-provision` at boot).
+
 The single lane seeds **one agent user: `blue` (the self-user)** —
 dispatch spawns under the same euid, no sudo. Checkouts land at
 `/home/agent/projects`, and `/home` is a symlink to `/data/homes`, so
@@ -168,6 +182,11 @@ endpoints and the Credentials UI use — one secrets path:
   (only a kernel-tun deployment would need `--device /dev/net/tun`).
 - **agent** — switches `agent.secretary.agent` (`echo` → a configured
   agent); hot-reloaded for new conversations.
+- **sudo** *(advanced, default off)* — toggles passwordless sudo for
+  the `blue` service account (see *Account model*): persists
+  `RELEASE_SUDO=on|off` in the lane file and the root side installs or
+  removes the validated `/etc/sudoers.d/blue` drop-in when the command
+  exits — `docker restart`-proof, `docker rm`-proof via the lane file.
 
 After a credential enrolls (devin or claude), the script offers to
 switch `agent.secretary.agent` off the seeded `echo` in one step and
@@ -247,6 +266,7 @@ Env vars on `docker run -e`:
 | `BLUE_GIT` | `gitserver` | `local` disables the in-container store |
 | `BLUE_GIT_PORT` | `8011` | store sshd port |
 | `BLUE_USERS_SEED` | `docker/release/users.yaml` | multi-lane account seed (`{env}` placeholders ok) |
+| `BLUE_SUDO` | — | `on` grants the `blue` service account passwordless sudo from first boot (overrides the lane-file toggle — see *Account model*) |
 | `BLUE_WEB_CLIENT_BIND` | — | client listener bind — `launch.sh` exports `0.0.0.0` so the publish mapping reaches the Caddy listener |
 | `BLUE_WEB_CLIENT_ALLOW_HOST` | — | extra hostnames vite's Host check accepts (comma-separated) — only on the `--preview` fallback path; the Caddy listener has no Host check. When the stack is published on the tailnet (`--ts-port`), the launcher derives the published hostname from tailscaled itself (`serve status`, falling back to `status --json`'s Self.DNSName) and merges it in — no manual `-e` needed. On images predating that, pass `-e BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net` at `docker run` so `vite preview` accepts the published Host |
 
@@ -257,8 +277,9 @@ container restarts never overwrite them.
 The lane state file (`release.env`, or `docker-single.env` on the multi
 lane) is different: provision rewrites its own keys on every boot but
 **preserves anything it doesn't own** (`docker/lane-env.sh` merges the
-old file back in). `blue-setup`'s setup-managed `RELEASE_TS_PORT` and
-any keys appended by hand survive `docker restart` and rebuilds; the
+old file back in). `blue-setup`'s setup-managed `RELEASE_TS_PORT` /
+`RELEASE_SUDO`, plus any keys appended by hand, survive `docker restart`
+and rebuilds; the
 provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 `SVC_USER`) always reflect the current `docker run -e` inputs.
 

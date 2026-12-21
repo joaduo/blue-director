@@ -9,7 +9,7 @@
 #   blue-setup                 interactive checklist menu
 #   blue-setup --dry-run       print every action, write nothing
 #   blue-setup --only STEPS    comma list: admin,devin,claude,groq,
-#                              github,tailscale,agent
+#                              github,tailscale,agent,sudo
 #   blue-setup --check         read-only verify report — vault slots,
 #                              gitserver ssh, tailscale, secretary
 #                              agent, env services (exit 1 on a
@@ -34,6 +34,13 @@
 #   blue-director/<env>/blue-agent-secretary GH_TOKEN (secagent push id;
 #                                            entry: GH_TOKEN_SECRETARY)
 #   clients:<user>                            web-login credential
+#
+# The `sudo` step (optional, default off) grants the service account
+# passwordless sudo inside the container. It only writes RELEASE_SUDO
+# into the lane file — the root side applies/removes the validated
+# /etc/sudoers.d/blue drop-in when this command exits and provisioning
+# re-applies it on every boot, so the toggle survives `docker rm` but
+# the unprivileged pass never touches /etc/sudoers.d.
 set -euo pipefail
 
 # Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): re-exec the mounted
@@ -44,14 +51,30 @@ if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
 fi
 
 SVC_USER="${BLUE_SVC_USER:-blue}"
+SRC=/opt/blue
 # Everything setup writes — vault slots, config edits, tailscale state —
 # belongs to the service account; drop when invoked as root (`docker
-# exec` defaults to root) so nothing lands root-owned.
+# exec` defaults to root) so nothing lands root-owned. Root stays on as
+# the parent only to reconcile the sudoers drop-in afterwards: the
+# `sudo` step persists RELEASE_SUDO in the lane file from the
+# unprivileged pass and this wrapper applies/removes the validated
+# drop-in before exiting — immediate apply without giving the service
+# account any path to root. Skipped for --check/--dry-run (read-only).
 if [ "$(id -u)" = 0 ]; then
   _svc_home="$(getent passwd "$SVC_USER" | cut -d: -f6)"
-  exec setpriv --reuid "$SVC_USER" --regid "$SVC_USER" --init-groups \
+  _reconcile=1
+  for _a in "$@"; do
+    case "$_a" in --check|--dry-run) _reconcile=0 ;; esac
+  done
+  setpriv --reuid "$SVC_USER" --regid "$SVC_USER" --init-groups \
     env HOME="$_svc_home" USER="$SVC_USER" LOGNAME="$SVC_USER" \
     PATH="$_svc_home/.local/bin:/usr/local/bin:$PATH" "$0" "$@"
+  _rc=$?
+  if [ "$_reconcile" = 1 ]; then
+    bash "$SRC/docker/release/sudo-apply.sh" \
+      || echo "blue-setup: sudoers reconcile failed" >&2
+  fi
+  exit "$_rc"
 fi
 # `docker exec -u <user>` doesn't set HOME/USER — derive them so the
 # script behaves the same however it was entered.
@@ -96,7 +119,7 @@ AGENTS=(
 )
 MENU_KEYS=(admin)
 for _a in "${AGENTS[@]}"; do MENU_KEYS+=("${_a%%|*}"); done
-MENU_KEYS+=(groq github tailscale agent)
+MENU_KEYS+=(groq github tailscale agent sudo)
 
 want() { [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]; }
 say()  { echo ">> $*"; }
@@ -138,6 +161,22 @@ prompt_secret() {
 }
 
 is_set() { port-keeper secret get "$(vault_id "$1")" "$2" >/dev/null 2>&1; }
+
+# lane_set KEY=VAL — upsert a setup-managed key in the lane file
+# (release.env, or docker-single.env on the multi lane — the same file
+# the header block sources). Provision's lane-env rewrite carries
+# non-managed keys over, so the value survives every boot.
+lane_set() {
+  if [ -z "$LANE_FILE" ]; then
+    LANE_FILE="$CONF/release.env"
+    mkdir -p "$CONF"; touch "$LANE_FILE"
+  fi
+  if grep -q "^${1%%=*}=" "$LANE_FILE"; then
+    sed -i "s|^${1%%=*}=.*|$1|" "$LANE_FILE"
+  else
+    echo "$1" >> "$LANE_FILE"
+  fi
+}
 
 AGENT_CFG="$CONF/$ENV_NAME.agent_config.yaml"
 
@@ -227,6 +266,7 @@ menu_label() {
     github)    echo "GitHub push tokens (GITHUB_TOKEN_DIRECTOR / GH_TOKEN_SECRETARY)" ;;
     tailscale) echo "Tailscale — join tailnet + publish stack (optional)" ;;
     agent)     echo "secretary agent switch (agent.secretary.agent)" ;;
+    sudo)      echo "container: passwordless sudo for '$SVC_USER' (advanced — off by default)" ;;
     *)
       local a k b l
       for a in "${AGENTS[@]}"; do
@@ -437,14 +477,7 @@ step_tailscale() {
     return 0
   fi
   tailscale status >/dev/null 2>&1 || { note "not logged in — skipped"; return 0; }
-  if [ -z "$LANE_FILE" ]; then
-    LANE_FILE="$CONF/release.env"; touch "$LANE_FILE"
-  fi
-  if grep -q '^RELEASE_TS_PORT=' "$LANE_FILE"; then
-    sed -i "s/^RELEASE_TS_PORT=.*/RELEASE_TS_PORT=$ts_port/" "$LANE_FILE"
-  else
-    echo "RELEASE_TS_PORT=$ts_port" >> "$LANE_FILE"
-  fi
+  lane_set "RELEASE_TS_PORT=$ts_port"
   blue-launch -s tail --ts-port "$ts_port" || true
   # The client window's Host allow-list bakes at window build — bounce
   # it so a vite-preview client picks up the just-published tailnet
@@ -480,6 +513,41 @@ step_agent() {
   [ "$pick" = "echo" ] || offer_sidecar_restart
 }
 
+step_sudo() {
+  say "sudo — optional passwordless sudo for the '$SVC_USER' account"
+  note "OFF by default: sessions and services can't elevate inside the"
+  note "container. Enable only if your projects need apt/build-level"
+  note "root — anything running as '$SVC_USER' (agent sessions"
+  note "included) then holds full root."
+  local cur=off pick=""
+  [ -f /etc/sudoers.d/blue ] && cur=on
+  note "current: $cur (persisted: ${RELEASE_SUDO:-off})"
+  read -rp "   allow '$SVC_USER' passwordless sudo? [on/off/keep]: " pick || true
+  case "$(printf '%s' "$pick" | tr 'A-Z' 'a-z')" in
+    on)  pick=on ;;
+    off) pick=off ;;
+    *)   note "kept ($cur)"; return 0 ;;
+  esac
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: RELEASE_SUDO=$pick in the lane file + sudoers drop-in $pick"
+    return 0
+  fi
+  lane_set "RELEASE_SUDO=$pick"
+  # The reconcile itself needs root — this unprivileged pass can't
+  # touch /etc/sudoers.d. When sudo is already enabled `sudo -n`
+  # applies the change inline; otherwise the invoking root wrapper
+  # applies on exit (`docker exec` runs setup as root) and provision
+  # re-applies from the lane file on every boot.
+  if sudo -n bash "$SRC/docker/release/sudo-apply.sh" >/dev/null 2>&1; then
+    note "applied — passwordless sudo $pick"
+  else
+    note "persisted — applies when this setup run exits (root"
+    note "reconcile) or at next container start; a bare service-"
+    note "account invocation can force it now via a root exec:"
+    note "  docker exec -u root <container> blue-sudo-apply"
+  fi
+}
+
 # ---------------------------------------------------------------------
 # --check — read-only verify report over every setup surface. Secrets
 # report set/unset only (a zero-credential baseline is valid); the
@@ -507,6 +575,10 @@ $(slot_state blue-director GITHUB_TOKEN)"
     "$(slot_state blue-agent-secretary GH_TOKEN)"
   check_row "secretary agent (agent.secretary.agent)" \
     "$(secretary_agent)"
+  local _sudo_state=disabled
+  [ -f /etc/sudoers.d/blue ] && _sudo_state=enabled
+  check_row "passwordless sudo ($SVC_USER)" \
+    "$_sudo_state (persisted: ${RELEASE_SUDO:-off})"
 
   local git_port="${RELEASE_GIT_PORT:-${DOCKER_SINGLE_GIT_PORT:-${BLUE_GIT_PORT:-8011}}}"
   case "${RELEASE_GIT:-${DOCKER_SINGLE_GIT:-${BLUE_GIT:-gitserver}}}" in

@@ -506,4 +506,12 @@ find /data/config -mindepth 1 -maxdepth 1 \
   -exec chown -R "$SVC_USER:$SVC_USER" {} + 2>/dev/null \
   || warn "could not re-own $SVC_USER config tree"
 
+# Optional passwordless sudo for the service account — blue-setup's
+# `sudo` step persists RELEASE_SUDO in the lane file (a setup-managed
+# key: provision's lane-env rewrite above carries it over) and the
+# drop-in lives in the container layer, so it is re-applied from lane
+# state on every boot. `-e BLUE_SUDO=on|off` overrides the lane value.
+BLUE_SUDO_APPLY_QUIET=1 bash "$SRC/docker/release/sudo-apply.sh" \
+  || warn "sudoers drop-in reconcile failed"
+
 echo ">> release env '$ENV_NAME' provisioned (users=$INNER, git=$GIT_MODE)"
