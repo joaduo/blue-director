@@ -5,9 +5,15 @@
 #   push tag v*      → ghcr.io/<owner>/blue-director:<tag w/o v> + :latest
 #   workflow_dispatch → ghcr.io/<owner>/blue-director:<input tag>
 #
-# Multi-arch (linux/amd64 + linux/arm64) via buildx + qemu — every
-# build-time piece is arch-aware (node tarball, tailscale static,
-# devin manifest, uv). Manual fallback (no CI): see
+# Each arch builds in its own parallel job and pushes a per-arch tag
+# (:<tag>-amd64 / :<tag>-arm64, plus :latest-<arch> on v* pushes), so
+# the amd64 image is pullable as soon as its leg finishes — the
+# QEMU-emulated arm64 leg no longer gates it. The `manifest` job then
+# merges both per-arch images into the multi-arch :<tag> (+ :latest
+# on v* pushes) via `docker buildx imagetools create` — same end
+# state as a single multi-platform buildx build. Every build-time
+# piece is arch-aware (node tarball, tailscale static, devin
+# manifest, uv). Manual fallback (no CI): see
 # docs/operations/release-image.md — `docker/release/stack.sh build`
 # then `docker tag` + `docker push` after `docker login ghcr.io`.
 name: release-image
@@ -26,23 +32,30 @@ permissions:
   packages: write
 
 jobs:
-  build-push:
+  build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v4
 
       - name: Compute tags
         id: meta
         run: |
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director"
           if [ "${{ github.event_name }}" = "push" ]; then
-            REF="${GITHUB_REF#refs/tags/v}"
-            echo "tags=ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director:${REF},ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director:latest" >> "$GITHUB_OUTPUT"
+            T="${GITHUB_REF#refs/tags/v}"
+            echo "tags=$IMG:${T}-${{ matrix.arch }},$IMG:latest-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
           else
             T="${{ inputs.tag }}"
-            echo "tags=ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director:${T}" >> "$GITHUB_OUTPUT"
+            echo "tags=$IMG:${T}-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
           fi
 
+      # Only the arm64 leg runs under QEMU; amd64 builds natively.
       - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'arm64'
       - uses: docker/setup-buildx-action@v3
 
       - name: Login to GHCR
@@ -52,16 +65,43 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build + push (amd64 + arm64)
+      - name: Build + push (linux/${{ matrix.arch }})
         uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/release/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/${{ matrix.arch }}
           push: true
+          provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             RELEASE_SHA=${{ github.sha }}
             RELEASE_BRANCH=${{ github.ref_name }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble multi-arch manifest
+        run: |
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            T="${GITHUB_REF#refs/tags/v}"
+            docker buildx imagetools create -t "$IMG:$T" -t "$IMG:latest" \
+              "$IMG:$T-amd64" "$IMG:$T-arm64"
+          else
+            T="${{ inputs.tag }}"
+            docker buildx imagetools create -t "$IMG:$T" \
+              "$IMG:$T-amd64" "$IMG:$T-arm64"
+          fi

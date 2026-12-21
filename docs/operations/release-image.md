@@ -294,14 +294,45 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 ## Building and publishing
 
 CI publishes on `v*` tags (`.github/workflows/release-image.yml`,
-buildx multi-arch `linux/amd64,linux/arm64`, GHCR via `GITHUB_TOKEN`).
-Manual:
+GHCR via `GITHUB_TOKEN`). The two arches build in **parallel jobs** —
+`build (amd64)` natively, `build (arm64)` under QEMU — each pushing a
+per-arch tag (`ghcr.io/<owner>/blue-director:<tag>-amd64` /
+`:<tag>-arm64`). The amd64 image is therefore pullable as soon as its
+leg finishes, without waiting for the emulated arm64 build; a
+`manifest` job then runs `docker buildx imagetools create` to merge
+both legs into the multi-arch `:<tag>` list. Use a `-amd64`/`-arm64`
+tag for early or single-arch pulls (`docker pull --platform
+linux/amd64 …:<tag>` works on the manifest too once it exists).
+`:latest` (and `:latest-<arch>`) moves only on `v*` tag pushes —
+`workflow_dispatch` test builds produce just their tag + per-arch
+tags.
+
+Quick release — `docker/release/push_to_ghcr.sh` cuts a dated tag
+`vYYYYMMDD-HHMM` (UTC) off the current HEAD and pushes it to the
+github.com remote (auto-detected, or pass it as arg 1):
+
+```sh
+docker/release/push_to_ghcr.sh    # git tag + push → CI publishes
+```
+
+Equivalent manual path — any `v*` tag works the same:
+
+```sh
+git tag v0.2.0 && git push <github-remote> v0.2.0
+```
+
+Fully manual (no CI):
 
 ```sh
 docker/release/stack.sh --image ghcr.io/<owner>/blue-director:<tag> build
 docker login ghcr.io
 docker push ghcr.io/<owner>/blue-director:<tag>
 ```
+
+Verifying a run: after `workflow_dispatch` or a tag push, the
+`:<tag>-amd64` ref is pullable as soon as the `build (amd64)` job goes
+green — the `manifest` job (and the combined `:<tag>`/`:latest` refs)
+completes only when both legs are done.
 
 ## Smoke gate (`stack.sh smoke`)
 
