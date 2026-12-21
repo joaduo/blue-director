@@ -34,13 +34,13 @@ docker run -d --init --name blue-director -p 8080:5177 \
 docker exec -it blue-director blue-setup   # first-run setup (see below)
 ```
 
-Or the guided bootstrap — `docker/release/install-full.sh` checks
-docker is installed and running, waits for the stack to come up and
-then opens the setup checklist. It's the script the `curl | bash`
-one-liner runs (overrides go on `bash`: `curl … | EXTRA_ENV="…" bash`):
+Or the guided bootstrap — `docker/release/blue.sh` checks docker is
+installed and running, waits for the stack to come up and then opens
+the setup checklist. It's the script the `curl | bash` one-liner
+runs (overrides go on `bash`: `curl … | EXTRA_ENV="…" bash`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install-full.sh | bash
+curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh | bash
 ```
 
 The setup checklist at the end is interactive — under `curl | bash`
@@ -49,28 +49,31 @@ attaches `docker exec -it` to `/dev/tty` and the checklist works
 normally; only when no terminal exists at all does it fall back to
 printing the manual `docker exec -it blue-director blue-setup` line.
 
-When it finishes, a run that can copy itself (`bash install-full.sh`)
-automatically installs itself as `blue` into `~/.local/bin` — later
-re-runs/upgrades are just `blue` (or `blue --dir <path>`). An existing
-different `blue` at that spot is backed up to `blue.bak` first; one
-living elsewhere on PATH is only noted. If `~/.local/bin` isn't on
-PATH it warns and prints the `export PATH` line. A piped `curl |
-bash` run can't reach its own file — it prints the one-liner that
-adds `blue` instead of installing it.
+When it finishes the bootstrap installs itself as `blue` into
+`~/.local/bin` (or the first writable PATH dir) — later
+re-runs/upgrades are just `blue` (or `blue --dir <path>`). A file run
+(`bash blue.sh`) copies the script itself; a piped `curl | bash` run
+can't reach its own file, so it re-downloads `BLUE_RAW_URL` —
+marker-verified, and if the fetch fails it prints the one-liner
+instead (the install never fails over it). An existing different
+`blue` at the target is backed up to `blue.bak` first; one living
+elsewhere on PATH is only noted. If the target dir isn't on PATH it
+warns and prints the `export PATH` line.
 
 Picking the state dir is one knob everywhere — `--dir DIR` on
-`install-full.sh` (or the second positional: `bash install-full.sh
+`blue.sh` (or the second positional: `bash blue.sh
 IMAGE DIR`), `DATA_DIR=…` on both installers, `--dir DIR` on
 `stack.sh` (below). Default: `~/blue-director-data`.
 
 Env overrides (`VAR=… bash <script>`): `install.sh` takes `DATA_DIR`
 (default `~/blue-director-data`), `NAME`, `PUBLISH` (default
-`8080:5177`). `install-full.sh` takes the same plus `IMAGE` (or the
-first argument), `GIT_PUBLISH` (e.g. `2222:8011`), `BLUE_ENV`, and
+`8080:5177`). `blue.sh` takes the same plus `IMAGE` (or the
+first argument), `GIT_PUBLISH` (e.g. `2222:8011`), `BLUE_ENV`,
 `EXTRA_ENV` — a space-separated list of extra `docker run -e` entries
 (`KEY=VAL`, or a bare `KEY` to forward the caller's own value) for
 vars the run line doesn't expose, e.g.
-`EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net"`.
+`EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net"` —
+and `BLUE_RAW_URL` (where the self-install download comes from).
 
 All durable user state lives under that one **host directory** —
 deleting the image or the container loses nothing (see *Ports and
@@ -89,7 +92,8 @@ restarts need no flags (`docs/operations/deployment-modes.md`):
 
 ```sh
 docker/release/stack.sh build                 # docker build (context = repo root)
-docker/release/stack.sh up                    # run + wait for /health
+docker/release/stack.sh up                    # converge to the spec + wait /health
+docker/release/stack.sh update                # pull/build the image, recreate
 docker/release/stack.sh dev                   # dev-mode container (see Dev mode)
 docker/release/stack.sh dev-sync all          # staged sync inside the dev container
 docker/release/stack.sh smoke                 # gate (below)
@@ -97,14 +101,22 @@ docker/release/stack.sh setup                 # interactive blue-setup
 docker/release/stack.sh down | clean | shell
 ```
 
-`up` is idempotent: a stopped container is reused via `docker start`
-when the run config recorded in its `blue.runconf` label still
-matches, and rm + recreated when flags moved (`--dir`, `--publish`,
-image…) or the container predates the label — `docker start` can't
-change mounts/publishes baked in at `docker run` time, so recreating
-is what actually honors the new flags, and it loses nothing because
-all durable state lives on the mounts. Only an *already running*
-container makes `up` fail (use `reload`/`down`).
+`up` converges to the requested spec: no container → create + boot; a
+stopped container is reused via `docker start` when the spec recorded
+in its `blue.release.spec` label (a sha256 of the normalized run
+args) still matches; a running one with the same spec is a no-op; and
+ANY container whose spec drifted — moved flags (`--dir`, `--publish`,
+`--image`, mounts, env), or one predating the label — is rm +
+recreated on the same image. `docker run` freezes mounts/publishes at
+create time, so recreating is what actually honors the new flags, and
+it loses nothing because all durable state lives on the mounts. `up`
+never rebuilds or pulls: the image is reused as-is (only a missing
+one is fetched — pulled for a registry ref, built for a local ref).
+
+`update` is the only command that touches the image: a registry ref
+(`ghcr.io/…`) → `docker pull`; a local ref (`blue-director:local`) →
+`build`. It then recreates the container on the fresh image (down +
+the up path) and waits for `/health` — `smoke` stays a manual gate.
 
 ## What's inside
 
@@ -324,6 +336,9 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
   re-run `install.sh` (or `blue` — the bootstrap installs itself
   under that name — or the same `docker run`) — the data dir
   carries config, vault, conversations and the git store forward. The
+  repo side does the same in one step: `stack.sh update` (or
+  `blue update --mode release`) pulls a registry ref / rebuilds a
+  local one and recreates the container. The
   entrypoint re-provisions idempotently without touching seeded state
   (it also *repairs* an env home / `secretary-home.git` left empty by
   pre-fix images — a follow-up seed commit, never a force-push).

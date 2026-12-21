@@ -55,7 +55,7 @@ its legacy spellings to `bdocker`; `bdev` is a deprecated alias for
 | `blue up|down|status|doctor|logs|init [-e ENV]` | `bdocker -e ENV <action>` — config decides the mode |
 | `blue up --mode host-single|host-multi` | `bdocker -e ENV --single-user|--multi-user` |
 | `blue … --mode docker-multi|docker-single` | `bdocker -e ENV` (`runtime:` keys / `env_mode:` declare it) |
-| `blue … --mode release [--dev]` | `docker/release/stack.sh` (`up`/`dev`, `status`, `restart`→`reload`, `logs`, `shell`, `exec`, `build`, `smoke`, `setup`, `clean`) — the shim records the boot lane in `~/.local/state/blue-director/blue/` so follow-ups don't restate `--dev`/`--name` |
+| `blue … --mode release [--dev]` | `docker/release/stack.sh` (`up`/`dev`, `update`, `status`, `restart`→`reload`, `logs`, `shell`, `exec`, `build`, `smoke`, `setup`, `clean`) — the shim records the boot lane in `~/.local/state/blue-director/blue/` so follow-ups don't restate `--dev`/`--name` |
 | `blue restart [LIST]` | `bdocker -e ENV -r LIST` (default `env`) / release `reload` |
 | `blue sync [STAGE]` | `stack.sh dev-sync` (release dev containers only) |
 | `blue test fast|live` | `e2e.sh --fast` / `e2e-live.sh <env>` (host modes) · leg lane up+smoke+down (docker-single) · `release-e2e.sh fast|live` (release) |

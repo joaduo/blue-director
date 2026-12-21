@@ -32,9 +32,19 @@
 #                     (the classic all-in-volume layout)
 #
 #   build        docker build the release image
-#   up           create + boot the container, wait for director /health
-#                (a stopped container is reused via `docker start` when
-#                its run config matches, rm + recreated when flags moved)
+#   up           converge to the requested spec — absent → create +
+#                boot; stopped with the same spec → docker start;
+#                running or stopped with a different spec (image,
+#                publish, mounts incl. --dir/--volume/--state-dir/
+#                --config-dir, env flags) → rm + recreate on the SAME
+#                image; running with the same spec → no-op. Never
+#                rebuilds or pulls — the image is reused as-is; when
+#                it is missing entirely it is pulled (registry ref) or
+#                built (local ref)
+#   update       the only command that touches the image: registry
+#                ref → docker pull, local ref → build; then recreates
+#                the container (down + up) and waits /health.
+#                smoke stays manual
 #   dev          like up, but the checkout is mounted at /opt/blue and
 #                the toolchain dirs are named cache volumes — the env
 #                runs the LIVE source (BLUE_DEV_SOURCE=1); state dirs
@@ -101,7 +111,7 @@ while [ $# -gt 0 ]; do
     --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; CONFIG_SET=1
                    MOUNT_FLAG_GIVEN=1; shift ;;
     --no-mounts)   NO_MOUNTS=1; MOUNT_FLAG_GIVEN=1 ;;
-    -h|--help)     sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)     sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --)            shift; CMDARGS+=("$@"); break ;;
     -*)            case "$CMD" in
                      # arg-taking commands pass unknown dashes through
@@ -118,7 +128,7 @@ done
 # not to have).
 [ "$DIR_MODE" = 0 ] || [ "$MOUNT_FLAG_GIVEN" = 0 ] \
   || die "--dir can't combine with --volume/--no-volume/--state-dir/--config-dir/--no-mounts"
-[ -n "$CMD" ] || { sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
+[ -n "$CMD" ] || { sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
 
 docker_cmd=(docker)
 [ -z "$CONTEXT" ] || docker_cmd=(docker --context "$CONTEXT")
@@ -241,6 +251,46 @@ dev_volumes() {
   echo "$1-npm:/var/lib/blue/.npm"
 }
 
+# is_registry_ref — a first /-component containing '.' or ':' (or
+# 'localhost') is a registry host (ghcr.io/…, localhost:5000/…);
+# anything else is a local ref ('blue-director:local') or a bare
+# docker.io namespace the local build lane owns.
+is_registry_ref() {
+  local first="${1%%/*}"
+  [ "$first" != "$1" ] \
+    && { [[ "$first" == *.* ]] || [[ "$first" == *:* ]] \
+         || [ "$first" = localhost ]; }
+}
+
+# spec_fingerprint — stable, length-independent identity of the
+# effective run config, stored as the blue.release.spec label at
+# `docker run` time and compared on `up`. Mounts, publishes, env flags
+# and the image ref go in — never the image id, so `update` (pull or
+# build) doesn't by itself drift the spec.
+spec_fingerprint() {
+  local conf="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$conf" | sha256sum | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$conf" | shasum -a 256 | awk '{print $1}'
+  else
+    printf '%s' "$conf" | openssl dgst -sha256 | awk '{print $NF}'
+  fi
+}
+
+# ensure_image — `up` never rebuilds or pulls an image that exists;
+# a missing one has to come from somewhere: pull a registry ref,
+# build a local one.
+ensure_image() {
+  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 && return 0
+  if is_registry_ref "$IMAGE"; then
+    echo "release: image $IMAGE not local — pulling"
+    "${docker_cmd[@]}" pull "$IMAGE"
+  else
+    cmd_build
+  fi
+}
+
 cmd_up() {
   "${docker_cmd[@]}" info >/dev/null 2>&1 \
     || die "docker daemon unreachable — start it first"
@@ -258,44 +308,72 @@ cmd_up() {
     run_args+=(-v "$SEED:/seed/users.yaml:ro" -e BLUE_USERS_SEED=/seed/users.yaml)
   fi
 
-  # Fingerprint of the effective run config. `docker start` on a
-  # stopped container reuses the config frozen at CREATE time —
-  # mounts, publishes and the image cannot change — so `up` on a
-  # same-config container is `docker start`, and a different-config
-  # one (flags moved, or a pre-label container) is rm + recreated:
-  # all durable state lives on the mounts, nothing is lost. The
-  # blue.runconf label pins the fingerprint at create time.
-  local runconf
-  runconf="$NAME|$IMAGE|$ENV_NAME|$INNER|$GIT_MODE|$GIT_PUBLISH|$PUBLISH|$SEED|${MOUNT_ARGS[*]}"
+  # Fingerprint of the effective run config. Mounts and publishes are
+  # frozen at `docker run` time — `docker start` can't change them —
+  # so `up` converges: a stopped container with the same spec is
+  # `docker start`ed, a running one with the same spec is a no-op, and
+  # ANY existing container whose spec drifted (flags moved, or a
+  # pre-label container) is rm + recreated on the same image. The
+  # image itself is never rebuilt here — that's `update`; all durable
+  # state lives on the mounts, so recreating loses nothing.
+  local spec
+  spec="$(spec_fingerprint \
+    "$NAME|$IMAGE|$ENV_NAME|$INNER|$GIT_MODE|$GIT_PUBLISH|$PUBLISH|$SEED|${MOUNT_ARGS[*]}")"
 
-  case "$(container_state)" in
-    "") ;;
-    running)
-      die "container already running — reload, or down first" ;;
+  local state oldspec
+  state="$(container_state)"
+  case "$state" in
+    "") ;;                                   # absent → create below
     paused)
       "${docker_cmd[@]}" unpause "$NAME" >/dev/null
       wait_health
       return 0 ;;
-    *)
-      local oldconf
-      oldconf="$("${docker_cmd[@]}" inspect "$NAME" \
-        --format '{{index .Config.Labels "blue.runconf"}}' \
+    running|exited|created)
+      oldspec="$("${docker_cmd[@]}" inspect "$NAME" \
+        --format '{{index .Config.Labels "blue.release.spec"}}' \
         2>/dev/null || true)"
-      if [ "$oldconf" = "$runconf" ]; then
-        echo "release: reusing stopped container (same run config)"
+      if [ "$oldspec" != "$spec" ]; then
+        echo "release: container spec changed ($state) — rm + recreate" \
+          "on the same image"
+        cmd_down
+      elif [ "$state" = running ]; then
+        local pub
+        pub="$(resolve_publish)"
+        echo "release: $NAME already up with the requested spec" \
+          "— nothing to do${pub:+ (http://$pub/)}"
+        return 0
+      else
+        echo "release: reusing stopped container (same spec)"
         "${docker_cmd[@]}" start "$NAME" >/dev/null
         wait_health
         return 0
-      fi
-      echo "release: stopped container has a different run config — rm + recreate"
-      "${docker_cmd[@]}" rm -f "$NAME" >/dev/null
-      ;;
+      fi ;;
+    *)  # dead/restarting/removing — not `docker start`-able; recreate
+      echo "release: container in state '$state' — rm + recreate"
+      cmd_down ;;
   esac
 
-  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 || cmd_build
+  ensure_image
   "${docker_cmd[@]}" "${run_args[@]}" \
-    -l "blue.runconf=$runconf" "$IMAGE" >/dev/null
+    -l "blue.release.spec=$spec" "$IMAGE" >/dev/null
   wait_health
+}
+
+# update — the only command that touches the image: registry refs
+# pull, local refs rebuild. The container is then recreated on the
+# fresh image with the requested spec (down + the up path) — mounts
+# carry every byte of durable state, so recreate is cheap and safe.
+cmd_update() {
+  "${docker_cmd[@]}" info >/dev/null 2>&1 \
+    || die "docker daemon unreachable — start it first"
+  if is_registry_ref "$IMAGE"; then
+    echo "release: pulling $IMAGE"
+    "${docker_cmd[@]}" pull "$IMAGE"
+  else
+    cmd_build
+  fi
+  [ -z "$(container_state)" ] || cmd_down
+  cmd_up
 }
 
 cmd_dev() {
@@ -535,6 +613,7 @@ cmd_logs() {
 case "$CMD" in
   build)   cmd_build ;;
   up)      cmd_up ;;
+  update)  cmd_update ;;
   dev)     cmd_dev ;;
   dev-sync) cmd_dev_sync ;;
   smoke)   cmd_smoke ;;

@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# install-full.sh — guided Blue Director bootstrap. The hand-holding
-# twin of install.sh: checks docker is there, waits for the stack to
-# come up, then opens the interactive first-run setup. This is the
-# script the `curl | bash` one-liner runs.
+# blue.sh — guided Blue Director bootstrap. The hand-holding twin of
+# install.sh: checks docker is there, waits for the stack to come up,
+# then opens the interactive first-run setup. This is the script the
+# `curl | bash` one-liner runs — and it installs itself on PATH as
+# `blue` when it finishes.
 #
-#   curl -fsSL <raw>/install-full.sh | bash
-#   bash install-full.sh [--dir DIR] [IMAGE] [DIR]
+#   curl -fsSL <raw>/blue.sh | bash
+#   bash blue.sh [--dir DIR] [IMAGE] [DIR]
 #
 # All state lives in ONE host dir mounted at /data — pick it with
 # --dir DIR, the second positional, or the DATA_DIR env var (the same
 # knob; default ~/blue-director-data). A fresh dir is a clean install;
 # an existing dir is a full state reuse.
 #
-# Env overrides (VAR=... bash install-full.sh):
+# Env overrides (VAR=... bash blue.sh):
 #   IMAGE (or arg $1)   image ref        ghcr.io/joaduo/blue-director:latest
 #   NAME                container name   blue-director
 #   PUBLISH             web publish      8080:5177
@@ -21,9 +22,12 @@
 #   BLUE_ENV            inner env name   prod
 #   EXTRA_ENV           extra `docker run -e` tokens (KEY=VAL or a bare
 #                       KEY to forward this shell's own value)
+#   BLUE_RAW_URL        self-install source (default: the canonical
+#                       raw URL of this script on main)
 #
-# At the end it installs itself as `blue` into ~/.local/bin when it
-# can copy itself (a file run) — a piped run prints the one-liner.
+# At the end it installs itself as `blue` into ~/.local/bin (or the
+# first writable PATH dir): a file run copies the script, a piped
+# `curl | bash` run re-downloads it from BLUE_RAW_URL.
 set -e
 
 IMAGE="${IMAGE:-ghcr.io/joaduo/blue-director:latest}"
@@ -38,7 +42,7 @@ while [ $# -gt 0 ]; do
     --dir=*)  DATA_DIR="${1#--dir=}" ;;
     -h|--help)
       [ ! -f "${BASH_SOURCE[0]}" ] \
-        || sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        || sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     -*)       echo "install: unknown option '$1'" >&2; exit 1 ;;
     *)        case "$pos" in
@@ -53,12 +57,17 @@ done
 
 # ---------------------------------------------------------------------
 # Self-install — put this script on PATH as `blue` so upgrades and
-# re-runs are just `blue` / `blue --dir …`. Automatic whenever the
-# script can copy itself (a real file); a piped `curl | bash` run
-# can't reach its own file ($0 is `bash`), so it prints the recipe
-# instead. Runs last and can never fail the install.
-BLUE_RAW_URL="https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install-full.sh"
+# re-runs are just `blue` / `blue --dir …`. A file run copies itself;
+# a piped `curl | bash` run has no file to copy ($0 is `bash`) so it
+# downloads BLUE_RAW_URL instead — marker-verified, same backup rules.
+# Runs last and can never fail the install: a failed download or an
+# unwritable target falls back to printing the recipe.
+BLUE_RAW_URL="${BLUE_RAW_URL:-https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh}"
 BLUE_BINDIR="$HOME/.local/bin"
+# Marker proving a file is really this script — guards both the
+# file-mode copy (a cwd file named 'bash' is not us) and the piped
+# download (an error page is not us either).
+BLUE_MARKER='BLUE_RAW_URL='
 
 on_path() { case ":$PATH:" in *":$1:"*) return 0 ;; esac; return 1; }
 
@@ -70,45 +79,67 @@ first_writable_path_dir() {
 }
 
 self_install_blue() {
-  local target="$BLUE_BINDIR/blue"
-  local hint="curl -fsSL $BLUE_RAW_URL -o $target && chmod +x $target"
+  # Where `blue` lands: ~/.local/bin when writable (created on
+  # demand), else the first writable dir already on PATH.
+  mkdir -p "$BLUE_BINDIR" 2>/dev/null || true
+  local dir="$BLUE_BINDIR"
+  { [ -d "$dir" ] && [ -w "$dir" ]; } || dir="$(first_writable_path_dir)"
+  if [ -z "$dir" ]; then
+    echo ">> can't write $BLUE_BINDIR and nothing on PATH is writable:"
+    echo ">>   curl -fsSL $BLUE_RAW_URL -o $BLUE_BINDIR/blue && chmod +x $BLUE_BINDIR/blue"
+    return 0
+  fi
+  local target="$dir/blue"
 
   # A copyable source exists only in file mode — verify it is really
-  # this script (a cwd file named 'bash' is not us).
-  local src=""
+  # this script via the marker. A piped run has no file ($0 is
+  # `bash`): download the canonical raw URL to a temp file instead,
+  # verified by the same marker.
+  local src="" tmp=""
   if [ -f "${BASH_SOURCE[0]}" ] \
-     && grep -q 'install-full.sh' "${BASH_SOURCE[0]}" 2>/dev/null; then
+     && grep -q "$BLUE_MARKER" "${BASH_SOURCE[0]}" 2>/dev/null; then
     src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  else
+    tmp="$(mktemp "${TMPDIR:-/tmp}/blue-install.XXXXXX" 2>/dev/null || true)"
+    if [ -n "$tmp" ] \
+       && curl -fsSL --max-time 60 "$BLUE_RAW_URL" -o "$tmp" 2>/dev/null \
+       && grep -q "$BLUE_MARKER" "$tmp" 2>/dev/null; then
+      src="$tmp"
+    else
+      rm -f "$tmp"
+      echo ">> couldn't fetch $BLUE_RAW_URL — install 'blue' by hand:"
+      echo ">>   curl -fsSL $BLUE_RAW_URL -o $target && chmod +x $target"
+      return 0
+    fi
   fi
-  if [ -z "$src" ]; then
-    # curl|bash: $0 is `bash`, there is no file to copy — leave the
-    # recipe; it re-downloads from the canonical raw URL.
-    echo ">> tip: keep this installer on PATH as 'blue':"
-    echo ">>   $hint"
-    on_path "$BLUE_BINDIR" || echo ">>   (then add $BLUE_BINDIR to PATH)"
+
+  # Identical re-install (or the installed `blue` re-run itself, where
+  # src IS the target and cp would fail) — nothing to do.
+  if cmp -s "$src" "$target" 2>/dev/null; then
+    [ -z "$tmp" ] || rm -f "$tmp"
+    echo ">> 'blue' already installed at $target"
     return 0
   fi
 
   # An existing DIFFERENT `blue` at the target is backed up before
-  # overwriting (identical = a re-install, no backup). One living
-  # elsewhere on PATH is only noted below — never touched.
+  # overwriting. One living elsewhere on PATH is only noted below —
+  # never touched.
   local backup=""
   if { [ -e "$target" ] || [ -L "$target" ]; } \
-     && ! cmp -s "$src" "$target" 2>/dev/null \
      && mv "$target" "$target.bak" 2>/dev/null; then
     backup="$target.bak"
   fi
 
-  if mkdir -p "$BLUE_BINDIR" 2>/dev/null \
-     && cp "$src" "$target" 2>/dev/null && chmod +x "$target"; then
+  if cp "$src" "$target" 2>/dev/null && chmod +x "$target"; then
+    [ -z "$tmp" ] || rm -f "$tmp"
     echo ">> installed: 'blue' → $target"
     [ -z "$backup" ] \
       || echo ">>   the previous different 'blue' was backed up → $backup"
-    if on_path "$BLUE_BINDIR"; then
+    if on_path "$dir"; then
       echo ">>   re-run or upgrade anytime with 'blue'"
     else
-      echo ">>   warning: $BLUE_BINDIR is not on PATH — 'blue' won't resolve yet:"
-      echo ">>   export PATH=\"\$HOME/.local/bin:\$PATH\""
+      echo ">>   warning: $dir is not on PATH — 'blue' won't resolve yet:"
+      echo ">>   export PATH=\"$dir:\$PATH\""
       echo ">>   (add that line to your shell rc file to keep it)"
     fi
     local existing
@@ -118,15 +149,9 @@ self_install_blue() {
     return 0
   fi
 
-  local alt
-  alt="$(first_writable_path_dir)"
-  if [ -n "$alt" ]; then
-    echo ">> can't write $BLUE_BINDIR — $alt is on PATH and writable:"
-    echo ">>   curl -fsSL $BLUE_RAW_URL -o $alt/blue && chmod +x $alt/blue"
-  else
-    echo ">> can't write $BLUE_BINDIR and nothing on PATH is writable:"
-    echo ">>   $hint"
-  fi
+  [ -z "$tmp" ] || rm -f "$tmp"
+  echo ">> couldn't install 'blue' to $target — by hand:"
+  echo ">>   curl -fsSL $BLUE_RAW_URL -o $target && chmod +x $target"
   return 0
 }
 

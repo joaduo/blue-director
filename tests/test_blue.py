@@ -195,6 +195,13 @@ class ReleaseRouteTest(unittest.TestCase):
         a = self.argv(sel(mode="release"), "restart")
         self.assertEqual(a[-1], "reload")
 
+    def test_update_routes_to_stack(self):
+        a = self.argv(sel(mode="release", image="ghcr.io/x/blue:1"),
+                      "update")
+        self.assertEqual(a[-1], "update")
+        with self.assertRaises(blue.BlueError):
+            blue.bdocker_argv(sel(), "update", [])
+
     def test_sync_needs_dev_lane(self):
         a = self.argv(sel(mode="release"), "sync", ["web"], lane={"lane": "dev"})
         self.assertEqual(a[-2:], ["dev-sync", "web"])

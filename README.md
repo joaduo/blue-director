@@ -30,8 +30,8 @@ curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/re
 bash install.sh    # then open http://localhost:8080/
 ```
 
-A guided variant (`install-full.sh` — docker check, waits for boot)
-is what `curl | bash` points at; run from a file it also installs
+A guided variant (`blue.sh` — docker check, waits for boot)
+is what `curl | bash` points at; either way it installs
 itself as `blue` into `~/.local/bin` for later re-runs/upgrades.
 Details: `docs/operations/release-image.md`.
 

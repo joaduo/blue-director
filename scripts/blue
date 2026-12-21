@@ -13,6 +13,8 @@ docs/operations/deployment-modes.md.
 
     blue [selection] up|down|status|doctor|logs|restart|reload|init
     blue [selection] shell|exec|build|smoke|smoke-multi|setup|clean|reset
+    blue update --mode release        stack.sh update → pull/build +
+                                      recreate
     blue sync [stage]                 release dev-mode → stack.sh dev-sync
     blue test fast|live|leg|live-env|reset
     blue env up|down|status|list      ephemeral keeper envs → bdocker env
@@ -117,7 +119,7 @@ RELEASE_COMMANDS = {
     "up": "up", "down": "down", "status": "status", "logs": "logs",
     "reload": "reload", "shell": "shell", "exec": "exec",
     "build": "build", "smoke": "smoke", "setup": "setup",
-    "clean": "clean",
+    "clean": "clean", "update": "update",
 }
 # Actions that exist only on the host/docker engines.
 HOST_ONLY = {"doctor", "init", "smoke-multi", "reset", "env"}
@@ -130,7 +132,7 @@ TEST_LANES = ("fast", "live", "leg", "live-env", "reset")
 # a noun a blue verb shadows (`init` → bdocker, `blue bsec init` →
 # bsec init).
 BLUE_COMMANDS = frozenset(BDOCKER_ACTIONS) | {
-    "restart", "env", "test", "sync", "setup",
+    "restart", "env", "test", "sync", "setup", "update",
 }
 
 
@@ -263,6 +265,8 @@ def bdocker_argv(sel: dict, command: str | None, fwd: list[str]) -> list[str]:
         return argv + fwd
     if command == "setup":
         raise BlueError("setup is a release-image command — use --mode release")
+    if command == "update":
+        raise BlueError("update is a release-image command — use --mode release")
     if command == "sync":
         raise BlueError("sync is release dev-mode only — "
                         "use `blue --mode release sync`")
@@ -322,8 +326,8 @@ def release_argv(sel: dict, command: str | None, fwd: list[str],
         return argv + ["dev-sync"] + fwd
     if command in HOST_ONLY:
         raise BlueError(f"'{command}' has no release-image route — "
-                        "stack.sh commands: up dev smoke setup reload down "
-                        "clean shell exec status logs")
+                        "stack.sh commands: up update dev smoke setup reload "
+                        "down clean shell exec status logs")
     if command == "up" and sel["dev"]:
         mapped = "dev"
     elif command == "restart":
