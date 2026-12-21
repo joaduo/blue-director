@@ -43,11 +43,14 @@ one-liner runs (overrides go on `bash`: `curl … | EXTRA_ENV="…" bash`):
 curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install-full.sh | bash
 ```
 
-When it finishes, a run from a real terminal offers to install itself
-as `blue` into `~/.local/bin` — accept and later re-runs/upgrades are
-just `blue` (or `blue --dir <path>`). Piped or otherwise
-non-interactive runs never touch PATH — they only print the
-one-liner that adds it.
+When it finishes, a run that can copy itself (`bash install-full.sh`)
+automatically installs itself as `blue` into `~/.local/bin` — later
+re-runs/upgrades are just `blue` (or `blue --dir <path>`). An existing
+different `blue` at that spot is backed up to `blue.bak` first; one
+living elsewhere on PATH is only noted. If `~/.local/bin` isn't on
+PATH it warns and prints the `export PATH` line. A piped `curl |
+bash` run can't reach its own file — it prints the one-liner that
+adds `blue` instead of installing it.
 
 Picking the state dir is one knob everywhere — `--dir DIR` on
 `install-full.sh` (or the second positional: `bash install-full.sh
@@ -303,8 +306,8 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 ## Upgrade and backup
 
 - **Upgrade**: `docker pull` the new tag, `docker rm -f blue-director`,
-  re-run `install.sh` (or `blue`, if the bootstrap's self-install
-  offer was accepted — or the same `docker run`) — the data dir
+  re-run `install.sh` (or `blue` — the bootstrap installs itself
+  under that name — or the same `docker run`) — the data dir
   carries config, vault, conversations and the git store forward. The
   entrypoint re-provisions idempotently without touching seeded state
   (it also *repairs* an env home / `secretary-home.git` left empty by

@@ -22,8 +22,8 @@
 #   EXTRA_ENV           extra `docker run -e` tokens (KEY=VAL or a bare
 #                       KEY to forward this shell's own value)
 #
-# At the end it offers to install itself as `blue` into ~/.local/bin —
-# TTY runs get a y/N prompt, piped ones just print the one-liner.
+# At the end it installs itself as `blue` into ~/.local/bin when it
+# can copy itself (a file run) — a piped run prints the one-liner.
 set -e
 
 IMAGE="${IMAGE:-ghcr.io/joaduo/blue-director:latest}"
@@ -52,9 +52,11 @@ while [ $# -gt 0 ]; do
 done
 
 # ---------------------------------------------------------------------
-# Self-install offer — put this script on PATH as `blue` so upgrades
-# and re-runs are just `blue` / `blue --dir …`. Runs last and can never
-# fail the install: every path below returns 0.
+# Self-install — put this script on PATH as `blue` so upgrades and
+# re-runs are just `blue` / `blue --dir …`. Automatic whenever the
+# script can copy itself (a real file); a piped `curl | bash` run
+# can't reach its own file ($0 is `bash`), so it prints the recipe
+# instead. Runs last and can never fail the install.
 BLUE_RAW_URL="https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install-full.sh"
 BLUE_BINDIR="$HOME/.local/bin"
 
@@ -67,64 +69,52 @@ first_writable_path_dir() {
   done
 }
 
-offer_blue_command() {
+self_install_blue() {
   local target="$BLUE_BINDIR/blue"
   local hint="curl -fsSL $BLUE_RAW_URL -o $target && chmod +x $target"
 
-  if [ ! -t 0 ]; then
-    # curl|bash: stdin is the pipe — no prompt, and the script's own
-    # file isn't reachable ($0 is `bash`), so the recipe re-downloads.
+  # A copyable source exists only in file mode — verify it is really
+  # this script (a cwd file named 'bash' is not us).
+  local src=""
+  if [ -f "${BASH_SOURCE[0]}" ] \
+     && grep -q 'install-full.sh' "${BASH_SOURCE[0]}" 2>/dev/null; then
+    src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  fi
+  if [ -z "$src" ]; then
+    # curl|bash: $0 is `bash`, there is no file to copy — leave the
+    # recipe; it re-downloads from the canonical raw URL.
     echo ">> tip: keep this installer on PATH as 'blue':"
     echo ">>   $hint"
     on_path "$BLUE_BINDIR" || echo ">>   (then add $BLUE_BINDIR to PATH)"
     return 0
   fi
 
-  # Real-file mode only — verify it is this script before copying
-  # (a cwd file named 'bash' must not be picked up in pipe mode).
-  local src=""
-  if [ -f "${BASH_SOURCE[0]}" ] \
-     && grep -q 'install-full.sh' "${BASH_SOURCE[0]}" 2>/dev/null; then
-    src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-  fi
-
-  local existing note=""
-  existing="$(command -v blue 2>/dev/null || true)"
-  if [ -n "$existing" ]; then
-    if [ "$existing" != "$target" ]; then
-      note=" — 'blue' already exists at $existing"
-    elif [ -n "$src" ] && ! cmp -s "$src" "$target" 2>/dev/null; then
-      note=" — replaces a different 'blue' already at $target"
-    fi
-  fi
-  printf ">> add this installer to PATH as 'blue' (%s)%s? [y/N] " \
-    "$target" "$note"
-  local ans=""
-  read -r ans || true
-  case "$ans" in
-    y|Y|yes|Yes|YES) ;;
-    *) echo ">> skipped — add it anytime:"; echo ">>   $hint"; return 0 ;;
-  esac
-
-  if [ -z "$src" ]; then
-    # Piped script on a TTY stdin — rare, but don't copy blindly:
-    # fetch a fresh copy instead.
-    src="$(mktemp)" \
-      || { echo ">> mktemp failed — add it by hand:"; echo ">>   $hint"; return 0; }
-    curl -fsSL "$BLUE_RAW_URL" -o "$src" \
-      || { rm -f "$src"; echo ">> download failed — add it by hand:";
-           echo ">>   $hint"; return 0; }
+  # An existing DIFFERENT `blue` at the target is backed up before
+  # overwriting (identical = a re-install, no backup). One living
+  # elsewhere on PATH is only noted below — never touched.
+  local backup=""
+  if { [ -e "$target" ] || [ -L "$target" ]; } \
+     && ! cmp -s "$src" "$target" 2>/dev/null \
+     && mv "$target" "$target.bak" 2>/dev/null; then
+    backup="$target.bak"
   fi
 
   if mkdir -p "$BLUE_BINDIR" 2>/dev/null \
      && cp "$src" "$target" 2>/dev/null && chmod +x "$target"; then
+    echo ">> installed: 'blue' → $target"
+    [ -z "$backup" ] \
+      || echo ">>   the previous different 'blue' was backed up → $backup"
     if on_path "$BLUE_BINDIR"; then
-      echo ">> installed: blue — re-run or upgrade anytime with 'blue'"
+      echo ">>   re-run or upgrade anytime with 'blue'"
     else
-      echo ">> installed: $target — put it on PATH with:"
+      echo ">>   warning: $BLUE_BINDIR is not on PATH — 'blue' won't resolve yet:"
       echo ">>   export PATH=\"\$HOME/.local/bin:\$PATH\""
       echo ">>   (add that line to your shell rc file to keep it)"
     fi
+    local existing
+    existing="$(command -v blue 2>/dev/null || true)"
+    [ -z "$existing" ] || [ "$existing" = "$target" ] \
+      || echo ">>   note: another 'blue' exists at $existing"
     return 0
   fi
 
@@ -172,4 +162,4 @@ EOF
 docker exec -it "$NAME" blue-setup \
   || echo ">> setup needs a terminal — run: docker exec -it $NAME blue-setup"
 
-offer_blue_command || true
+self_install_blue || true

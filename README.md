@@ -31,9 +31,9 @@ bash install.sh    # then open http://localhost:8080/
 ```
 
 A guided variant (`install-full.sh` — docker check, waits for boot)
-is what `curl | bash` points at; from a terminal it can also install
-itself as `blue` on PATH for later re-runs/upgrades. Details:
-`docs/operations/release-image.md`.
+is what `curl | bash` points at; run from a file it also installs
+itself as `blue` into `~/.local/bin` for later re-runs/upgrades.
+Details: `docs/operations/release-image.md`.
 
 ## Requirements
 
