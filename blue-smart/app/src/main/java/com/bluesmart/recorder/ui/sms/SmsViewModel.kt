@@ -81,7 +81,7 @@ data class SmsUiState(
     val composerVisible: Boolean get() = textPromptVisible && BottomBarButton.TEXT_ENTRY in bottomButtons
 
     /** What finishing a live take does — the record button's glyph mirrors it. */
-    val takeSendsOnFinish: Boolean get() = handsFree || sendOnTakeEnd || !composerVisible
+    val takeSendsOnFinish: Boolean get() = sendOnTakeEnd || !composerVisible
 }
 
 class SmsViewModel(app: Application) : AndroidViewModel(app) {
@@ -119,9 +119,9 @@ class SmsViewModel(app: Application) : AndroidViewModel(app) {
     /** The X button fired — the finishing run's text must not land anywhere. */
     private var takeCancelled = false
 
-    /** Media keys route a take here while this screen is up — always send-on-finish. */
+    /** Media keys route a take here while this screen is up — it resolves by the shared take-end rule. */
     private val takeDriver = object : SmsHub.TakeDriver {
-        override fun startTake() = this@SmsViewModel.startTake(sendOnFinish = true)
+        override fun startTake() = this@SmsViewModel.startTake()
         override fun cancelTake() = this@SmsViewModel.cancelTake()
     }
 
@@ -327,8 +327,9 @@ class SmsViewModel(app: Application) : AndroidViewModel(app) {
      * The mic button: a take starts the configured STT engine's live
      * session (a reply in flight is cut first, like blue's interrupt) and
      * its partials stream into the composer at the cursor — while it is
-     * up. No field means "no text prompt": the text sends straight away
-     * when it lands, like hands-free takes do.
+     * up, where finishing always lands the text for review (hands-free
+     * included). No field means "no text prompt": the text sends straight
+     * away when it lands — the only send-on-finish stop.
      */
     fun toggleRecording() {
         if (_state.value.listening) {
@@ -363,15 +364,16 @@ class SmsViewModel(app: Application) : AndroidViewModel(app) {
         take = null
     }
 
-    private fun startTake(sendOnFinish: Boolean = false) {
+    private fun startTake() {
         val kind = prefs.sttEngine
         val languages = sttPrefs.languages(kind).ifEmpty { listOf(SmsPrefs.defaultLanguage(kind)) }
         hub.stopSpeech()
         sttJob?.cancel()
         takeCancelled = false
-        // A media-key take always resolves send-on-finish — eyes-free.
-        // (Also clears a flag a hub-run direct take couldn't consume.)
-        _state.update { it.copy(sendOnTakeEnd = sendOnFinish) }
+        // A queued send belongs to the take it was pressed on — a fresh
+        // take starts clean (also clears a flag a hub-run direct take
+        // couldn't consume).
+        _state.update { it.copy(sendOnTakeEnd = false) }
         // A take only writes into a composer the user can see.
         take = TakeSpan.open(
             _state.value.draft.text,
@@ -398,7 +400,7 @@ class SmsViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (cancelled) return@launch
-            when (resolveTakeEnd(_state.value.handsFree, sendFlag, _state.value.composerVisible)) {
+            when (resolveTakeEnd(sendFlag, _state.value.composerVisible)) {
                 TakeEnd.INSERT -> {
                     if (span != null && !span.frozen) {
                         _state.update { s ->
@@ -423,8 +425,9 @@ class SmsViewModel(app: Application) : AndroidViewModel(app) {
                     sendNow(mergedDraft(span, text))
                 }
                 TakeEnd.SEND_TAKE -> {
-                    // Hands-free, or no field to land in: only the take's
-                    // text goes out; the draft keeps the user's own text.
+                    // No field to land in (true eyes-free): only the
+                    // take's text goes out; the draft keeps the user's
+                    // own text.
                     if (span != null && !span.frozen && !span.cancelled) removeTakeSpan(span)
                     sendNow(text, keepDraft = true)
                 }

@@ -143,13 +143,14 @@ internal class MediaActionRouter(
 
     /**
      * The SMS route. The record slots run an SMS take on the local
-     * [SttHub] — the SMS screen's own engine/languages/source settings —
-     * and finishing always sends: eyes-free means send-on-finish, no
-     * field insert. Constraint: the SMS session only exists while the
+     * [SttHub] — the SMS screen's own engine/languages/source settings.
+     * Constraint: the SMS session only exists while the
      * service runs, so SMS media keys need it alive (it already is
      * whenever the media buttons are armed). The foreground SMS screen
      * may still run the take through its own take path (see
-     * [SmsHub.toggleTake]); actions with no SMS meaning are no-ops.
+     * [SmsHub.toggleTake]) — it then resolves by the take-end rule
+     * (field up: the text lands for review; field hidden: it sends);
+     * actions with no SMS meaning are no-ops.
      */
     private fun runSmsMediaAction(action: MediaAction) {
         val state = ServiceStatus.current

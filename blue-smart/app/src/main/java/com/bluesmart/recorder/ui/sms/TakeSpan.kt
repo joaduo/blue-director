@@ -90,7 +90,8 @@ class TakeSpan private constructor(
     companion object {
         /**
          * Opens a take at [anchor] in [draft], or null when the take should
-         * not touch the draft at all (hands-free: the text sends directly).
+         * not touch the draft at all (no composer on screen: the take
+         * finishes untracked and its text sends).
          */
         fun open(draft: String, anchor: Int, trackDraft: Boolean): TakeSpan? {
             if (!trackDraft) return null

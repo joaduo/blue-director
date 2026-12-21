@@ -10,7 +10,7 @@ import org.junit.Test
  * The take's footprint in the composer draft: insertion at the cursor,
  * partial rewrites, the final collapse, cancel lifting the span back
  * out, and user edits around (or into) the span while it is live.
- * The hands-free bypass is `TakeSpan.open(trackDraft = false)` — the
+ * The no-composer bypass is `TakeSpan.open(trackDraft = false)` — the
  * take owns no span and the draft is never touched.
  */
 class TakeSpanTest {
@@ -137,7 +137,7 @@ class TakeSpanTest {
     }
 
     @Test
-    fun `hands-free opens no span`() {
+    fun `hidden composer opens no span`() {
         assertNull(TakeSpan.open("draft", 0, trackDraft = false))
     }
 }

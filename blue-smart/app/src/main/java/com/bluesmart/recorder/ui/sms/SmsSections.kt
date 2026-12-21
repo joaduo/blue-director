@@ -320,7 +320,7 @@ private fun SttSection(state: SmsSettingsState, viewModel: SmsSettingsViewModel)
         modifier = Modifier.fillMaxWidth(),
     )
     Text(
-        "Recognized text lands in the composer, editable before send — while the field is up; hands-free or a hidden composer send it straight away.",
+        "Recognized text lands in the composer, editable before send — while the field is up; a hidden composer sends it straight away.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -20,9 +20,11 @@ never depends on `:lab`.
   chat view (`blue_media_keys_route`: AUTO — the last-opened view,
   `blue_last_view`, is also the app's start destination — or a pinned
   SMS/Blue route; Audio settings → Takes). Routed to SMS, a record slot
-  runs a take on the local `SttHub` (the SMS screen's own STT settings)
-  and finishing always sends — eyes-free means send-on-finish; the SMS
-  view may still run it through its own take path while it's up
+  runs a take on the local `SttHub` (the SMS screen's own STT settings).
+  With the SMS view up it runs through the screen's take path and
+  resolves by the take-end rule — into the composer while the field is
+  up, sent on finish when it isn't; with no view up the hub's direct
+  take always sends
   (`sms/SmsHub.kt` `TakeDriver`/`toggleTake`, SMS dispatch in
   `service/MediaActionRouter.kt`). The armed flag
   (`blue_media_buttons`) stays global either way — one headset, one
@@ -145,8 +147,10 @@ Details in `blue-sms.md`; the SMS chat's take pipeline:
 - The composer field (`sms_text_prompt`, toggled by the bar's keyboard
   icon while `TEXT_ENTRY` is in the SMS bar) decides whether a take is
   tracked: field up → partials stream at the cursor and finishing lands
-  the text (`TakeSpan`); field hidden → the take is untracked and
-  finishing sends it ("no text prompt" mode). Hiding it mid-take
+  the text (`TakeSpan`) — a visible composer means review-then-send
+  however the take was started, hands-free and media keys included;
+  field hidden → the take is untracked and finishing sends it ("no text
+  prompt" mode). Hiding it mid-take
   detaches the span — the take still sends on completion; showing it
   mid-take just appends the final text at the draft's end.
 - Pressing the composer send while a take records reads dictate &
@@ -155,7 +159,7 @@ Details in `blue-sms.md`; the SMS chat's take pipeline:
   "Send dictated text" — and `cancelTake` clears the flag).
 - While a take is live the record button's glyph previews the finish:
   a stop square when the text lands in the field, a send arrow when it
-  ships (hands-free, a queued send, or no composer) —
+  ships (a queued dictate-&-send, or no composer to land in) —
   `SmsUiState.takeSendsOnFinish`/`resolveTakeEnd` in
   `ui/sms/SmsTakeSession.kt`.
 - The top bar leads with the session dot (`sessionLive` in

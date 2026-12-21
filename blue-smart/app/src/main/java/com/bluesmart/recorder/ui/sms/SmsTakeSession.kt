@@ -12,18 +12,18 @@ internal enum class TakeEnd {
 
 /**
  * The take-end rule: a queued send with the field up merges and ships the
- * whole draft ("dictate & send"); hands-free, a queued send without the
- * field, or no field at all send just the take's text; anything else
- * lands in the field at the cursor.
+ * whole draft ("dictate & send"); the field up on its own lands the text
+ * at the cursor — a stop is always review-then-send, hands-free included;
+ * with no field to land in the take's text ships alone (true eyes-free).
+ * Hands-free is deliberately not an input: the composer alone decides.
  */
 internal fun resolveTakeEnd(
-    handsFree: Boolean,
     sendOnTakeEnd: Boolean,
     composerVisible: Boolean,
 ): TakeEnd = when {
     sendOnTakeEnd && composerVisible -> TakeEnd.SEND_DRAFT
-    handsFree || sendOnTakeEnd || !composerVisible -> TakeEnd.SEND_TAKE
-    else -> TakeEnd.INSERT
+    composerVisible -> TakeEnd.INSERT
+    else -> TakeEnd.SEND_TAKE
 }
 
 /**

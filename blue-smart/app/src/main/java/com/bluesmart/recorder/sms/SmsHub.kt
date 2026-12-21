@@ -393,12 +393,12 @@ class SmsHub private constructor(context: Context) {
 
     /**
      * A foreground chat screen driving media-key takes through its own
-     * take path. Eyes-free semantics hold either way: the routed take
-     * still resolves send-on-finish; the screen's live-insert field UX
-     * applies while it is up.
+     * take path. The routed take resolves by the screen's take-end rule —
+     * the composer up means the text lands for review, hidden means it
+     * sends on finish; with no screen the direct take always sends.
      */
     interface TakeDriver {
-        /** Start a take that resolves send-on-finish. */
+        /** Start a take — it resolves by the screen's take-end rule. */
         fun startTake()
 
         /** Abort the live take. */
