@@ -156,7 +156,8 @@ through one of three inner stores:
   drive it; `DS_*` env vars mirror its flags.
 - `docker/docker-single/provision.sh` — in-container bootstrap: the
   real `scripts/install`, the inner sandbox configs, file-mode keeper
-  pins, the git lane, `docker-single.env` lane state.
+  pins, the git lane, `docker-single.env` lane state (rewritten via
+  `docker/lane-env.sh`, which preserves keys provision doesn't own).
 - `docker/docker-single/provision-gitserver.sh` — the in-container
   store lane (git user, `/srv/git`, sshd on `:8011`, root key
   enrollment).

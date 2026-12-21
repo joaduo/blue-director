@@ -48,7 +48,11 @@ docker exec -it blue-director blue-setup   # first-run setup (see below)
 
 `install.sh` env overrides: `NAME`, `PUBLISH` (default `8080:5177`),
 `GIT_PUBLISH` (e.g. `2222:8011`), `VOLUME`, `BLUE_ENV`,
-`BLUE_RELEASE_STATE_DIR`, `BLUE_RELEASE_CONFIG_DIR`.
+`BLUE_RELEASE_STATE_DIR`, `BLUE_RELEASE_CONFIG_DIR`, and `EXTRA_ENV` —
+a space-separated list of extra `docker run -e` entries (`KEY=VAL`,
+or a bare `KEY` to forward the caller's own value) for vars the run
+line doesn't expose, e.g.
+`EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net"`.
 
 All durable user state lives on those **host bind mounts** — deleting
 the image or the container loses nothing (see *Ports and volumes*).
@@ -156,8 +160,11 @@ endpoints and the Credentials UI use — one secrets path:
   keeper slot names are unchanged.
 - **tailscale** *(optional)* — `tailscale up` (prints the auth URL to
   open), then publishes the stack with `tailscale serve` on the chosen
-  https port (`/` client, `/agent` director) — persisted in the lane
-  file so restarts re-publish. Userspace networking means **no**
+  https port (`/` client, `/agent` director) — the port persists as
+  `RELEASE_TS_PORT` in the lane file (`release.env`/`docker-single.env`,
+  see below), so `docker restart` re-publishes automatically:
+  `launch.sh` passes it as `--ts-port` and the launcher re-applies the
+  mounts on every boot. Userspace networking means **no**
   `/dev/net/tun` device or `NET_ADMIN` cap is needed on `docker run`
   (only a kernel-tun deployment would need `--device /dev/net/tun`).
 - **agent** — switches `agent.secretary.agent` (`echo` → a configured
@@ -242,6 +249,14 @@ Env vars on `docker run -e`:
 Per-env config files are seeded once under `/data/config/blue-director/`
 (`<env>.config.yaml`, `<env>.agent_config.yaml`) — edit them freely;
 container restarts never overwrite them.
+
+The lane state file (`release.env`, or `docker-single.env` on the multi
+lane) is different: provision rewrites its own keys on every boot but
+**preserves anything it doesn't own** (`docker/lane-env.sh` merges the
+old file back in). `blue-setup`'s setup-managed `RELEASE_TS_PORT` and
+any keys appended by hand survive `docker restart` and rebuilds; the
+provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
+`SVC_USER`) always reflect the current `docker run -e` inputs.
 
 ## Upgrade and backup
 

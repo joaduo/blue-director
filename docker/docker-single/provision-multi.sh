@@ -266,10 +266,13 @@ done < "$RECORDS"
 
 # Lane state — launch.sh sources this on every invocation so reload,
 # status and teardown keep the provisioned lane's --home and
-# --multi-user flag.
-cat > "$CONF/docker-single.env" <<EOF
+# --multi-user flag. lane-env.sh carries over keys provision doesn't
+# own (setup-managed RELEASE_TS_PORT, operator extras).
+"$SRC/docker/lane-env.sh" "$CONF/docker-single.env" \
+  'DOCKER_SINGLE_ENV|DOCKER_SINGLE_MODE|DOCKER_SINGLE_HOME|DOCKER_SINGLE_SEC_USER|DOCKER_SINGLE_GIT|DOCKER_SINGLE_GIT_HOST|DOCKER_SINGLE_GIT_PORT' <<EOF
 # docker-single lane state — written by provision*.sh, read by
 # launch.sh so reload/status/teardown keep the provisioned lane.
+# Keys provision doesn't own (e.g. RELEASE_TS_PORT) carry over.
 DOCKER_SINGLE_ENV=$DS_ENV
 DOCKER_SINGLE_MODE=multi
 DOCKER_SINGLE_HOME=$SEC_HOME

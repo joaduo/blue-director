@@ -137,10 +137,14 @@ esac
 
 # Lane state — launch.sh sources this on every invocation so reload,
 # status and teardown keep the provisioned lane's --home + user-mode
-# flag. provision-multi.sh rewrites it for the multi lane.
-cat > "$CONF/docker-single.env" <<EOF
+# flag. provision-multi.sh rewrites it for the multi lane; lane-env.sh
+# carries over keys provision doesn't own (setup-managed
+# RELEASE_TS_PORT, operator extras).
+"$SRC/docker/lane-env.sh" "$CONF/docker-single.env" \
+  'DOCKER_SINGLE_ENV|DOCKER_SINGLE_MODE|DOCKER_SINGLE_HOME|DOCKER_SINGLE_SEC_USER|DOCKER_SINGLE_GIT|DOCKER_SINGLE_GIT_HOST|DOCKER_SINGLE_GIT_PORT' <<EOF
 # docker-single lane state — written by provision*.sh, read by
 # launch.sh so reload/status/teardown keep the provisioned lane.
+# Keys provision doesn't own (e.g. RELEASE_TS_PORT) carry over.
 DOCKER_SINGLE_ENV=$DS_ENV
 DOCKER_SINGLE_MODE=single
 DOCKER_SINGLE_HOME=$HOME_DIR

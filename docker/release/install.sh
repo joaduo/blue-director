@@ -14,6 +14,9 @@
 #   BLUE_RELEASE_STATE_DIR   state binds base  (~/.local/share/blue-director)
 #   BLUE_RELEASE_CONFIG_DIR  config binds base (~/.config/blue-director)
 #   BLUE_ENV       inner env name          (default prod)
+#   EXTRA_ENV      extra `docker run -e` entries, space-separated —
+#                  KEY=VAL, or a bare KEY to forward the caller's own
+#                  value (e.g. EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST")
 #
 # Tailscale needs nothing extra on the run line — tailscaled runs in
 # userspace-networking mode inside the container (no /dev/net/tun, no
@@ -59,6 +62,9 @@ run_args=(run -d --init --name "$NAME" --hostname blue-director
   -v "$CONFIG_DIR/tailscale:/data/tailscale"
   -v "$VOLUME:/data")
 [ -z "${GIT_PUBLISH:-}" ] || run_args+=(-p "$GIT_PUBLISH")
+# Operator-provided extras — each token becomes a `docker run -e`
+# (a bare KEY forwards this shell's own value).
+for e in ${EXTRA_ENV:-}; do run_args+=(-e "$e"); done
 run_args+=("$IMAGE")
 docker "${run_args[@]}" >/dev/null
 

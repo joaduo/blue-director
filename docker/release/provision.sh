@@ -467,10 +467,14 @@ else
     fi
   fi
   chown -R "$SVC_USER:$SVC_USER" "$HOME_DIR" 2>/dev/null || true
-  # Lane state — launch.sh sources this on every invocation.
-  cat > "$CONF/release.env" <<EOF
+  # Lane state — launch.sh sources this on every invocation. Rewritten
+  # each boot through lane-env.sh, which carries over keys provision
+  # doesn't own (setup-managed RELEASE_TS_PORT, operator extras).
+  "$SRC/docker/lane-env.sh" "$CONF/release.env" \
+    'RELEASE_ENV|RELEASE_MODE|RELEASE_HOME|RELEASE_GIT|RELEASE_GIT_PORT|RELEASE_SVC_USER' <<EOF
 # release lane state — written by provision.sh, read by launch.sh so
-# reload/status/teardown keep the provisioned lane.
+# reload/status/teardown keep the provisioned lane. Keys provision
+# doesn't own (e.g. setup-managed RELEASE_TS_PORT) carry over.
 RELEASE_ENV=$ENV_NAME
 RELEASE_MODE=single
 RELEASE_HOME=$HOME_DIR
