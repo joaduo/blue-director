@@ -25,9 +25,11 @@ Or run it by hand — same mounts, one line each:
 
 ```sh
 mkdir -p ~/.local/share/blue-director/{home,git,homes} \
-         ~/.config/blue-director/{ssh,etc-blue,tailscale}
+         ~/.config/blue-director/{ssh,etc-blue/sshd,tailscale}
 chmod 700 ~/.local/share/blue-director ~/.config/blue-director \
-          ~/.config/blue-director/{ssh,etc-blue,tailscale}
+          ~/.config/blue-director/{ssh,tailscale} \
+          ~/.config/blue-director/etc-blue/sshd
+chmod 755 ~/.config/blue-director/etc-blue
 
 docker run -d --name blue-director --init \
   -p 8080:5177 \
@@ -80,13 +82,32 @@ docker/release/stack.sh down | clean | shell
 | sidecar | private `blue-agent serve` on :8767 — dispatched workers (host uid) |
 | Blue Client | production bundle (`npm run build` at image build) via **Caddy** on :5177 — one static binary (`docker/release/Caddyfile` + `blauncher --web-server caddy`) serving `dist/` and reverse-proxying `/agent`, `/voice` (WebSocket included); no Node process or RAM footprint at runtime. Rollback stays a flag away (`--preview` / `--web-server preview` → `vite preview`) |
 | Port Keeper | file-mode daemon on :3000 (internal only — never publish); `registry.yaml` is the vault on `/data`. Its project venv is baked at image build and the launcher waits for `/healthz` before minting identities — a fresh-volume first boot comes up with working auth, no manual steps |
-| gitserver | in-container sshd + `git-serve` on :8011 (the shared store's own `docker/gitserver` policy/verbs); bare repos at `/data/git` |
+| gitserver | in-container sshd (running **as `git`**, unprivileged) + `git-serve` on :8011 (the shared store's own `docker/gitserver` policy/verbs); bare repos at `/data/git`, persistent host keys at `/data/etc-blue/sshd` |
 | agent CLIs | `devin` (pinned manifest-verified bundle), `claude` (npm), ACP agents `devin-acp`/`claude-acp`/`echo-acp` in the repo venv |
 | tailscale | `tailscaled` in **userspace-networking** mode — no `/dev/net/tun`, no `NET_ADMIN`; **opt-in** — only joins the tailnet when picked in `blue-setup`, then `tailscale serve` publishes the stack |
 | Groq STT | not a service — `GROQ_API_KEY` in the vault; `stt.model: groq` makes uploaded-take transcription cloud-only. TTS is client-side. The legacy voice server is excluded |
-| watchdog | entrypoint background loop — every 30s while the `bluebutton-<env>` session lives it probes pk/dr/wk/sec/web and `blue-launch -s`-restarts any that dropped (a dead worker sidecar otherwise fails quietly as 401s); exits with the session so `blue-launch -k env` stays authoritative |
+| watchdog | entrypoint background loop (as `blue`) — every 30s while the `bluebutton-<env>` session lives it probes pk/dr/wk/sec/web and `blue-launch -s`-restarts any that dropped (a dead worker sidecar otherwise fails quietly as 401s); exits with the session so `blue-launch -k env` stays authoritative |
 
-The single lane seeds **one agent user: `root` (the self-user)** —
+## Account model
+
+Three uids inside the container — **the service tree is not root**:
+
+- **`blue`** (uid 1000, home `/var/lib/blue`) — the infra service
+  account: launcher, director, sidecars, secagent, Port Keeper daemon,
+  Caddy, tailscaled, the watchdog, spawned agent sessions. Pinned to
+  uid 1000 so on Linux a host bind mount owned by the invoking user
+  maps straight onto it. `blue-setup` and `blue-launch` self-drop to
+  it when invoked via a root `docker exec`, so vault/config writes
+  always land service-owned.
+- **`git`** (uid 1001, home `/srv/git`) — the canonical store: bare
+  repos *and* the sshd serving them (an unprivileged sshd can only
+  answer `git@` logins, which `AllowUsers git` pins anyway).
+- **`root`** — PID1 fixups + `blue-provision` (provisioning is
+  root-only: it re-owns `/data`, installs libexec, spawns the git
+  sshd) and `docker exec` ops shells. The entrypoint drops to `blue`
+  via `setpriv --init-groups` for everything it launches.
+
+The single lane seeds **one agent user: `blue` (the self-user)** —
 dispatch spawns under the same euid, no sudo. Checkouts land at
 `/home/agent/projects`, and `/home` is a symlink to `/data/homes`, so
 project working copies survive `docker rm` + rebuild on the `homes/`
@@ -96,6 +117,11 @@ host bind — they were lost to the container layer before. The
 401s — it lacks the provisioned service token). `blue-launch` inside
 the container refuses `-p`/`--ports` remaps for the same reason: ports
 are provisioned keeper pins, not suggestions.
+
+The multi lane (`BLUE_INNER_USERS=multi`) adds real per-account OS
+users (`bsec user add`) — the `blue → <agent>` hops go through the
+sudoers-pinned libexec wrappers exactly like host-multi on a real
+host.
 
 ## First-run setup (`blue-setup`)
 
@@ -174,10 +200,13 @@ is `/data/config/port-keeper/registry.yaml`.
     (`BLUE_RELEASE_CONFIG_DIR`): env configs + the **Port Keeper
     vault** (`port-keeper/registry.yaml`; `/data/config`), plus the
     `ssh/` gitserver client key (`/data/ssh`), `etc-blue/`
-    authorized_keys enrollment (`/data/etc-blue`) and `tailscale/`
-    node key (`/data/tailscale`) as sub-binds — so re-login or
-    re-enrollment is never needed after a rebuild. **This directory
-    holds secrets — it must stay 0700** (`stack.sh up` enforces it).
+    authorized_keys enrollment + the store's sshd host keys
+    (`/data/etc-blue` — 0755, the `sshd/` host-key subdir stays 0700)
+    and `tailscale/` node key (`/data/tailscale`) as sub-binds — so
+    re-login or re-enrollment is never needed after a rebuild. **This
+    directory holds secrets — it must stay 0700** (`stack.sh up`
+    enforces it; `etc-blue/` itself is the deliberate 0755 exception —
+    pubkeys only, the `git`-uid sshd must traverse it).
   - `--no-mounts` restores the classic all-in-volume layout;
     `--no-volume` drops even that (ephemeral).
 - **`/data` volume** — optional with mounts on; mostly disposables
@@ -185,9 +214,12 @@ is `/data/config/port-keeper/registry.yaml`.
   the canonical store for `--canonical host` project adds (the
   local-only lane; gitserver adds live on the `git/` bind).
 - Linux caveat: files the container writes keep container ownership
-  on the host (root for homes/config, the in-image `git` uid for
-  `git/`) — read them as root or adjust ownership; on Docker Desktop /
-  colima this is transparent.
+  on the host — service state lands uid **1000** (`blue` — on a
+  typical Linux dev box that's the invoking user, so the binds stay
+  readable), `git/` is uid **1001** (`git`); on Docker Desktop /
+  colima this is transparent. A bind owned by a *different* uid leaves
+  the affected service unable to write — the entrypoint's chown can
+  fix a real ext4 bind, virtiofs mounts are writable by any uid.
 
 ## Configuration
 
@@ -225,7 +257,8 @@ container restarts never overwrite them.
   -v ~/.config/blue-director:/conf ubuntu sh -c 'cp -a /v/home/.
   /state/home/ ; cp -a /v/git/. /state/git/ ; cp -a /v/config/.
   /conf/ ; cp -a /v/ssh /conf/ssh ; cp -a /v/etc-blue /conf/etc-blue
-  ; cp -a /v/tailscale /conf/tailscale'` (then fix perms).
+  ; cp -a /v/tailscale /conf/tailscale'` — the next boot's
+  provisioning re-owns the tree for the service accounts.
 
 ## Building and publishing
 
@@ -245,9 +278,10 @@ docker push ghcr.io/<owner>/blue-director:<tag>
 2. `GET http://<publish>/` answers the built client page.
 3. Vault round-trip: `port-keeper secret set|get|del` on the
    `blue-director/shared/blue-agent` mirror.
-4. Agent user: `agent_users.root` is seeded, `/home/agent/projects`
+4. Agent user: `agent_users.blue` is seeded, `/home/agent/projects`
    exists, and `bsec project add`/`rm` round-trips a throwaway project
-   under it.
+   under it — all as the `blue` service account (the smoke also
+   asserts the :8766 listener's owner).
 5. **Real auth**: a throwaway human client is enrolled in the vault,
    Basic-auth `POST /conversations/new` + `POST /chat` completes one
    echo turn (the marker is echoed verbatim), then the client is
@@ -315,8 +349,10 @@ How it works:
   comes along, so `/version` reports real identity). `BLUE_DEV_SOURCE=1`
   makes the orchestration entry points (`blue-director-entrypoint`,
   `blue-provision`, `blue-launch`, `blue-setup`, `blue-sync`) re-exec
-  their mounted twin under `docker/release/`; the `~/.local/bin` shims
-  (`bsec`, `blauncher`, `pkeeper`, …) already resolve through it.
+  their mounted twin under `docker/release/`; the `/usr/local/bin`
+  shims (`bsec`, `blauncher`, `pkeeper`, …) already resolve through it.
+  The `deps`/`web` stages run as the service account (the checkout is
+  service-owned); `tools`/`provision` stay root.
 - **Toolchain cache volumes** — named volumes shadow `.venv`,
   `port-keeper/.venv`, `blueclient/node_modules`, `blueclient/dist`
   (plus `blue-agent/`/`echo-acp` `.venv` when the host has them, and

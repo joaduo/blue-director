@@ -80,6 +80,18 @@ dexec() {
   "${docker_cmd[@]}" exec -i ${E2E_AUTH:+-e "E2E_AUTH=$E2E_AUTH"} \
     "$NAME" "$@"
 }
+# dexec_svc — same, but as the in-container service account: the whole
+# service tree runs as `blue`, so state-mutating ops (vault writes,
+# git ops on blue-owned checkouts) run under it or files land
+# root-owned / git's dubious-ownership guard trips. `docker exec -u`
+# doesn't set HOME/USER/PATH — pass them explicitly.
+dexec_svc() {
+  "${docker_cmd[@]}" exec -i -u blue \
+    -e HOME=/var/lib/blue -e USER=blue -e LOGNAME=blue \
+    -e PATH=/var/lib/blue/.local/bin:/usr/local/bin:/usr/bin:/bin \
+    ${E2E_AUTH:+-e "E2E_AUTH=$E2E_AUTH"} \
+    "$NAME" "$@"
+}
 
 container_state() {
   "${docker_cmd[@]}" inspect "$NAME" --format '{{.State.Status}}' 2>/dev/null || true
@@ -141,7 +153,7 @@ boot() {
   wait_services
 
   say "enrolling throwaway web-login client"
-  E2E_AUTH="$(dexec bash -c '
+  E2E_AUTH="$(dexec_svc bash -c '
     set -e
     h1=$(echo release-e2e-pass | port-keeper client hash release-e2e)
     echo "$h1" | port-keeper client set release-e2e >/dev/null
@@ -211,9 +223,10 @@ no_error() {
 }
 
 # tools ARGS... — the secretary tools client, run directly (live-lane
-# assertions; the env home holds the script + .service-token).
+# assertions; the env home holds the script + .service-token). Runs as
+# the service account — the env home + token file are blue-owned.
 TOOLS=/data/home/$ENV_NAME/scripts/secretary-tools
-tools() { dexec "$TOOLS" "$@"; }
+tools() { dexec_svc "$TOOLS" "$@"; }
 
 # ---------------------------------------------------------------------
 # fast lane — zero credentials; echo secretary + __cmd: tool calls.
@@ -272,21 +285,21 @@ lane_fast() {
   say "worker turn completed (state idle, ${i}x2s)"
 
   step "checkout landed on the persistent agent path"
-  dexec test -d /home/agent/projects/release-e2e \
+  dexec_svc test -d /home/agent/projects/release-e2e \
     || die "no checkout at /home/agent/projects/release-e2e"
-  dexec git -C /home/agent/projects/release-e2e rev-parse --git-dir \
+  dexec_svc git -C /home/agent/projects/release-e2e rev-parse --git-dir \
     >/dev/null || die "checkout is not a git repo"
   say "checkout ok"
 
   step "gitserver ssh lane — ls-remote + clone"
   local git_port
-  git_port="$(dexec bash -c \
-    '. /root/.config/blue-director/release.env 2>/dev/null; echo "${RELEASE_GIT_PORT:-8011}"' \
+  git_port="$(dexec_svc bash -c \
+    '. /var/lib/blue/.config/blue-director/release.env 2>/dev/null; echo "${RELEASE_GIT_PORT:-8011}"' \
     | tail -1)"
-  dexec git ls-remote "ssh://git@127.0.0.1:$git_port/release-e2e.git" \
+  dexec_svc git ls-remote "ssh://git@127.0.0.1:$git_port/release-e2e.git" \
     >/dev/null || die "git ls-remote over ssh failed (enrollment lane broken?)"
-  dexec rm -rf /tmp/release-e2e-clone
-  dexec git clone -q "ssh://git@127.0.0.1:$git_port/release-e2e.git" \
+  dexec_svc rm -rf /tmp/release-e2e-clone
+  dexec_svc git clone -q "ssh://git@127.0.0.1:$git_port/release-e2e.git" \
     /tmp/release-e2e-clone \
     || die "git clone over ssh failed"
   say "ssh clone ok (ssh://git@127.0.0.1:$git_port/release-e2e.git)"

@@ -40,8 +40,25 @@ if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
   [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$_dev" ] || exec bash "$_dev" "$@"
 fi
 
-export PATH="/root/.local/bin:/usr/local/bin:$PATH"
-CONF=/root/.config/blue-director
+SVC_USER="${BLUE_SVC_USER:-blue}"
+# Everything setup writes — vault slots, config edits, tailscale state —
+# belongs to the service account; drop when invoked as root (`docker
+# exec` defaults to root) so nothing lands root-owned.
+if [ "$(id -u)" = 0 ]; then
+  _svc_home="$(getent passwd "$SVC_USER" | cut -d: -f6)"
+  exec setpriv --reuid "$SVC_USER" --regid "$SVC_USER" --init-groups \
+    env HOME="$_svc_home" USER="$SVC_USER" LOGNAME="$SVC_USER" \
+    PATH="$_svc_home/.local/bin:/usr/local/bin:$PATH" "$0" "$@"
+fi
+# `docker exec -u <user>` doesn't set HOME/USER — derive them so the
+# script behaves the same however it was entered.
+if [ "$(id -u)" != 0 ] && [ -z "${HOME:-}" ]; then
+  export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)" \
+         USER="${USER:-$(id -un)}" LOGNAME="${LOGNAME:-$(id -un)}"
+fi
+
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+CONF="$HOME/.config/blue-director"
 ENV_NAME="${BLUE_ENV:-prod}"
 LANE_FILE=""
 for f in "$CONF/release.env" "$CONF/docker-single.env"; do
@@ -518,7 +535,7 @@ $(slot_state blue-director GITHUB_TOKEN)"
 }
 
 # ---------------------------------------------------------------------
-echo "blue-setup — env '$ENV_NAME' (vault: /root/.config/port-keeper/registry.yaml)"
+echo "blue-setup — env '$ENV_NAME' (vault: $HOME/.config/port-keeper/registry.yaml)"
 [ "$CHECK" = 1 ] && { cmd_check; exit $?; }
 [ "$DRY" = 1 ] && echo "== dry run: nothing will be written =="
 [ -n "$ONLY" ] || menu_pick

@@ -2056,7 +2056,7 @@ def secagent_config(cfg: dict, *, check_user: bool = True) -> dict:
 def _self_user(name: str) -> bool:
     """True when `name` resolves to this process' euid — a self
     (break-glass) agent_users entry, not an isolated account. The
-    release image's host-single lane seeds `root` this way: sessions
+    release image's host-single lane seeds `blue` this way: sessions
     spawn as the invoking uid, confined to registered projects."""
     try:
         return pwd.getpwnam(name).pw_uid == os.geteuid()
@@ -2079,7 +2079,7 @@ def cmd_config_export(
         if source is None:
             raise BsecError("single-user config missing or invalid — run bsec init --single-user")
         # host-single refuses isolated-account config; self-uid
-        # agent_users entries (the release image's `root`) are not
+        # agent_users entries (the release image's `blue`) are not
         # isolation — sessions still spawn as the invoking uid.
         foreign = [
             name for name in runner_config(source)["agent_users"]

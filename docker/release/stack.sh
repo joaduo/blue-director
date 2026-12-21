@@ -109,6 +109,17 @@ docker_cmd=(docker)
 
 dexec()    { "${docker_cmd[@]}" exec    "$NAME" "$@"; }
 dexec_it() { "${docker_cmd[@]}" exec -it "$NAME" "$@"; }
+# dexec_svc — run a command as the in-container service account. The
+# service tree (director, sidecars, keeper daemon, launcher) runs as
+# `blue`; state-mutating ops (vault writes, bsec project verbs) must
+# run under it or files land root-owned. `docker exec -u` doesn't set
+# HOME/USER/PATH — pass them explicitly.
+dexec_svc() {
+  "${docker_cmd[@]}" exec -u blue \
+    -e HOME=/var/lib/blue -e USER=blue -e LOGNAME=blue \
+    -e PATH=/var/lib/blue/.local/bin:/usr/local/bin:/usr/bin:/bin \
+    "$NAME" "$@"
+}
 
 container_state() {
   "${docker_cmd[@]}" inspect "$NAME" --format '{{.State.Status}}' 2>/dev/null || true
@@ -163,10 +174,15 @@ build_mount_args() {
     # loses nothing. /data/config holds the keeper vault + the ssh
     # identity + the tailscale node key: keep it owner-only (0700).
     mkdir -p "$STATE_DIR/home" "$STATE_DIR/git" "$STATE_DIR/homes" \
-             "$CONFIG_DIR" "$CONFIG_DIR/ssh" "$CONFIG_DIR/etc-blue" \
+             "$CONFIG_DIR" "$CONFIG_DIR/ssh" "$CONFIG_DIR/etc-blue/sshd" \
              "$CONFIG_DIR/tailscale"
+    # etc-blue must stay traversable by the in-container `git` account
+    # (its sshd reads authorized_keys + keeps host keys under
+    # etc-blue/sshd) even when the bind shows a foreign uid — 755 on
+    # the pubkeys dir, 700 on the host-key subdir.
     chmod 700 "$STATE_DIR" "$CONFIG_DIR" "$CONFIG_DIR/ssh" \
-              "$CONFIG_DIR/etc-blue" "$CONFIG_DIR/tailscale"
+              "$CONFIG_DIR/tailscale" "$CONFIG_DIR/etc-blue/sshd"
+    chmod 755 "$CONFIG_DIR/etc-blue"
     MOUNT_ARGS+=(
       -v "$STATE_DIR/home:/data/home"
       -v "$STATE_DIR/git:/data/git"
@@ -198,8 +214,8 @@ dev_volumes() {
     && echo "$1-venv-echo:/opt/blue/echo-acp/.venv"
   echo "$1-node-modules:/opt/blue/blueclient/node_modules"
   echo "$1-dist:/opt/blue/blueclient/dist"
-  echo "$1-uvcache:/root/.cache/uv"
-  echo "$1-npm:/root/.npm"
+  echo "$1-uvcache:/var/lib/blue/.cache/uv"
+  echo "$1-npm:/var/lib/blue/.npm"
 }
 
 cmd_up() {
@@ -297,6 +313,20 @@ cmd_smoke() {
   dexec curl -sf --max-time 10 http://127.0.0.1:8766/health | grep -q '"ok":true' \
     || die "director /health failed"
 
+  echo "smoke: services run as the 'blue' service account"
+  dexec bash -c '
+    set -e
+    pid=$(pgrep -f "bluedirector serve" | head -1)
+    [ -n "$pid" ] || { echo "no director process" >&2; exit 1; }
+    [ "$(stat -c %U "/proc/$pid")" = blue ]
+    # Nothing in the service tree may be root — PID1 fixups aside.
+    # (grep -vx $$ excludes this probe shell — its own cmdline holds
+    # the pattern.)
+    pgrep -u root -f \
+      "bluedirector serve|blue_agent.cli serve|port-keeper serve|caddy run|tailscaled" \
+      | grep -vx "$$" && exit 1 || true
+  ' || die "director not running as the 'blue' service account"
+
   local pub i
   pub="$(resolve_publish)"
   [ -n "$pub" ] || die "no 5177 publication on $NAME"
@@ -311,7 +341,7 @@ cmd_smoke() {
   done
 
   echo "smoke: vault round-trip (secret set/get/del on the shared mirror)"
-  dexec bash -c '
+  dexec_svc bash -c '
     set -e
     id="blue-director/shared/blue-agent"
     echo release-smoke-value | port-keeper secret set "$id" RELEASE_SMOKE >/dev/null
@@ -322,22 +352,23 @@ cmd_smoke() {
   echo "smoke: agent user seeded — project add/rm round-trip"
   local canon=host
   [ "$GIT_MODE" = gitserver ] && canon=gitserver
-  dexec bash -c '
+  dexec_svc bash -c '
     set -e
     ! bsec project list --env '"$ENV_NAME"' | grep -q "no agent_users"
     [ -d /home/agent/projects ]
     bsec project add smoke-probe --env '"$ENV_NAME"' --canonical '"$canon"' >/dev/null
-    bsec project list --env '"$ENV_NAME"' | grep -q "user=root"
+    bsec project list --env '"$ENV_NAME"' | grep -q "user=blue"
     bsec project rm smoke-probe --env '"$ENV_NAME"' >/dev/null
-    rm -rf /data/git-local/smoke-probe 2>/dev/null || true
-    su -s /bin/sh git -c "rm -rf /srv/git/smoke-probe.git" 2>/dev/null || true
   ' || die "agent user / project round-trip failed"
+  # Store/local residue cleanup needs the store owner or root.
+  dexec rm -rf /data/git-local/smoke-probe /srv/git/smoke-probe.git \
+    2>/dev/null || true
 
   echo "smoke: real auth — vault client + Basic login + one echo turn"
   # The release image runs REAL auth: mint a throwaway human client in
   # the vault (H1 = client-side sha256 hash), log in over Basic the
   # same way the web client does, then drive one full echo turn.
-  dexec bash -c '
+  dexec_svc bash -c '
     set -e
     h1=$(echo release-smoke-pass | port-keeper client hash smoke-tester)
     echo "$h1" | port-keeper client set smoke-tester >/dev/null
@@ -357,7 +388,7 @@ cmd_smoke() {
     || die "chat turn failed"
   echo "$reply" | grep -q "$marker" \
     || die "echo turn reply missing marker: $reply"
-  dexec bash -c 'port-keeper client del smoke-tester >/dev/null 2>&1 || true'
+  dexec_svc bash -c 'port-keeper client del smoke-tester >/dev/null 2>&1 || true'
 
   echo "smoke: blue-setup --dry-run"
   dexec blue-setup --dry-run </dev/null >/dev/null \

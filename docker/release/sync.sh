@@ -24,7 +24,7 @@
 # `blue-launch -r <svc>` (or `docker restart`) → verify.
 set -euo pipefail
 
-export PATH="/root/.local/bin:/usr/local/bin:$PATH"
+export PATH="/usr/local/bin:$PATH"
 
 # Dev mode (BLUE_DEV_SOURCE=1 — stack.sh dev): the checkout is mounted
 # over /opt/blue; re-exec the mounted twin so edits to this script
@@ -35,9 +35,38 @@ if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
 fi
 
 SRC=/opt/blue
+SVC_USER="${BLUE_SVC_USER:-blue}"
+SVC_HOME="$(getent passwd "$SVC_USER" | cut -d: -f6)"
 
 say()  { echo ">> $*"; }
 warn() { echo "blue-sync: $*" >&2; }
+
+# `docker exec -u <user>` doesn't set HOME/USER — derive them so a
+# directly-invoked service-account stage still finds its caches.
+if [ "$(id -u)" != 0 ] && [ -z "${HOME:-}" ]; then
+  export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)" \
+         USER="${USER:-$(id -un)}" LOGNAME="${LOGNAME:-$(id -un)}"
+fi
+
+# run_stage STAGE — deps/web write the service-owned checkout (.venv,
+# node_modules, dist/) so they run as the service account; tools +
+# provision need root (/usr/local/bin, provisioning fixups). Invoked
+# as blue directly the dispatch is a no-op.
+run_stage() {
+  local s="$1"
+  case "$s" in
+    deps|web)
+      if [ "$(id -u)" = 0 ]; then
+        setpriv --reuid "$SVC_USER" --regid "$SVC_USER" --init-groups \
+          env HOME="$SVC_HOME" USER="$SVC_USER" LOGNAME="$SVC_USER" \
+          PATH="$SVC_HOME/.local/bin:/usr/local/bin:$PATH" \
+          BLUE_DEV_SOURCE="${BLUE_DEV_SOURCE:-}" \
+          bash "${BASH_SOURCE[0]}" "$s"
+        return
+      fi ;;
+  esac
+  "stage_$s"
+}
 
 # ensure_venv DIR — a bind-mounted or volume-populated .venv can hold
 # foreign-platform binaries (the host checkout's own sync); remove it
@@ -170,10 +199,10 @@ stage="${1:-all}"
 case "$stage" in
   --check|-c|check) cmd_check ;;
   deps|web|tools|provision)
-    "stage_$stage" && say "$stage ok" || { echo ">> stage FAILED ($stage)" >&2; exit 1; } ;;
+    run_stage "$stage" && say "$stage ok" || { echo ">> stage FAILED ($stage)" >&2; exit 1; } ;;
   all)
     for s in deps web tools provision; do
-      "stage_$s" && say "$s ok" || { echo ">> stage FAILED ($s)" >&2; exit 1; }
+      run_stage "$s" && say "$s ok" || { echo ">> stage FAILED ($s)" >&2; exit 1; }
     done ;;
   -h|--help)
     sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;

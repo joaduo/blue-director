@@ -49,7 +49,9 @@ ENV BLUE_REPO_SHA=$RELEASE_SHA \
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/root/.local/bin:/usr/local/bin:$PATH \
-    UV_PYTHON_INSTALL_DIR=/opt/uv-python
+    UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+    UV_TOOL_DIR=/opt/uv-tools \
+    UV_TOOL_BIN_DIR=/usr/local/bin
 
 # Same host prerequisite set as docker-single (setup_linux_dev_env.sh
 # minus docker — no DinD), plus gosu for the devin CLI self-check.
@@ -94,6 +96,17 @@ RUN arch="$(dpkg --print-architecture)" \
                    "/tmp/tailscale_${ver}_${arch}/tailscaled" /usr/local/bin/ \
  && rm -rf /tmp/ts.tgz "/tmp/tailscale_${ver}_${arch}"
 
+# Service accounts — the infra service tree (director, sidecars,
+# secagent, Port Keeper, Caddy, tailscaled, the launcher) runs as
+# `blue`; the gitserver sshd + bare store run as `git`. uids are
+# pinned so host bind-mount ownership is predictable on Linux (uid
+# 1000 = the usual first account — the stock `ubuntu` user is dropped
+# to free it). Root survives only as PID1 fixups + `docker exec` ops.
+RUN userdel -r ubuntu 2>/dev/null || true \
+ && useradd --create-home --shell /bin/bash \
+      --home-dir /var/lib/blue --uid 1000 blue \
+ && useradd --system --uid 1001 --home-dir /srv/git --shell /bin/sh git
+
 # Devin CLI — the same pinned official release docker/agent uses
 # (manifest-verified sha256 bundle, arch-aware).
 COPY docker/agent/install_devin.sh /opt/blue-stage/install_devin.sh
@@ -121,8 +134,10 @@ RUN arch="$(dpkg --print-architecture)" \
  && rm -f /tmp/caddy.tgz /tmp/caddy
 
 # The checkout, baked at /opt/blue (context = repo root, filtered by
-# the root .dockerignore).
-COPY . /opt/blue
+# the root .dockerignore). Baked blue-owned: `uv run` probes the
+# project dir for writability on every invocation (the keeper's
+# `uv run` boot path), and the service tree can't chown it back.
+COPY --chown=1000:1000 . /opt/blue
 WORKDIR /opt/blue
 
 # The real repo installer — uv sync (all local packages incl. the ACP
@@ -130,26 +145,40 @@ WORKDIR /opt/blue
 # never hits a first-boot sync race), port-keeper tool + entry points,
 # ~/.local/bin links, screen_stack lib, bsec init (dev/beta seeds —
 # unused but harmless), blueclient npm ci.
-RUN ./scripts/install
+# UV_TOOL_BIN_DIR=/usr/local/bin makes the port-keeper entry points
+# reachable by every uid — `port-keeper`/`pkeeper` work for the `blue`
+# service account without per-user tool installs.
+RUN ./scripts/install \
+ && chown -R blue:blue /opt/blue
 
 # Production web bundle — the launcher serves it via Caddy
 # (`--web-server caddy`, config in docker/release/Caddyfile); building
 # here keeps first boot instant and lets the image run with
 # node_modules pruned if desired.
-RUN cd blueclient && npm run build
+RUN cd blueclient && npm run build \
+ && chown -R blue:blue /opt/blue/blueclient
 
 # /data — the single state volume. Everything persistent lives under
-# it; these paths are symlinks so nothing ever lands outside:
-#   /data/config    → /root/.config            (env configs + keeper vault)
-#   /data/home      → /root/.local/share/blue-director  (env homes)
-#   /data/ssh       → /root/.ssh               (gitserver client key)
-#   /data/git       → /srv/git                 (bare store + `git` home)
-#   /data/etc-blue  → /etc/blue                (authorized_keys enrollment)
-#   /data/tailscale → /var/lib/tailscale       (node key + serve config)
-#   /data/homes     → /home                    (multi-lane account homes)
-#   /data/logs      → /root/.cache/blue-director/logs   (window logs)
-# The rest of /root/.cache stays container-local: it holds pidfiles and
-# run-dir state that MUST NOT survive a container restart.
+# it; these paths are symlinks so nothing ever lands outside. The
+# service account's tree (home /var/lib/blue) mirrors root's — root's
+# own links stay for `docker exec` ops, but all services anchor on
+# blue's:
+#   /data/config    → ~/.config                 (env configs + keeper vault)
+#   /data/home      → ~/.local/share/blue-director   (env homes)
+#   /data/ssh       → ~/.ssh                    (gitserver client key)
+#   /data/git       → /srv/git                  (bare store + `git` home)
+#   /data/etc-blue  → /etc/blue                 (authorized_keys + sshd keys)
+#   /data/tailscale → /var/lib/tailscale        (node key + serve config)
+#   /data/homes     → /home                     (account homes + the
+#                                                /home/agent checkout root)
+#   /data/logs      → ~/.cache/blue-director/logs    (window logs)
+# The rest of ~/.cache (both users) stays container-local: it holds
+# pidfiles and run-dir state that MUST NOT survive a container
+# restart. Ownership: blue for the service state, git for the store,
+# blue:git on etc-blue (blue enrolls, sshd-as-git reads + keeps its
+# host keys under etc-blue/sshd). Fresh named volumes inherit this
+# ownership; existing volumes are re-owned by the entrypoint's
+# root fixup.
 RUN mkdir -p /data \
  && if [ -d /root/.config ]; then mv /root/.config /data/config; \
     else mkdir -p /data/config; fi \
@@ -167,7 +196,7 @@ RUN mkdir -p /data \
  && if [ -d /srv/git ]; then mv /srv/git /data/git; \
     else mkdir -p /data/git; fi \
  && ln -sfn /data/git /srv/git \
- && mkdir -p /data/etc-blue \
+ && mkdir -p /data/etc-blue /data/etc-blue/sshd \
  && ln -sfn /data/etc-blue /etc/blue \
  && mkdir -p /data/tailscale \
  && ln -sfn /data/tailscale /var/lib/tailscale \
@@ -175,7 +204,41 @@ RUN mkdir -p /data \
     else mkdir -p /data/homes; fi \
  && ln -sfn /data/homes /home \
  && mkdir -p /root/.cache/blue-director /data/logs \
- && ln -sfn /data/logs /root/.cache/blue-director/logs
+ && ln -sfn /data/logs /root/.cache/blue-director/logs \
+ && mkdir -p /var/lib/blue/.local/share \
+             /var/lib/blue/.local/bin \
+             /var/lib/blue/.local/lib \
+             /var/lib/blue/.cache/blue-director \
+             /var/lib/blue/.cache/uv \
+             /var/lib/blue/.npm \
+ && ln -sfn /data/config /var/lib/blue/.config \
+ && ln -sfn /data/home /var/lib/blue/.local/share/blue-director \
+ && ln -sfn /data/ssh /var/lib/blue/.ssh \
+ && ln -sfn /data/logs /var/lib/blue/.cache/blue-director/logs \
+ && ln -sfn /opt/blue/port-keeper/scripts/screen_stack.sh \
+           /var/lib/blue/.local/lib/screen_stack.sh \
+ && chown -R blue:blue /var/lib/blue \
+ && chown blue:blue /data/config /data/home \
+          /data/logs /data/tailscale \
+ && chown blue:blue /data/ssh && chmod 700 /data/ssh \
+ && chown -R git:git /data/git \
+ && chown blue:blue /data/etc-blue && chmod 755 /data/etc-blue \
+ && chown -R git:git /data/etc-blue/sshd && chmod 700 /data/etc-blue/sshd \
+ && install -d -m 755 -o blue -g blue /run/tailscale \
+ && install -d -m 755 /run/sshd \
+ && for t in pkeeper:port-keeper/scripts/pkeeper \
+             bsec:scripts/bsec \
+             bagent:blue-agent/scripts/bagent \
+             blue:scripts/blue \
+             bdocker:scripts/bdocker/bdocker \
+             blauncher:scripts/blauncher/blauncher \
+             bdirector:scripts/bdirector \
+             bdev:scripts/bdev \
+             devservers:port-keeper/scripts/devservers.py; do \
+      n="${t%%:*}"; \
+      ln -sfn "/opt/blue/${t#*:}" "/usr/local/bin/$n"; \
+    done \
+ && install -m 755 blue-utils/scripts/git-* -t /usr/local/bin/
 
 # In-container orchestration (kept in the repo so the image tracks it;
 # also copied onto PATH for `docker exec` ergonomics).

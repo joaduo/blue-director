@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # provision.sh — in-container bootstrap for the release image. Runs as
-# root inside the container on every boot (idempotent — env configs and
-# the vault are seeded once, state on /data is never clobbered).
+# ROOT inside the container on every boot (idempotent — env configs and
+# the vault are seeded once, state on /data is never clobbered); the
+# entrypoint drops to the service account only AFTER this returns.
 #
 # Unlike docker-single/provision.sh this seeds a PRODUCTION env: real
 # PortKeeper auth (master key minted into port_keeper.yaml so the
@@ -10,6 +11,14 @@
 # it, and the gitserver lane gets a `secretary-home` canonical repo
 # seeded from home-skel/.
 #
+# Account model: the infra service tree (launcher, director, sidecars,
+# secagent, keeper daemon, Caddy, tailscaled) runs as $SVC_USER
+# (default `blue`, home /var/lib/blue); the store sshd + bare repos
+# run as `git`. Root only does the provisioning below + PID1 fixups —
+# every file a service must write lands on the service-owned /data
+# subtrees (the early chown also migrates volumes that predate the
+# non-root image; the late chown hands off files root seeded).
+#
 # Knobs (env, persisted into /data/config/blue-director/release.env):
 #   BLUE_ENV           env name                       (default prod)
 #   BLUE_INNER_USERS   single|multi                   (default single)
@@ -17,6 +26,7 @@
 #   BLUE_GIT_PORT      in-container store sshd port   (default 8011)
 #   BLUE_USERS_SEED    multi lane: seed yaml path     (default
 #                      docker/release/users.yaml)
+#   BLUE_SVC_USER      infra service account          (default blue)
 set -euo pipefail
 
 # Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): re-exec the mounted
@@ -26,7 +36,7 @@ if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
   [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$_dev" ] || exec bash "$_dev" "$@"
 fi
 
-export PATH="/root/.local/bin:/usr/local/bin:$PATH"
+export PATH="/usr/local/bin:$PATH"
 # bsec derives CALLER from $USER/$LOGNAME — entrypoint/`docker exec`
 # contexts don't always set them.
 export USER="${USER:-root}" LOGNAME="${LOGNAME:-root}"
@@ -36,23 +46,58 @@ INNER="${BLUE_INNER_USERS:-single}"
 GIT_MODE="${BLUE_GIT:-gitserver}"
 GIT_PORT="${BLUE_GIT_PORT:-8011}"
 GIT_HOST=127.0.0.1
-CONF=/root/.config/blue-director
-PKCONF=/root/.config/port-keeper
-HOME_DIR="/root/.local/share/blue-director/$ENV_NAME"
+SVC_USER="${BLUE_SVC_USER:-blue}"
+SVC_HOME="$(getent passwd "$SVC_USER" | cut -d: -f6)"
+[ -n "$SVC_HOME" ] || { echo "provision: no such user '$SVC_USER'" >&2; exit 1; }
+CONF="$SVC_HOME/.config/blue-director"
+PKCONF="$SVC_HOME/.config/port-keeper"
+HOME_DIR="$SVC_HOME/.local/share/blue-director/$ENV_NAME"
 GROUP=blue-director
 
 warn() { echo "release-provision: $*" >&2; }
+
+[ "$(id -u)" = 0 ] \
+  || { echo "provision: must run as root (the entrypoint drops" >&2
+       echo "  privileges only after provisioning)" >&2; exit 1; }
 
 # The reused docker-single machinery (provision-gitserver.sh,
 # provision-multi.sh) is hardcoded to the sandbox's /src checkout
 # mount — the release bake lives at /opt/blue; bridge the path once.
 ln -sfn "$SRC" /src
 
-mkdir -p /data/{config,home,ssh,git,etc-blue,tailscale,homes,logs}
+mkdir -p /data/{config,home,ssh,git,etc-blue/sshd,tailscale,homes,logs}
 mkdir -p "$CONF" "$PKCONF" \
          "$HOME_DIR/.storage" "$HOME_DIR/plans" "$HOME_DIR/memory" \
          "$HOME_DIR/temp"
-chmod 700 /data/ssh
+
+# /data ownership — a fresh named volume inherits the image layout;
+# a volume that outlived a pre-nonroot image (or a host bind owned by
+# a foreign uid) arrives root/foreign-owned and the service account
+# can't reclaim it — root does it here, on every boot. Bind mounts a
+# chown can't reach are tolerated (virtiofs mounts are writable by any
+# uid anyway; a real foreign-uid bind is a documented deploy shape).
+own() { chown "$@" 2>/dev/null || warn "chown $* failed (foreign bind mount?)"; }
+mod() { chmod "$@" 2>/dev/null || warn "chmod $* failed (foreign bind mount?)"; }
+own -R "$SVC_USER:$SVC_USER" /data/config /data/home /data/logs \
+     /data/tailscale /data/ssh
+mod 700 /data/ssh
+own -R git:git /data/git /data/etc-blue/sshd
+own "$SVC_USER:$SVC_USER" /data/etc-blue
+mod 755 /data/etc-blue; mod 700 /data/etc-blue/sshd
+mkdir -p /data/git-local /home/agent/projects
+own -R "$SVC_USER:$SVC_USER" /data/git-local /home/agent
+
+# root's git safety net — the seed/repair probes below run as root on
+# repos that are (or become) service-owned; without safe.directory
+# git's dubious-ownership guard would read a healthy blue-owned home
+# as empty and trigger a bogus repair on every boot. The service
+# account gets the same net (in dev mode /opt/blue itself is a
+# foreign-uid bind mount); its .gitconfig is container-local, so this
+# re-asserts every boot.
+git config --global --add safe.directory '*' 2>/dev/null || true
+su -s /bin/sh "$SVC_USER" -c \
+  "HOME='$SVC_HOME' git config --global --add safe.directory '*'" \
+  2>/dev/null || true
 
 # File mode = no server_url: registry.yaml is authoritative (the
 # in-container daemon launched by blauncher serves the same file).
@@ -61,15 +106,19 @@ chmod 700 /data/ssh
 # shared stt-server) — same shape as setup_secretary_dev.sh; never the
 # keeper's global master key.
 if [ ! -f "$PKCONF/port_keeper.yaml" ]; then
-  umask 077
-  cat > "$PKCONF/port_keeper.yaml" <<'YAML'
+  # Subshell-scoped umask — the seeded file is key material, but a
+  # leaked 077 would land every later drop-in (sshd_config.d,
+  # ssh_config.d) at 600 root, unreadable by the service uids.
+  ( umask 077
+    cat > "$PKCONF/port_keeper.yaml" <<YAML
 # blue-director release — file-mode Port Keeper (registry.yaml local
 # and authoritative; the in-container daemon serves the same file).
-registry: /root/.config/port-keeper/registry.yaml
+registry: $PKCONF/registry.yaml
 # Scoped minter key — the identity key of blue-director/<env>/launcher
 # (seeded by provision.sh; NOT the keeper's global master key).
 master_key:
 YAML
+  )
 fi
 if ! grep -qE '^master_key:[[:space:]]*[^[:space:]#]' "$PKCONF/port_keeper.yaml"; then
   port-keeper minter "blue-director/$ENV_NAME/launcher" \
@@ -102,14 +151,15 @@ fi
 if [ ! -f "$CONF/$ENV_NAME.agent_config.yaml" ]; then
   cat > "$CONF/$ENV_NAME.agent_config.yaml" <<YAML
 # blue-director release env — host-single shape: no agent.secretary.user;
-# sessions spawn as the invoking uid (root). The agent_users.root entry
-# is the dispatcher's self-user — project_create/dispatch need a
-# registered agent user to own checkouts, and root matches the
+# sessions spawn as the invoking uid (the service account). The
+# agent_users.blue entry is the dispatcher's self-user —
+# project_create/dispatch need a registered agent user to own
+# checkouts, and the service account matches the
 # everything-runs-as-the-invoking-uid lane. Its path is ABSOLUTE on
-# purpose: ~ would be /root — the container layer, lost on docker rm —
-# while /home is a symlink into the /data volume, so checkouts survive
-# recreation. The secretary defaults to the echo ACP agent
-# (deterministic verbatim replies — the stack works before any
+# purpose: ~ would be /var/lib/blue — the container layer, lost on
+# docker rm — while /home is a symlink into the /data volume, so
+# checkouts survive recreation. The secretary defaults to the echo ACP
+# agent (deterministic verbatim replies — the stack works before any
 # credentials exist); run \`docker exec -it <container> blue-setup\` to
 # authenticate Devin/Claude and switch agent.secretary.agent.
 agent:
@@ -135,7 +185,7 @@ agent:
       setup_plan: scripts/setup_plan.sh
       teardown_plan: scripts/teardown_plan.sh
     agent_users:
-      root:
+      blue:
         path: /home/agent/projects
         projects: {}
   # Canonical repo location for --canonical host project adds (the
@@ -163,6 +213,27 @@ env_services: [sec, dr, wk, web]
 YAML
 fi
 
+# Migration — volumes that outlived the pre-nonroot image carry
+# `agent_users.root`; under the service account that is a FOREIGN user
+# and host-single launch would refuse it outright. Rename the entry to
+# the service account (only when it has no entry of its own yet).
+if [ "$INNER" != multi ] && [ "$SVC_USER" != root ] \
+   && [ -f "$CONF/$ENV_NAME.agent_config.yaml" ]; then
+  "$SRC/.venv/bin/python" - "$CONF/$ENV_NAME.agent_config.yaml" "$SVC_USER" <<'PY' \
+    || warn "agent_users.root migration failed — check agent.runner.agent_users"
+import sys, yaml
+path, svc = sys.argv[1], sys.argv[2]
+cfg = yaml.safe_load(open(path, encoding="utf-8")) or {}
+runner = ((cfg.get("agent") or {}).get("runner")) or {}
+users = runner.get("agent_users") or {}
+if "root" in users and svc not in users:
+    users[svc] = users.pop("root")
+    open(path, "w", encoding="utf-8").write(
+        yaml.safe_dump(cfg, sort_keys=False))
+    print(f">> migrated agent_users.root → agent_users.{svc} in {path}")
+PY
+fi
+
 # Canonical port pins — the same numbers blauncher's defaults carry.
 pins=(
   "$ENV_NAME voice-server 8765"
@@ -182,14 +253,14 @@ for pin in "${pins[@]}"; do
 done
 
 # -- agent runtime plumbing (both lanes) ------------------------------------
-# The seeded `agent_users.root` self-user spawns through the libexec
+# The seeded `agent_users.blue` self-user spawns through the libexec
 # env-scrubbing wrappers (the same files `bsec user add` installs) and
 # lifecycle scripts chgrp checkouts to the shared agent group — bake
 # the primitives at every boot so project dispatch needs no
 # `bsec user add`. Best-effort: dispatch reports the same missing
 # pieces loudly, a failed copy shouldn't brick the boot.
 groupadd -f blueagents
-mkdir -p /home/agent/projects /data/git-local
+usermod -aG blueagents "$SVC_USER" 2>/dev/null || true
 PYTHONPATH="$SRC" "$SRC/.venv/bin/python" - <<'PY' \
   || warn "agent runtime install failed (libexec/claude) — project dispatch will report it"
 from bsec.users import install_claude_binary, install_libexec
@@ -207,26 +278,34 @@ port-keeper grant "blue-director/$ENV_NAME/blue-director" \
 
 # -- git lane -------------------------------------------------------------
 # gitserver (default) — the in-container canonical store: plain sshd +
-# git-serve + the blue-gitserver-* verbs, bare repos on /data/git.
+# git-serve + the blue-gitserver-* verbs, bare repos on /data/git. The
+# sshd runs as `git` (unprivileged — AllowUsers git means only store
+# logins exist anyway); its host keys persist under /data/etc-blue/sshd.
 # local — no store; secretary home is a plain local repo.
 mkdir -p /etc/ssh/ssh_config.d
 cat > /etc/ssh/ssh_config.d/blue-gitserver.conf <<'EOF'
 # blue-director release — trust the in-container gitserver's sshd on
-# first connect (its host keys regenerate on first boot of a fresh
-# volume).
+# first connect (its host keys persist on /data). UpdateHostKeys off:
+# the update path rewrites known_hosts via link()+rename, which
+# virtiofs bind mounts refuse (EPERM noise on every ssh).
 Host *
     StrictHostKeyChecking accept-new
+    UpdateHostKeys no
 EOF
 
 case "$GIT_MODE" in
   gitserver)
     DS_ENV="$ENV_NAME" DS_GIT=gitserver DS_GIT_PORT="$GIT_PORT" \
+      DS_SVC_HOME="$SVC_HOME" DS_SVC_USER="$SVC_USER" \
+      DS_SSHD_USER=git DS_SSHD_HOSTKEY_DIR=/etc/blue/sshd \
+      DS_SSHD_LOG=/etc/blue/sshd/sshd.log \
       bash "$SRC/docker/docker-single/provision-gitserver.sh"
     # /srv/git may be a host bind mount owned by a foreign uid — the
     # store daemon writes as `git`; reclaim the tree only when it
     # can't write (a named volume is already git-owned).
     su -s /bin/sh git -c 'test -w /srv/git' 2>/dev/null \
-      || chown -R git:git /srv/git ;;
+      || chown -R git:git /srv/git 2>/dev/null \
+      || warn "/srv/git not writable by git (foreign bind mount?)" ;;
   local) ;;
 esac
 
@@ -239,7 +318,6 @@ esac
 # commit — the store is append-only, so repair never force-pushes.
 seed_home_repo() {
   local branch="${1:-$ENV_NAME}"
-  git config --global --add safe.directory '*' 2>/dev/null || true
   if [ "$GIT_MODE" = gitserver ]; then
     su -s /bin/sh git -c "
       set -e
@@ -301,6 +379,8 @@ if [ "$INNER" = multi ]; then
   # BLUE_USERS_SEED (or docker/release/users.yaml), delivered through
   # the same /outer-config/agent_config.yaml channel docker-single
   # uses — the file is generated in-container, no mount needed.
+  # DS_SVC_USER/HOME make bsec pin the sudoers fragments + config to
+  # the service account (blue→agent NOPASSWD), not the invoking root.
   SEED="${BLUE_USERS_SEED:-$SRC/docker/release/users.yaml}"
   mkdir -p /outer-config
   "$SRC/.venv/bin/python" - "$SEED" > /outer-config/agent_config.yaml <<'PY'
@@ -310,7 +390,8 @@ yaml.safe_dump({"agent": {"docker_single": seed}}, sys.stdout)
 PY
   seed_home_repo "$ENV_NAME"
   export DS_ENV="$ENV_NAME" DS_GIT="$GIT_MODE" DS_GIT_PORT="$GIT_PORT" \
-         DS_GIT_HOST="$GIT_HOST"
+         DS_GIT_HOST="$GIT_HOST" DS_SVC_USER="$SVC_USER" \
+         DS_SVC_HOME="$SVC_HOME"
   bash "$SRC/docker/docker-single/provision-multi.sh"
   # provision-multi generates <env>.agent_config.yaml wholesale (echo
   # secretary, no agent.secrets) — graft the /secrets allowlist on so
@@ -332,11 +413,17 @@ open(path, "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))
 PY
 else
   seed_home_repo "$ENV_NAME"
+  # The store ssh identity is the service account's enrolled key —
+  # root's ssh finds no default identity, so point it there (root can
+  # read a foreign-owned 600 key; ssh skips the ownership check).
+  export GIT_SSH_COMMAND="ssh -i '$SVC_HOME/.ssh/id_ed25519'"
   # host-single: the env home itself is the secretary workspace. On the
   # gitserver lane it's a real clone of secretary-home.git (origin =
   # the canonical store — the backup remote too); on the local lane a
   # plain init + seed commit from home-skel (like scripts/install's
-  # dev/beta homes).
+  # dev/beta homes). Root does the seeding (the enrolled ssh identity
+  # is the service account's key — root can read it); the trailing
+  # chown hands the whole tree to the service account.
   if [ ! -d "$HOME_DIR/.git" ]; then
     if [ "$GIT_MODE" = gitserver ]; then
       tmpc="$(mktemp -d /tmp/home-clone.XXXXXX)"
@@ -379,6 +466,7 @@ else
           -m 'secretary home seed (home-skel) — repair'
     fi
   fi
+  chown -R "$SVC_USER:$SVC_USER" "$HOME_DIR" 2>/dev/null || true
   # Lane state — launch.sh sources this on every invocation.
   cat > "$CONF/release.env" <<EOF
 # release lane state — written by provision.sh, read by launch.sh so
@@ -388,6 +476,24 @@ RELEASE_MODE=single
 RELEASE_HOME=$HOME_DIR
 RELEASE_GIT=$GIT_MODE
 RELEASE_GIT_PORT=$GIT_PORT
+RELEASE_SVC_USER=$SVC_USER
 EOF
 fi
+
+# Root seeded config + vault state the services must keep writing —
+# hand it all to the service account (recreates ownership each boot,
+# so ops run as root can't strand a file). The real path — chown -R
+# does not traverse a symlinked arg. EXCLUDE the sub-binds: on a
+# mounted deploy /data/config/etc-blue, …/ssh and …/tailscale are the
+# same host dirs bound at their own /data paths — recursive chown
+# would cross into them and clobber the foreign-uid ownership
+# provision-gitserver set (git-owned host keys + authorized_keys).
+# Their ownership is managed at /data/ssh, /data/etc-blue,
+# /data/tailscale directly.
+chown "$SVC_USER:$SVC_USER" /data/config 2>/dev/null || true
+find /data/config -mindepth 1 -maxdepth 1 \
+  ! -name etc-blue ! -name ssh ! -name tailscale \
+  -exec chown -R "$SVC_USER:$SVC_USER" {} + 2>/dev/null \
+  || warn "could not re-own $SVC_USER config tree"
+
 echo ">> release env '$ENV_NAME' provisioned (users=$INNER, git=$GIT_MODE)"

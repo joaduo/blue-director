@@ -7,11 +7,11 @@
 #   docker exec -it <c> bash                            # shell
 #   docker run <image> blue-setup --dry-run             # one-shot ops
 #
-# Boot = provision (idempotent, seeds the /data volume) + tailscaled
-# (userspace networking — no /dev/net/tun needed; harmless when the
-# node isn't logged in yet) + the real launcher (daemon supervisor,
-# Caddy-served web bundle). PID1 then parks and translates SIGTERM
-# into a graceful env teardown.
+# Boot = provision (idempotent, seeds + re-owns the /data volume — the
+# only root phase) + tailscaled + the real launcher (daemon
+# supervisor, Caddy-served web bundle), both under the `blue` service
+# account. PID1 stays root — only to translate SIGTERM into a graceful
+# env teardown (blue-launch self-drops back to the service account).
 set -euo pipefail
 
 # Dev mode (BLUE_DEV_SOURCE=1 — `stack.sh dev`): the checkout is mounted
@@ -22,10 +22,21 @@ if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
   [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$_dev" ] || exec bash "$_dev" "$@"
 fi
 
-export PATH="/root/.local/bin:/usr/local/bin:$PATH"
+export PATH="/usr/local/bin:$PATH"
 SRC=/opt/blue
-CONF=/root/.config/blue-director
+SVC_USER="${BLUE_SVC_USER:-blue}"
+SVC_HOME="$(getent passwd "$SVC_USER" | cut -d: -f6)"
+[ -n "$SVC_HOME" ] || { echo "entrypoint: no such user '$SVC_USER'" >&2; exit 1; }
+CONF="$SVC_HOME/.config/blue-director"
 ENV_NAME="${BLUE_ENV:-prod}"
+
+# as_svc CMD... — run a command as the service account with its full
+# env (init-groups keeps the blueagents membership dispatch needs).
+as_svc() {
+  setpriv --reuid "$SVC_USER" --regid "$SVC_USER" --init-groups \
+    env HOME="$SVC_HOME" USER="$SVC_USER" LOGNAME="$SVC_USER" \
+    PATH="$SVC_HOME/.local/bin:/usr/local/bin:$PATH" "$@"
+}
 
 case "${1:-serve}" in
   serve) ;;
@@ -55,23 +66,25 @@ if [ "${BLUE_DEV_SOURCE:-}" = 1 ] \
    && ! "$SRC/.venv/bin/python" -c 'pass' >/dev/null 2>&1; then
   echo ">> dev mode: populating toolchain volumes (first boot — sync all)"
   # The mounted copy directly — the image's blue-sync may predate it.
+  # Stages drop to the service account where the checkout needs it.
   "$SRC/docker/release/sync.sh" all
 fi
 
 # tailscaled — userspace networking works unprivileged inside a
 # container (no /dev/net/tun, no NET_ADMIN) and still serves
-# `tailscale serve` for inbound tailnet access. State persists on
-# /data/tailscale.
+# `tailscale serve` for inbound tailnet access. Runs as the service
+# account; state persists on /data/tailscale, the socket dir is
+# service-owned /run/tailscale.
 if command -v tailscaled >/dev/null 2>&1; then
   if ! pgrep -x tailscaled >/dev/null 2>&1; then
-    tailscaled --state=/var/lib/tailscale/tailscaled.state \
+    as_svc tailscaled --state=/var/lib/tailscale/tailscaled.state \
       --socket=/var/run/tailscale/tailscaled.sock \
       --tun=userspace-networking \
       >/data/logs/tailscaled.log 2>&1 &
   fi
 fi
 
-echo ">> launching env $ENV_NAME"
+echo ">> launching env $ENV_NAME (as $SVC_USER)"
 blue-launch
 
 # Wait for the director to answer — bounded, boot continues either way
@@ -105,12 +118,14 @@ curl -sf --max-time 2 http://127.0.0.1:8766/health \
 # dropped (`blue-launch -s` is a no-op for running services and refuses
 # foreign port holders). A deliberate `blue-launch -k env` makes the
 # session vanish — the watchdog exits rather than fight the teardown.
-(
+# Runs as the service account — the screen-session run dir it probes
+# lives in the service home.
+as_svc env ENV_NAME="$ENV_NAME" CONF="$CONF" bash -c '
   export SCREEN_STACK_RUN_DIR="$HOME/.cache/blue-director/screen-sessions"
   SS_LIB="$HOME/.local/lib/screen_stack.sh"
   [ -f "$SS_LIB" ] || exit 0
   . "$SS_LIB"
-  # Resolve the session's env the way launch.sh does — the lane files
+  # Resolve the session env the way launch.sh does — the lane files
   # can override BLUE_ENV (multi lane).
   SENV="$ENV_NAME"
   if [ -f "$CONF/release.env" ]; then
@@ -129,7 +144,7 @@ curl -sf --max-time 2 http://127.0.0.1:8766/health \
       fi
     done
   done
-) &
+' &
 WATCHDOG_PID=$!
 
 sleep infinity & SLEEP_PID=$!

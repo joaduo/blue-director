@@ -28,16 +28,20 @@
 set -euo pipefail
 
 export PATH="/root/.local/bin:/usr/local/bin:$PATH"
-# bsec derives CALLER from $USER/$LOGNAME — `docker exec` sets neither,
-# and `bsec user add` fails closed without a caller.
-export USER="${USER:-root}" LOGNAME="${LOGNAME:-root}"
 
 SRC=/src
 DS_ENV="${DS_ENV:-leg}"
 DS_GIT="${DS_GIT:-gitserver}"
 DS_GIT_PORT="${DS_GIT_PORT:-8011}"
 DS_GIT_HOST="${DS_GIT_HOST:-127.0.0.1}"
-CONF=/root/.config/blue-director
+# The orchestrator account — docker-single's root, the release image's
+# `blue`. `bsec user add` pins the sudoers fragment + blueagents
+# membership to CALLER ($USER/$LOGNAME), and its config resolves under
+# $HOME — both must name the service account, not the invoking root.
+DS_SVC_USER="${DS_SVC_USER:-root}"
+DS_SVC_HOME="${DS_SVC_HOME:-/root}"
+export USER="$DS_SVC_USER" LOGNAME="$DS_SVC_USER" HOME="$DS_SVC_HOME"
+CONF="$DS_SVC_HOME/.config/blue-director"
 SEED="$SRC/docker/docker-single/users.yaml"
 OUTER=/outer-config/agent_config.yaml    # stack.sh mounts when present
 VENV_PY="$SRC/.venv/bin/python"
@@ -274,5 +278,9 @@ DOCKER_SINGLE_GIT=$DS_GIT
 DOCKER_SINGLE_GIT_HOST=$DS_GIT_HOST
 DOCKER_SINGLE_GIT_PORT=$DS_GIT_PORT
 EOF
+
+# Config files were written by root — hand them to the service account
+# (docker-single's root-on-root chown is a no-op).
+chown -R "$DS_SVC_USER:$DS_SVC_USER" "$CONF" 2>/dev/null || true
 
 echo ">> host-multi lane provisioned (secretary workspace: $SEC_HOME)"

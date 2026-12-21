@@ -35,9 +35,15 @@ case "$(docker inspect "$NAME" --format '{{.State.Status}}' 2>/dev/null || true)
 esac
 
 mkdir -p "$STATE_DIR/home" "$STATE_DIR/git" "$STATE_DIR/homes" \
-         "$CONFIG_DIR" "$CONFIG_DIR/ssh" "$CONFIG_DIR/etc-blue" "$CONFIG_DIR/tailscale"
+         "$CONFIG_DIR" "$CONFIG_DIR/ssh" "$CONFIG_DIR/etc-blue/sshd" \
+         "$CONFIG_DIR/tailscale"
+# etc-blue must stay traversable by the in-container `git` account (its
+# sshd reads authorized_keys + keeps host keys under etc-blue/sshd)
+# even when the bind shows a foreign uid — 755 on the pubkeys dir,
+# 700 on the host-key subdir.
 chmod 700 "$STATE_DIR" "$CONFIG_DIR" "$CONFIG_DIR/ssh" \
-          "$CONFIG_DIR/etc-blue" "$CONFIG_DIR/tailscale"
+          "$CONFIG_DIR/tailscale" "$CONFIG_DIR/etc-blue/sshd"
+chmod 755 "$CONFIG_DIR/etc-blue"
 
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
 

@@ -19,10 +19,27 @@ if [ "${BLUE_DEV_SOURCE:-}" = 1 ]; then
   [ "$(readlink -f "${BASH_SOURCE[0]}")" = "$_dev" ] || exec bash "$_dev" "$@"
 fi
 
-export PATH="/root/.local/bin:/usr/local/bin:$PATH"
+SVC_USER="${BLUE_SVC_USER:-blue}"
+# The whole service tree runs as the service account — when invoked as
+# root (entrypoint PID1, `docker exec` ops), drop first so every state
+# file lands service-owned.
+if [ "$(id -u)" = 0 ]; then
+  _svc_home="$(getent passwd "$SVC_USER" | cut -d: -f6)"
+  exec setpriv --reuid "$SVC_USER" --regid "$SVC_USER" --init-groups \
+    env HOME="$_svc_home" USER="$SVC_USER" LOGNAME="$SVC_USER" \
+    PATH="$_svc_home/.local/bin:/usr/local/bin:$PATH" "$0" "$@"
+fi
+# `docker exec -u <user>` doesn't set HOME/USER — derive them.
+if [ "$(id -u)" != 0 ] && [ -z "${HOME:-}" ]; then
+  export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)" \
+         USER="${USER:-$(id -un)}" LOGNAME="${LOGNAME:-$(id -un)}"
+fi
+
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 export BLUE_WEB_CLIENT_BIND=0.0.0.0
-# The container's only write-capable identity is root — services and
-# spawned sessions key their self-user checks on this marker.
+# Services run inside the fat container — spawned sessions key their
+# self-user checks on this marker (under the service account the
+# euid-0 checks it gates simply never fire).
 export BLUE_AGENT_DOCKER=1
 # Never let an inherited runner/secagent URL leak in — the director's
 # window env pins them to the provisioned ports anyway, but a stale
@@ -44,10 +61,10 @@ for a in "$@"; do
 done
 
 SRC=/opt/blue
-CONF=/root/.config/blue-director
+CONF="$HOME/.config/blue-director"
 ENV_NAME="${BLUE_ENV:-prod}"
 MODE=single
-HOME_DIR="/root/.local/share/blue-director/$ENV_NAME"
+HOME_DIR="$HOME/.local/share/blue-director/$ENV_NAME"
 TS_PORT=""
 if [ -f "$CONF/release.env" ]; then
   . "$CONF/release.env"
