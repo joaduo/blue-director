@@ -33,6 +33,8 @@
 #
 #   build        docker build the release image
 #   up           create + boot the container, wait for director /health
+#                (a stopped container is reused via `docker start` when
+#                its run config matches, rm + recreated when flags moved)
 #   dev          like up, but the checkout is mounted at /opt/blue and
 #                the toolchain dirs are named cache volumes — the env
 #                runs the LIVE source (BLUE_DEV_SOURCE=1); state dirs
@@ -99,7 +101,7 @@ while [ $# -gt 0 ]; do
     --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; CONFIG_SET=1
                    MOUNT_FLAG_GIVEN=1; shift ;;
     --no-mounts)   NO_MOUNTS=1; MOUNT_FLAG_GIVEN=1 ;;
-    -h|--help)     sed -n '2,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)     sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --)            shift; CMDARGS+=("$@"); break ;;
     -*)            case "$CMD" in
                      # arg-taking commands pass unknown dashes through
@@ -116,7 +118,7 @@ done
 # not to have).
 [ "$DIR_MODE" = 0 ] || [ "$MOUNT_FLAG_GIVEN" = 0 ] \
   || die "--dir can't combine with --volume/--no-volume/--state-dir/--config-dir/--no-mounts"
-[ -n "$CMD" ] || { sed -n '2,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
+[ -n "$CMD" ] || { sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
 
 docker_cmd=(docker)
 [ -z "$CONTEXT" ] || docker_cmd=(docker --context "$CONTEXT")
@@ -242,12 +244,6 @@ dev_volumes() {
 cmd_up() {
   "${docker_cmd[@]}" info >/dev/null 2>&1 \
     || die "docker daemon unreachable — start it first"
-  case "$(container_state)" in
-    "")        ;;
-    running)   die "container already running — reload, or down first" ;;
-    *)         die "container exists ($(container_state)) — down or: docker rm $NAME" ;;
-  esac
-  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 || cmd_build
 
   local run_args=(run -d --init --name "$NAME" --hostname blue-director
     -p "$PUBLISH"
@@ -261,8 +257,44 @@ cmd_up() {
     [ -f "$SEED" ] || die "--seed not found: $SEED"
     run_args+=(-v "$SEED:/seed/users.yaml:ro" -e BLUE_USERS_SEED=/seed/users.yaml)
   fi
-  run_args+=("$IMAGE")
-  "${docker_cmd[@]}" "${run_args[@]}" >/dev/null
+
+  # Fingerprint of the effective run config. `docker start` on a
+  # stopped container reuses the config frozen at CREATE time —
+  # mounts, publishes and the image cannot change — so `up` on a
+  # same-config container is `docker start`, and a different-config
+  # one (flags moved, or a pre-label container) is rm + recreated:
+  # all durable state lives on the mounts, nothing is lost. The
+  # blue.runconf label pins the fingerprint at create time.
+  local runconf
+  runconf="$NAME|$IMAGE|$ENV_NAME|$INNER|$GIT_MODE|$GIT_PUBLISH|$PUBLISH|$SEED|${MOUNT_ARGS[*]}"
+
+  case "$(container_state)" in
+    "") ;;
+    running)
+      die "container already running — reload, or down first" ;;
+    paused)
+      "${docker_cmd[@]}" unpause "$NAME" >/dev/null
+      wait_health
+      return 0 ;;
+    *)
+      local oldconf
+      oldconf="$("${docker_cmd[@]}" inspect "$NAME" \
+        --format '{{index .Config.Labels "blue.runconf"}}' \
+        2>/dev/null || true)"
+      if [ "$oldconf" = "$runconf" ]; then
+        echo "release: reusing stopped container (same run config)"
+        "${docker_cmd[@]}" start "$NAME" >/dev/null
+        wait_health
+        return 0
+      fi
+      echo "release: stopped container has a different run config — rm + recreate"
+      "${docker_cmd[@]}" rm -f "$NAME" >/dev/null
+      ;;
+  esac
+
+  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 || cmd_build
+  "${docker_cmd[@]}" "${run_args[@]}" \
+    -l "blue.runconf=$runconf" "$IMAGE" >/dev/null
   wait_health
 }
 

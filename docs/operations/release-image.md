@@ -43,6 +43,12 @@ one-liner runs (overrides go on `bash`: `curl … | EXTRA_ENV="…" bash`):
 curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install-full.sh | bash
 ```
 
+The setup checklist at the end is interactive — under `curl | bash`
+stdin is the pipe, so when a real terminal still exists the script
+attaches `docker exec -it` to `/dev/tty` and the checklist works
+normally; only when no terminal exists at all does it fall back to
+printing the manual `docker exec -it blue-director blue-setup` line.
+
 When it finishes, a run that can copy itself (`bash install-full.sh`)
 automatically installs itself as `blue` into `~/.local/bin` — later
 re-runs/upgrades are just `blue` (or `blue --dir <path>`). An existing
@@ -90,6 +96,15 @@ docker/release/stack.sh smoke                 # gate (below)
 docker/release/stack.sh setup                 # interactive blue-setup
 docker/release/stack.sh down | clean | shell
 ```
+
+`up` is idempotent: a stopped container is reused via `docker start`
+when the run config recorded in its `blue.runconf` label still
+matches, and rm + recreated when flags moved (`--dir`, `--publish`,
+image…) or the container predates the label — `docker start` can't
+change mounts/publishes baked in at `docker run` time, so recreating
+is what actually honors the new flags, and it loses nothing because
+all durable state lives on the mounts. Only an *already running*
+container makes `up` fail (use `reload`/`down`).
 
 ## What's inside
 

@@ -159,7 +159,13 @@ cat <<EOF
    web client : http://localhost:$hostport/
    logs       : docker logs -f $NAME
 EOF
-docker exec -it "$NAME" blue-setup \
-  || echo ">> setup needs a terminal — run: docker exec -it $NAME blue-setup"
+# Under `curl | bash` stdin is the pipe, not the terminal — when a
+# real terminal still exists, attach the setup's stdin to /dev/tty so
+# the interactive checklist works in piped mode too.
+if { : < /dev/tty; } 2>/dev/null; then
+  docker exec -it "$NAME" blue-setup < /dev/tty
+else
+  docker exec -it "$NAME" blue-setup
+fi || echo ">> setup needs a terminal — run: docker exec -it $NAME blue-setup"
 
 self_install_blue || true

@@ -126,7 +126,10 @@ class TestProvisionWiring(unittest.TestCase):
 
 class FakeDocker:
     """A `docker` on PATH that logs every argv and exits 0 — install
-    scripts are exercised end-to-end without a daemon."""
+    scripts are exercised end-to-end without a daemon. With
+    DOCKER_FAKE_STATE set it also keeps a tiny container record
+    (state/name/runconf label) so `stack.sh up` lifecycle paths are
+    reachable: inspect answers from it, run/start/stop/rm update it."""
 
     def __init__(self, home):
         self.home = home
@@ -136,6 +139,43 @@ class FakeDocker:
         docker = self.bin / "docker"
         docker.write_text("""#!/bin/bash
 echo "docker $*" >> "$DOCKER_LOG"
+case "$1" in
+  # `-it` execs (blue-setup) fail on demand — health execs stay 0
+  exec) case "$*" in *-it*) exit "${DOCKER_FAKE_EXEC_RC:-0}" ;; esac ;;
+esac
+if [ -n "${DOCKER_FAKE_STATE:-}" ]; then
+  S="$DOCKER_FAKE_STATE"
+  [ -f "$S" ] || echo "state=absent" > "$S"
+  case "$1" in
+    inspect)
+      case "$*" in
+        *.State.Status*)
+          st="$(grep '^state=' "$S" | cut -d= -f2)"
+          [ "$st" = absent ] || echo "$st" ;;
+        *runconf*)
+          grep '^runconf=' "$S" | cut -d= -f2- ;;
+      esac ;;
+    run)
+      conf="" name="" prev=""
+      for a in "$@"; do
+        case "$prev" in
+          --name)    name="$a" ;;
+          -l|--label)
+            case "$a" in blue.runconf=*) conf="${a#blue.runconf=}" ;; esac ;;
+        esac
+        prev="$a"
+      done
+      printf 'state=running\\nname=%s\\nrunconf=%s\\n' \\
+        "$name" "$conf" > "$S" ;;
+    start|stop|rm)
+      st=""; [ "$1" = start ] && st=running; [ "$1" = stop ] && st=exited
+      if [ -n "$st" ]; then
+        sed "s/^state=.*/state=$st/" "$S" > "$S.tmp" && mv "$S.tmp" "$S"
+      else
+        echo "state=absent" > "$S"
+      fi ;;
+  esac
+fi
 exit 0
 """)
         docker.chmod(0o755)
@@ -326,8 +366,11 @@ class TestStackShDir(unittest.TestCase):
         runs = self.fake.calls("run ")
         self.assertEqual(len(runs), 1)
         run = runs[0]
-        self.assertEqual(run.count("-v "), 1)
-        self.assertIn(f"-v {self.data}:/data ", run)
+        # the blue.runconf label echoes the mount args — count the
+        # real `-v` flags only (everything before the label)
+        argv = run.split(" -l blue.runconf=", 1)[0]
+        self.assertEqual(argv.count("-v "), 1)
+        self.assertTrue(argv.endswith(f"-v {self.data}:/data"), argv)
         self.assertTrue(self.data.is_dir())
 
     def test_dir_relative_pinned_absolute(self):
@@ -353,6 +396,68 @@ class TestStackShDir(unittest.TestCase):
     def test_dir_needs_a_value(self):
         r = self.run_stack("--dir")
         self.assertNotEqual(r.returncode, 0)
+
+
+class TestStackShUp(unittest.TestCase):
+    """stack.sh up idempotency — a stopped container with the same
+    recorded run config is `docker start`ed; different flags (or a
+    pre-label container) → rm + recreate; running → die."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="stack-sh-")
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = FakeDocker(Path(self.tmp.name))
+        self.state = Path(self.tmp.name) / "docker-state"
+
+    def run_stack(self, *args):
+        return subprocess.run(
+            ["bash", str(STACK), *args],
+            env=self.fake.env(DOCKER_FAKE_STATE=str(self.state)),
+            capture_output=True, text=True, timeout=60)
+
+    def mark_exited(self):
+        self.state.write_text(
+            self.state.read_text().replace("state=running",
+                                           "state=exited"))
+
+    def test_up_creates_then_restart_reuses(self):
+        r = self.run_stack("up")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.fake.calls("run ")), 1)
+        self.mark_exited()
+        r = self.run_stack("up")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("reusing stopped container", r.stdout)
+        self.assertEqual(len(self.fake.calls("start ")), 1)
+        self.assertEqual(len(self.fake.calls("run ")), 1)
+
+    def test_up_running_dies(self):
+        r = self.run_stack("up")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_stack("up")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("already running", r.stderr)
+        self.assertEqual(len(self.fake.calls("run ")), 1)
+
+    def test_up_changed_flags_recreates(self):
+        r = self.run_stack("up")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.mark_exited()
+        r = self.run_stack("--publish", "127.0.0.1:9090:5177", "up")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("different run config", r.stdout)
+        self.assertTrue(self.fake.calls("rm "))
+        self.assertEqual(len(self.fake.calls("run ")), 2)
+
+    def test_up_unlabeled_stopped_recreates(self):
+        """A container created before the label existed has no
+        comparable config — recreate, never silently start stale
+        mounts."""
+        self.state.write_text("state=exited\n")
+        r = self.run_stack("up")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("different run config", r.stdout)
+        self.assertEqual(len(self.fake.calls("run ")), 1)
 
 
 class TestInstallFullSelfInstall(unittest.TestCase):
@@ -441,6 +546,27 @@ class TestInstallFullSelfInstall(unittest.TestCase):
         self.assertIn("curl -fsSL", r.stdout)
         self.assertIn("install-full.sh", r.stdout)
         self.assertFalse(self.blue.exists())
+
+    def test_setup_exec_attempted_piped(self):
+        """Piped or not, blue-setup is exec'd — /dev/tty is attached
+        for stdin when a terminal exists (invisible in argv, but the
+        exec always happens)."""
+        r = self.run_piped()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(
+            any("blue-setup" in c for c in self.fake.calls("exec ")),
+            r.stdout)
+        self.assertNotIn("setup needs a terminal", r.stdout)
+
+    def test_setup_hint_when_exec_fails(self):
+        """docker exec -it genuinely failing (no tty anywhere) → the
+        manual instruction prints."""
+        env = self.fake.env(DOCKER_FAKE_EXEC_RC="1")
+        r = subprocess.run(["bash"], input=INSTALL_FULL.read_text(),
+                           env=env, capture_output=True, text=True,
+                           timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("setup needs a terminal", r.stdout)
 
     def test_piped_path_hint_only_when_needed(self):
         r = self.run_piped()
