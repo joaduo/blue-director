@@ -18,6 +18,21 @@ web client or Android app.
                   (dedicated OS users or Docker containers)
 ```
 
+## Docker install (no checkout needed)
+
+On any machine with Docker, the whole stack ships as one public image
+— `docker/release/install.sh` is three commands
+(`mkdir` + `docker run` + `docker exec … blue-setup`), so read it,
+then run it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install.sh -o install.sh
+bash install.sh    # then open http://localhost:8080/
+```
+
+A guided variant (`install-full.sh` — docker check, waits for boot)
+is what `curl | bash` points at. Details: `docs/operations/release-image.md`.
+
 ## Requirements
 
 - macOS (Apple Silicon for the bundled STT path); Ubuntu 26.04

@@ -1,4 +1,4 @@
-# Release image — `ghcr.io/<owner>/blue-director`
+# Release image — `ghcr.io/joaduo/blue-director`
 
 > **Purpose/ownership** — canonical operator doc for the distributable
 > Blue Director image (`docker/release/`): one fat container that IS
@@ -12,43 +12,44 @@
 
 ## Quickstart
 
-One directory, one readable script — `docker/release/install.sh`
-`mkdir -p`s a single host dir (default `~/blue-director-data`),
-bind-mounts it at `/data` and `docker run`s the image. The repo and
-the GHCR image are public, so neither `curl` nor `docker pull` needs
-auth. Download it, read it (it is intentionally short — essentially
-the two commands in the *fully manual* variant below), then run:
+The whole install is three commands — `docker/release/install.sh` is
+`mkdir -p` + `docker run` + `docker exec … blue-setup` with the image
+ref already filled in. The repo and the GHCR image are public, so no
+auth is needed anywhere. Download it, read it (it fits on a screen),
+run it:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/<owner>/blue-director/main/docker/release/install.sh -o install.sh
-bash install.sh
-docker exec -it blue-director blue-setup   # interactive checklist (see below)
+curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install.sh -o install.sh
+bash install.sh    # boots the container, then opens the setup checklist
 # open http://localhost:8080/ and log in with the admin user you created
 ```
 
-The one-liner works too if you'd rather skip the audit step:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/<owner>/blue-director/main/docker/release/install.sh | bash
-```
-
-Fully manual — the script is essentially these two commands:
+Fully manual — exactly what the script does:
 
 ```sh
 mkdir -p ~/blue-director-data
 docker run -d --init --name blue-director -p 8080:5177 \
   -v ~/blue-director-data:/data \
-  ghcr.io/<owner>/blue-director:latest
-
+  ghcr.io/joaduo/blue-director:latest
 docker exec -it blue-director blue-setup   # first-run setup (see below)
 ```
 
-`install.sh` env overrides (`VAR=… bash install.sh`): `IMAGE` (or the
-first argument), `NAME`, `PUBLISH` (default `8080:5177`), `DATA_DIR`
-(default `~/blue-director-data`), `GIT_PUBLISH` (e.g. `2222:8011`),
-`BLUE_ENV`, and `EXTRA_ENV` — a space-separated list of extra
-`docker run -e` entries (`KEY=VAL`, or a bare `KEY` to forward the
-caller's own value) for vars the run line doesn't expose, e.g.
+Or the guided bootstrap — `docker/release/install-full.sh` checks
+docker is installed and running, waits for the stack to come up and
+then opens the setup checklist. It's the script the `curl | bash`
+one-liner runs (overrides go on `bash`: `curl … | EXTRA_ENV="…" bash`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install-full.sh | bash
+```
+
+Env overrides (`VAR=… bash <script>`): `install.sh` takes `DATA_DIR`
+(default `~/blue-director-data`), `NAME`, `PUBLISH` (default
+`8080:5177`). `install-full.sh` takes the same plus `IMAGE` (or the
+first argument), `GIT_PUBLISH` (e.g. `2222:8011`), `BLUE_ENV`, and
+`EXTRA_ENV` — a space-separated list of extra `docker run -e` entries
+(`KEY=VAL`, or a bare `KEY` to forward the caller's own value) for
+vars the run line doesn't expose, e.g.
 `EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net"`.
 
 All durable user state lives under that one **host directory** —
@@ -296,7 +297,7 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 CI publishes on `v*` tags (`.github/workflows/release-image.yml`,
 GHCR via `GITHUB_TOKEN`). The two arches build in **parallel jobs** —
 `build (amd64)` natively, `build (arm64)` under QEMU — each pushing a
-per-arch tag (`ghcr.io/<owner>/blue-director:<tag>-amd64` /
+per-arch tag (`ghcr.io/joaduo/blue-director:<tag>-amd64` /
 `:<tag>-arm64`). The amd64 image is therefore pullable as soon as its
 leg finishes, without waiting for the emulated arm64 build; a
 `manifest` job then runs `docker buildx imagetools create` to merge

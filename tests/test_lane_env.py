@@ -1,7 +1,8 @@
 """Unit tests for the release lane-state plumbing —
 docker/lane-env.sh (preserve setup/operator-managed keys across
-re-provisioning) and docker/release/install.sh's single-dir docker run
-argv + EXTRA_ENV passthrough.
+re-provisioning) and docker/release/install{,-full}.sh — the minimal
+auditable script's three commands and the bootstrap's EXTRA_ENV
+passthrough.
 
 The provision scripts themselves run only inside the container as
 root; the shared writer they delegate to is exercised directly, and a
@@ -20,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LANE_ENV = ROOT / "docker" / "lane-env.sh"
 INSTALL = ROOT / "docker" / "release" / "install.sh"
+INSTALL_FULL = ROOT / "docker" / "release" / "install-full.sh"
 
 RELEASE_MANAGED = ("RELEASE_ENV|RELEASE_MODE|RELEASE_HOME|RELEASE_GIT|"
                    "RELEASE_GIT_PORT|RELEASE_SVC_USER")
@@ -121,17 +123,15 @@ class TestProvisionWiring(unittest.TestCase):
                              f"{script.name} rewrites {lane} directly")
 
 
-class TestInstallSh(unittest.TestCase):
-    """install.sh — one host dir bound at /data; EXTRA_ENV tokens each
-    become a `docker run -e`."""
+class FakeDocker:
+    """A `docker` on PATH that logs every argv and exits 0 — install
+    scripts are exercised end-to-end without a daemon."""
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
-        self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name)
-        self.bin = self.home / "bin"
+    def __init__(self, home):
+        self.home = home
+        self.bin = home / "bin"
         self.bin.mkdir()
-        self.docker_log = self.home / "docker.log"
+        self.log = home / "docker.log"
         docker = self.bin / "docker"
         docker.write_text("""#!/bin/bash
 echo "docker $*" >> "$DOCKER_LOG"
@@ -139,29 +139,97 @@ exit 0
 """)
         docker.chmod(0o755)
 
-    def run_install(self, extra=None, **overrides):
+    def env(self, **overrides):
         env = {
             **os.environ,
             "HOME": str(self.home),
             "PATH": f"{self.bin}:/usr/bin:/bin",
-            "DOCKER_LOG": str(self.docker_log),
+            "DOCKER_LOG": str(self.log),
         }
         env.update(overrides)
+        return env
+
+    def calls(self, prefix):
+        return [line for line in self.log.read_text().splitlines()
+                if line.startswith(f"docker {prefix}")]
+
+
+class TestInstallSh(unittest.TestCase):
+    """install.sh — the auditable three commands: mkdir, `docker run`
+    with a single /data bind, `docker exec … blue-setup`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = FakeDocker(Path(self.tmp.name))
+
+    def run_install(self, **overrides):
+        return subprocess.run(["bash", str(INSTALL)],
+                              env=self.fake.env(**overrides),
+                              capture_output=True, text=True, timeout=30)
+
+    def test_three_commands(self):
+        """mkdir → docker run (one /data bind, pinned public image) →
+        docker exec blue-setup — nothing else."""
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        runs = self.fake.calls("run ")
+        self.assertEqual(len(runs), 1)
+        run = runs[0]
+        self.assertIn("run -d ", run)
+        self.assertIn("--name blue-director ", run)
+        self.assertIn("-p 8080:5177 ", run)
+        # Exactly one mount: the data dir → /data, nothing else.
+        self.assertEqual(run.count("-v "), 1)
+        self.assertIn(f"-v {self.fake.home}/blue-director-data:/data ", run)
+        self.assertTrue(run.rstrip().endswith(
+            "ghcr.io/joaduo/blue-director:latest"))
+        # …and straight into the interactive setup.
+        execs = self.fake.calls("exec ")
+        self.assertEqual(len(execs), 1)
+        self.assertIn("exec -it blue-director blue-setup", execs[0])
+        self.assertTrue(
+            (self.fake.home / "blue-director-data").is_dir())
+
+    def test_data_dir_override(self):
+        data = self.fake.home / "custom-state"
+        r = self.run_install(DATA_DIR=str(data), NAME="bd-test")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.fake.calls("run ")[0]
+        self.assertIn(f"-v {data}:/data ", run)
+        self.assertIn("--name bd-test ", run)
+        self.assertTrue(data.is_dir())
+
+    def test_script_stays_minimal(self):
+        """The whole point is auditability — pin the small size."""
+        lines = INSTALL.read_text().splitlines()
+        self.assertLessEqual(len(lines), 15)
+
+
+class TestInstallFullSh(unittest.TestCase):
+    """install-full.sh — the guided bootstrap: docker check, one host
+    dir bound at /data, EXTRA_ENV tokens each become `docker run -e`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = FakeDocker(Path(self.tmp.name))
+
+    def run_install(self, extra=None, **overrides):
+        env = self.fake.env(**overrides)
         if extra is not None:
             env["EXTRA_ENV"] = extra
         return subprocess.run(
-            ["bash", str(INSTALL), "test-image:tag"],
+            ["bash", str(INSTALL_FULL), "test-image:tag"],
             env=env, capture_output=True, text=True, timeout=30)
 
     def run_call(self):
-        for line in self.docker_log.read_text().splitlines():
-            if line.startswith("docker run "):
-                return line
-        return ""
+        calls = self.fake.calls("run ")
+        return calls[0] if calls else ""
 
     def test_default_run_argv(self):
-        """The default run is the documented two commands: detached
-        container, web publish, one host dir at /data."""
+        """Detached container, web publish, one host dir at /data,
+        image from the arg — then a health wait + blue-setup exec."""
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.run_call()
@@ -169,14 +237,16 @@ exit 0
         self.assertIn("--name blue-director ", run)
         self.assertIn("-p 8080:5177 ", run)
         self.assertIn("-e BLUE_ENV=prod ", run)
-        # Exactly one mount: the data dir → /data, nothing else.
         self.assertEqual(run.count("-v "), 1)
-        self.assertIn(f"-v {self.home}/blue-director-data:/data ", run)
+        self.assertIn(f"-v {self.fake.home}/blue-director-data:/data ", run)
         self.assertTrue(run.rstrip().endswith("test-image:tag"))
-        self.assertTrue((self.home / "blue-director-data").is_dir())
+        self.assertTrue(
+            (self.fake.home / "blue-director-data").is_dir())
+        self.assertTrue(
+            any("blue-setup" in c for c in self.fake.calls("exec ")))
 
     def test_data_dir_override(self):
-        data = self.home / "custom-state"
+        data = self.fake.home / "custom-state"
         r = self.run_install(DATA_DIR=str(data), NAME="bd-test")
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.run_call()

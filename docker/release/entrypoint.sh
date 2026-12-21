@@ -2,7 +2,7 @@
 # entrypoint.sh — PID1 of the release image. `serve` (default) boots
 # the whole stack; any other command is exec'd as-is, so:
 #
-#   docker run ghcr.io/<owner>/blue-director            # boot the stack
+#   docker run ghcr.io/joaduo/blue-director           # boot the stack
 #   docker exec -it <c> blue-setup                      # first-run setup
 #   docker exec -it <c> bash                            # shell
 #   docker run <image> blue-setup --dry-run             # one-shot ops
