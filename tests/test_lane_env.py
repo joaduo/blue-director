@@ -1,6 +1,7 @@
 """Unit tests for the release lane-state plumbing —
 docker/lane-env.sh (preserve setup/operator-managed keys across
-re-provisioning) and docker/release/install.sh's EXTRA_ENV passthrough.
+re-provisioning) and docker/release/install.sh's single-dir docker run
+argv + EXTRA_ENV passthrough.
 
 The provision scripts themselves run only inside the container as
 root; the shared writer they delegate to is exercised directly, and a
@@ -120,8 +121,9 @@ class TestProvisionWiring(unittest.TestCase):
                              f"{script.name} rewrites {lane} directly")
 
 
-class TestInstallExtraEnv(unittest.TestCase):
-    """install.sh EXTRA_ENV — each token becomes a `docker run -e`."""
+class TestInstallSh(unittest.TestCase):
+    """install.sh — one host dir bound at /data; EXTRA_ENV tokens each
+    become a `docker run -e`."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
@@ -133,21 +135,18 @@ class TestInstallExtraEnv(unittest.TestCase):
         docker = self.bin / "docker"
         docker.write_text("""#!/bin/bash
 echo "docker $*" >> "$DOCKER_LOG"
-case "$1" in
-  info) exit 0 ;;
-  inspect) exit 0 ;;   # bare inspect: empty stdout = no container
-esac
 exit 0
 """)
         docker.chmod(0o755)
 
-    def run_install(self, extra):
+    def run_install(self, extra=None, **overrides):
         env = {
             **os.environ,
             "HOME": str(self.home),
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "DOCKER_LOG": str(self.docker_log),
         }
+        env.update(overrides)
         if extra is not None:
             env["EXTRA_ENV"] = extra
         return subprocess.run(
@@ -159,6 +158,31 @@ exit 0
             if line.startswith("docker run "):
                 return line
         return ""
+
+    def test_default_run_argv(self):
+        """The default run is the documented two commands: detached
+        container, web publish, one host dir at /data."""
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.run_call()
+        self.assertIn("run -d --init ", run)
+        self.assertIn("--name blue-director ", run)
+        self.assertIn("-p 8080:5177 ", run)
+        self.assertIn("-e BLUE_ENV=prod ", run)
+        # Exactly one mount: the data dir → /data, nothing else.
+        self.assertEqual(run.count("-v "), 1)
+        self.assertIn(f"-v {self.home}/blue-director-data:/data ", run)
+        self.assertTrue(run.rstrip().endswith("test-image:tag"))
+        self.assertTrue((self.home / "blue-director-data").is_dir())
+
+    def test_data_dir_override(self):
+        data = self.home / "custom-state"
+        r = self.run_install(DATA_DIR=str(data), NAME="bd-test")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.run_call()
+        self.assertIn(f"-v {data}:/data ", run)
+        self.assertIn("--name bd-test ", run)
+        self.assertTrue(data.is_dir())
 
     def test_extra_env_forwarded(self):
         r = self.run_install(
@@ -174,7 +198,7 @@ exit 0
         self.assertIn("-e BLUE_WEB_CLIENT_ALLOW_HOST ", self.run_call())
 
     def test_no_extra_env(self):
-        r = self.run_install(None)
+        r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.run_call()
         self.assertIn("-e BLUE_ENV=prod", run)

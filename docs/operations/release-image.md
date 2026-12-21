@@ -12,51 +12,49 @@
 
 ## Quickstart
 
-Two commands — `docker/release/install.sh` creates the host bind-mount
-dirs, pulls (if needed) and boots the container:
+One directory, one readable script — `docker/release/install.sh`
+`mkdir -p`s a single host dir (default `~/blue-director-data`),
+bind-mounts it at `/data` and `docker run`s the image. The repo and
+the GHCR image are public, so neither `curl` nor `docker pull` needs
+auth. Download it, read it (it is intentionally short — essentially
+the two commands in the *fully manual* variant below), then run:
 
 ```sh
-bash install.sh ghcr.io/<owner>/blue-director:<tag>   # copy of docker/release/install.sh
-docker exec -it blue-director blue-setup            # interactive checklist (see below)
+curl -fsSL https://raw.githubusercontent.com/<owner>/blue-director/main/docker/release/install.sh -o install.sh
+bash install.sh
+docker exec -it blue-director blue-setup   # interactive checklist (see below)
 # open http://localhost:8080/ and log in with the admin user you created
 ```
 
-Or run it by hand — same mounts, one line each:
+The one-liner works too if you'd rather skip the audit step:
 
 ```sh
-mkdir -p ~/.local/share/blue-director/{home,git,homes} \
-         ~/.config/blue-director/{ssh,etc-blue/sshd,tailscale}
-chmod 700 ~/.local/share/blue-director ~/.config/blue-director \
-          ~/.config/blue-director/{ssh,tailscale} \
-          ~/.config/blue-director/etc-blue/sshd
-chmod 755 ~/.config/blue-director/etc-blue
+curl -fsSL https://raw.githubusercontent.com/<owner>/blue-director/main/docker/release/install.sh | bash
+```
 
-docker run -d --name blue-director --init \
-  -p 8080:5177 \
-  -v ~/.local/share/blue-director/home:/data/home \
-  -v ~/.local/share/blue-director/git:/data/git \
-  -v ~/.local/share/blue-director/homes:/data/homes \
-  -v ~/.config/blue-director:/data/config \
-  -v ~/.config/blue-director/ssh:/data/ssh \
-  -v ~/.config/blue-director/etc-blue:/data/etc-blue \
-  -v ~/.config/blue-director/tailscale:/data/tailscale \
-  -v blue-director-data:/data \
+Fully manual — the script is essentially these two commands:
+
+```sh
+mkdir -p ~/blue-director-data
+docker run -d --init --name blue-director -p 8080:5177 \
+  -v ~/blue-director-data:/data \
   ghcr.io/<owner>/blue-director:latest
 
 docker exec -it blue-director blue-setup   # first-run setup (see below)
 ```
 
-`install.sh` env overrides: `NAME`, `PUBLISH` (default `8080:5177`),
-`GIT_PUBLISH` (e.g. `2222:8011`), `VOLUME`, `BLUE_ENV`,
-`BLUE_RELEASE_STATE_DIR`, `BLUE_RELEASE_CONFIG_DIR`, and `EXTRA_ENV` —
-a space-separated list of extra `docker run -e` entries (`KEY=VAL`,
-or a bare `KEY` to forward the caller's own value) for vars the run
-line doesn't expose, e.g.
+`install.sh` env overrides (`VAR=… bash install.sh`): `IMAGE` (or the
+first argument), `NAME`, `PUBLISH` (default `8080:5177`), `DATA_DIR`
+(default `~/blue-director-data`), `GIT_PUBLISH` (e.g. `2222:8011`),
+`BLUE_ENV`, and `EXTRA_ENV` — a space-separated list of extra
+`docker run -e` entries (`KEY=VAL`, or a bare `KEY` to forward the
+caller's own value) for vars the run line doesn't expose, e.g.
 `EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net"`.
 
-All durable user state lives on those **host bind mounts** — deleting
-the image or the container loses nothing (see *Ports and volumes*).
-`docker/release/stack.sh up` creates the same layout automatically.
+All durable user state lives under that one **host directory** —
+deleting the image or the container loses nothing (see *Ports and
+volumes*). `docker/release/stack.sh up` boots the same stack but with
+a finer-grained split-mount layout aimed at development.
 
 `docker/release/stack.sh` is the repo-side driver (build/up/smoke/
 down/shell/exec/status/logs/setup — same UX as
@@ -114,8 +112,8 @@ Three uids inside the container — **the service tree is not root**:
 The single lane seeds **one agent user: `blue` (the self-user)** —
 dispatch spawns under the same euid, no sudo. Checkouts land at
 `/home/agent/projects`, and `/home` is a symlink to `/data/homes`, so
-project working copies survive `docker rm` + rebuild on the `homes/`
-host bind — they were lost to the container layer before. The
+project working copies survive `docker rm` + rebuild in the data dir —
+they were lost to the container layer before. The
 `sidecar` on :8767 is the *only* sanctioned runner: never hand-start
 `blue-agent serve` (an ad-hoc instance on a different port answers
 401s — it lacks the provisioned service token). `blue-launch` inside
@@ -199,38 +197,43 @@ is `/data/config/port-keeper/registry.yaml`.
   (optional — lets outside hosts clone/push the canonical store),
   `8766` director (optional — raw API). **Never publish :3000** (the
   vault daemon).
-- **Host bind mounts — all durable user state.** `docker rmi` +
-  re-run loses nothing; backup is copying two host dirs:
-  - `~/.local/share/blue-director/` → `--state-dir`
-    (`BLUE_RELEASE_STATE_DIR`): `home/` (env homes — plans, memory,
-    conversations; `/data/home`), `git/` (the canonical store's bare
-    repos; `/data/git`), `homes/` (account homes — multi-lane OS
-    accounts *and* the single-lane agent user's checkout root
-    `/home/agent/projects`; `/data/homes`).
-  - `~/.config/blue-director/` → `--config-dir`
-    (`BLUE_RELEASE_CONFIG_DIR`): env configs + the **Port Keeper
-    vault** (`port-keeper/registry.yaml`; `/data/config`), plus the
-    `ssh/` gitserver client key (`/data/ssh`), `etc-blue/`
-    authorized_keys enrollment + the store's sshd host keys
-    (`/data/etc-blue` — 0755, the `sshd/` host-key subdir stays 0700)
-    and `tailscale/` node key (`/data/tailscale`) as sub-binds — so
-    re-login or re-enrollment is never needed after a rebuild. **This
-    directory holds secrets — it must stay 0700** (`stack.sh up`
-    enforces it; `etc-blue/` itself is the deliberate 0755 exception —
-    pubkeys only, the `git`-uid sshd must traverse it).
-  - `--no-mounts` restores the classic all-in-volume layout;
-    `--no-volume` drops even that (ephemeral).
-- **`/data` volume** — optional with mounts on; mostly disposables
-  remain on it (service `logs/`, runtime dirs) — plus `git-local/`,
-  the canonical store for `--canonical host` project adds (the
-  local-only lane; gitserver adds live on the `git/` bind).
+- **The data dir — all durable user state.** `install.sh` mounts one
+  host dir (`DATA_DIR`, default `~/blue-director-data`) at `/data`;
+  provisioning creates the layout inside it on first boot, so the host
+  only ever does `mkdir -p`. `docker rmi` + re-run loses nothing;
+  backup is copying the dir:
+  - `config/` → `/data/config` — env configs + the **Port Keeper
+    vault** (`port-keeper/registry.yaml`). Kept **0700** by
+    provisioning — it holds secrets.
+  - `home/` → `/data/home` — env homes (plans, memory, conversations).
+  - `homes/` → `/data/homes` — account homes: multi-lane OS accounts
+    *and* the single-lane agent user's checkout root
+    `/home/agent/projects` (`/home` is a symlink here).
+  - `git/` → `/data/git` — the canonical store's bare repos.
+  - `ssh/` → `/data/ssh` — the gitserver client key (0700).
+  - `etc-blue/` → `/data/etc-blue` — authorized_keys enrollment + the
+    store's sshd host keys (0755 — the `git`-uid sshd must traverse it;
+    its `sshd/` host-key subdir stays 0700).
+  - `tailscale/` → `/data/tailscale` — the node key (0700).
+  - `git-local/`, `logs/` — local-lane canonical repos (the
+    `--canonical host` store; gitserver adds live on `git/`) and
+    service window logs.
+- **`stack.sh` mounts — the dev layout.** `stack.sh up`/`dev` keep a
+  split-mount layout instead of the single dir: `--state-dir`
+  (`BLUE_RELEASE_STATE_DIR`, default `~/.local/share/blue-director`)
+  binds `home/`, `git/`, `homes/` separately; `--config-dir`
+  (`BLUE_RELEASE_CONFIG_DIR`, default `~/.config/blue-director`) binds
+  `config/` plus the `ssh/`, `etc-blue/`, `tailscale/` sub-binds — the
+  same content, spread over two host bases for finer-grained access.
+  `--no-mounts` restores the classic all-in-volume layout (one named
+  volume on `/data`); `--no-volume` drops even that (ephemeral).
 - Linux caveat: files the container writes keep container ownership
   on the host — service state lands uid **1000** (`blue` — on a
-  typical Linux dev box that's the invoking user, so the binds stay
-  readable), `git/` is uid **1001** (`git`); on Docker Desktop /
-  colima this is transparent. A bind owned by a *different* uid leaves
-  the affected service unable to write — the entrypoint's chown can
-  fix a real ext4 bind, virtiofs mounts are writable by any uid.
+  typical Linux dev box that's the invoking user, so the data dir
+  stays readable), `git/` is uid **1001** (`git`); on Docker Desktop /
+  colima this is transparent. A data dir owned by a *different* uid is
+  reclaimed by the entrypoint's chown on a real bind; virtiofs mounts
+  are writable by any uid.
 
 ## Configuration
 
@@ -261,23 +264,32 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 ## Upgrade and backup
 
 - **Upgrade**: `docker pull` the new tag, `docker rm -f blue-director`,
-  re-run the same `docker run` — the host binds carry config, vault,
-  conversations and the git store forward. The entrypoint re-provisions
-  idempotently without touching seeded state (it also *repairs* an
-  env home / `secretary-home.git` left empty by pre-fix images — a
-  follow-up seed commit, never a force-push).
-- **Backup**: copy the two host dirs —
-  `~/.local/share/blue-director/` + `~/.config/blue-director/` —
-  that's the whole state (vault + canonical repos + env homes).
-  `tar czf blue-backup.tgz ~/.local/share/blue-director ~/.config/blue-director`
-  as root when the files are container-owned. Migrating an existing
-  `/data` volume into the mount layout: `docker run --rm
-  -v blue-director-data:/v -v ~/.local/share/blue-director:/state
-  -v ~/.config/blue-director:/conf ubuntu sh -c 'cp -a /v/home/.
-  /state/home/ ; cp -a /v/git/. /state/git/ ; cp -a /v/config/.
-  /conf/ ; cp -a /v/ssh /conf/ssh ; cp -a /v/etc-blue /conf/etc-blue
-  ; cp -a /v/tailscale /conf/tailscale'` — the next boot's
-  provisioning re-owns the tree for the service accounts.
+  re-run `install.sh` (or the same `docker run`) — the data dir
+  carries config, vault, conversations and the git store forward. The
+  entrypoint re-provisions idempotently without touching seeded state
+  (it also *repairs* an env home / `secretary-home.git` left empty by
+  pre-fix images — a follow-up seed commit, never a force-push).
+- **Backup**: copy the data dir — `tar czf blue-backup.tgz
+  ~/blue-director-data` (as root when the files are container-owned).
+  That's the whole state: vault + canonical repos + env homes.
+- **Migrating a split-layout install** — installs from before the
+  single-dir layout used `~/.local/share/blue-director` +
+  `~/.config/blue-director` + a `blue-director-data` volume. To move
+  onto one dir, merge both bases and lift the config sub-binds out:
+
+  ```sh
+  d=~/blue-director-data
+  mkdir -p "$d/config"
+  cp -a ~/.local/share/blue-director/. "$d"/    # home/ git/ homes/
+  cp -a ~/.config/blue-director/. "$d"/config/  # configs + vault
+  for s in ssh etc-blue tailscale; do
+    [ ! -d "$d/config/$s" ] || mv "$d/config/$s" "$d/$s"
+  done
+  docker run --rm -v blue-director-data:/v \
+    -v "$d":/m ubuntu sh -c 'cp -a /v/logs /m/ 2>/dev/null; \
+      cp -a /v/git-local /m/ 2>/dev/null; true'
+  bash install.sh   # next boot's provisioning re-owns the tree
+  ```
 
 ## Building and publishing
 
@@ -407,8 +419,8 @@ pre-publish validation — `stack.sh build && up && smoke`, or
   exercised; the image is host-single / host-multi only.
 - Workers dispatch real agents only after `blue-setup` auth (the
   echo-backed secagent is the zero-credential default).
-- Multi lane: account *homes* persist on the `homes/` host bind
-  (`$STATE_DIR/homes` → `/data/homes`), but the OS accounts themselves
+- Multi lane: account *homes* persist on `/data/homes` (`homes/` in
+  the data dir), but the OS accounts themselves
   (`/etc/passwd`) live in the container layer — `docker rm` +
   recreate re-provisions them; checkouts survive under `homes/`.
 - The client window serves `blueclient/dist/` from disk — nothing

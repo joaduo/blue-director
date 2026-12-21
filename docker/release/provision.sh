@@ -72,15 +72,21 @@ mkdir -p "$CONF" "$PKCONF" \
 
 # /data ownership — a fresh named volume inherits the image layout;
 # a volume that outlived a pre-nonroot image (or a host bind owned by
-# a foreign uid) arrives root/foreign-owned and the service account
-# can't reclaim it — root does it here, on every boot. Bind mounts a
-# chown can't reach are tolerated (virtiofs mounts are writable by any
-# uid anyway; a real foreign-uid bind is a documented deploy shape).
+# a foreign uid, e.g. install.sh's single data dir) arrives
+# root/foreign-owned and the service account can't reclaim it — root
+# does it here, on every boot. /data itself is re-owned too so the
+# service account can traverse a foreign-uid bind. Mounts a chown
+# can't reach are tolerated (virtiofs mounts are writable by any uid
+# anyway; a real foreign-uid bind is a documented deploy shape).
 own() { chown "$@" 2>/dev/null || warn "chown $* failed (foreign bind mount?)"; }
 mod() { chmod "$@" 2>/dev/null || warn "chmod $* failed (foreign bind mount?)"; }
+own "$SVC_USER:$SVC_USER" /data
 own -R "$SVC_USER:$SVC_USER" /data/config /data/home /data/logs \
      /data/tailscale /data/ssh
-mod 700 /data/ssh
+# Vault + ssh identity + tailscale node key stay owner-only — the same
+# 0700 the split-mount layout's host dirs carried (the image's own
+# subdirs land 0755, so this is not just for foreign binds).
+mod 700 /data/config /data/ssh /data/tailscale
 own -R git:git /data/git /data/etc-blue/sshd
 own "$SVC_USER:$SVC_USER" /data/etc-blue
 mod 755 /data/etc-blue; mod 700 /data/etc-blue/sshd
