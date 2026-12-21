@@ -68,6 +68,9 @@ Mode-specific flags map once: `--users single|multi` →
 `--inner-users` (release); `-e` → `bdocker -e` / `stack.sh --env`
 (`BLUE_ENV`); `--name`/`--image`/`--state-dir`/`--config-dir` → the
 stack.sh spellings; `blue -n` prints the delegation without running it.
+stack.sh's own flags (`--dir`, `--publish`, `--no-mounts`, …) aren't
+shim flags — placed after the verb they forward verbatim (`blue up
+--mode release --dir ~/blue-director-data`).
 On the bsec fallthrough only `-e` is honored — mapped onto bsec's own
 `$BLUEDIRECTOR_ENV` rather than joining the argv (a positional tail
 like `bsec user runas <name> CMD…` would swallow it); the other

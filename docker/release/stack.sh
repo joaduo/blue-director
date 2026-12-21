@@ -10,6 +10,10 @@
 #   --context NAME    docker context            (default: active)
 #   --env NAME        inner env name            (default prod → BLUE_ENV)
 #   --publish H:P     publish the web client    (default 127.0.0.1:8080:5177)
+#   --dir DIR         one host dir mounted at /data — THE persistence
+#                     flag: fresh dir = clean install, existing dir =
+#                     full state reuse (vault, tailnet, repos, homes).
+#                     Can't combine with the mount flags below.
 #   --volume VOL      /data volume — named vol or host dir
 #                     (default blue-director-data)
 #   --inner-users M   single | multi            (BLUE_INNER_USERS)
@@ -66,6 +70,7 @@ STATE_DIR="${BLUE_RELEASE_STATE_DIR:-$HOME/.local/share/blue-director}"
 CONFIG_DIR="${BLUE_RELEASE_CONFIG_DIR:-$HOME/.config/blue-director}"
 NO_MOUNTS=0
 STATE_SET=0 CONFIG_SET=0 VOLUME_SET=0
+DIR_MODE=0 MOUNT_FLAG_GIVEN=0
 
 CMD=""
 CMDARGS=()
@@ -80,17 +85,21 @@ while [ $# -gt 0 ]; do
     --context)     CONTEXT="${2:?}"; shift ;;
     -e|--env)      ENV_NAME="${2:?}"; shift ;;
     --publish)     PUBLISH="${2:?}"; shift ;;
-    --volume|-v)   VOLUME="${2:?}"; VOLUME_SET=1; shift ;;
+    --dir)         VOLUME="${2:?--dir needs a dir}"; VOLUME_SET=1
+                   NO_MOUNTS=1; DIR_MODE=1; shift ;;
+    --volume|-v)   VOLUME="${2:?}"; VOLUME_SET=1; MOUNT_FLAG_GIVEN=1; shift ;;
     --inner-users) INNER="${2:?--inner-users needs single|multi}"; shift ;;
     --multi)       INNER=multi ;;
     --git)         GIT_MODE="${2:?--git needs gitserver|local}"; shift ;;
     --git-port)    GIT_PUBLISH="${2:?--git-port needs HOST:PORT}"; shift ;;
     --seed)        SEED="${2:?--seed needs a file}"; shift ;;
-    --no-volume)   NO_VOLUME=1 ;;
-    --state-dir)   STATE_DIR="${2:?--state-dir needs a dir}"; STATE_SET=1; shift ;;
-    --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; CONFIG_SET=1; shift ;;
-    --no-mounts)   NO_MOUNTS=1 ;;
-    -h|--help)     sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --no-volume)   NO_VOLUME=1; MOUNT_FLAG_GIVEN=1 ;;
+    --state-dir)   STATE_DIR="${2:?--state-dir needs a dir}"; STATE_SET=1
+                   MOUNT_FLAG_GIVEN=1; shift ;;
+    --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; CONFIG_SET=1
+                   MOUNT_FLAG_GIVEN=1; shift ;;
+    --no-mounts)   NO_MOUNTS=1; MOUNT_FLAG_GIVEN=1 ;;
+    -h|--help)     sed -n '2,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --)            shift; CMDARGS+=("$@"); break ;;
     -*)            case "$CMD" in
                      # arg-taking commands pass unknown dashes through
@@ -102,7 +111,12 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -n "$CMD" ] || { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
+# --dir IS the mount decision — combining it with the split-mount
+# plumbing would be ambiguous (two /data sources, or binds it asked
+# not to have).
+[ "$DIR_MODE" = 0 ] || [ "$MOUNT_FLAG_GIVEN" = 0 ] \
+  || die "--dir can't combine with --volume/--no-volume/--state-dir/--config-dir/--no-mounts"
+[ -n "$CMD" ] || { sed -n '2,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
 
 docker_cmd=(docker)
 [ -z "$CONTEXT" ] || docker_cmd=(docker --context "$CONTEXT")
@@ -168,6 +182,13 @@ cmd_build() {
 MOUNT_ARGS=()
 build_mount_args() {
   MOUNT_ARGS=()
+  if [ "$DIR_MODE" = 1 ]; then
+    # --dir is a host bind, never a named volume: mkdir it here (a
+    # fresh dir is a clean install) and pin it absolute — a relative
+    # -v source would silently become a named volume.
+    mkdir -p "$VOLUME"
+    VOLUME="$(cd "$VOLUME" && pwd)"
+  fi
   [ "$NO_VOLUME" = 1 ] || MOUNT_ARGS+=(-v "$VOLUME:/data")
   if [ "$NO_MOUNTS" = 0 ]; then
     # All durable user state lives on host binds — `docker rmi` + `rm`
@@ -441,7 +462,8 @@ cmd_down() {
 cmd_clean() {
   cmd_down
   "${docker_cmd[@]}" rmi "$IMAGE" >/dev/null 2>&1 || true
-  [ "$NO_VOLUME" = 1 ] || \
+  # A --dir path is a host dir, not a docker volume — never deleted here.
+  { [ "$NO_VOLUME" = 1 ] || [ "$DIR_MODE" = 1 ]; } || \
     "${docker_cmd[@]}" volume rm -f "$VOLUME" >/dev/null 2>&1 || true
   "${docker_cmd[@]}" volume rm -f "$(dev_vol_prefix)-data" >/dev/null 2>&1 || true
   local dvols
@@ -449,8 +471,11 @@ cmd_clean() {
   # shellcheck disable=SC2086
   [ -z "$dvols" ] || "${docker_cmd[@]}" volume rm -f $dvols >/dev/null 2>&1 || true
   echo "release: image + volume removed"
-  [ "$NO_MOUNTS" = 1 ] || \
+  if [ "$DIR_MODE" = 1 ]; then
+    echo "release: host dir kept — $VOLUME (delete by hand to wipe)"
+  elif [ "$NO_MOUNTS" = 0 ]; then
     echo "release: host state kept — $STATE_DIR, $CONFIG_DIR (delete by hand to wipe)"
+  fi
 }
 
 cmd_status() {
@@ -458,8 +483,11 @@ cmd_status() {
   state="$(container_state)"
   pub="$(resolve_publish)"
   echo "container: ${state:-absent}   image: $IMAGE   publish: ${pub:-none}"
-  [ "$NO_MOUNTS" = 1 ] || \
+  if [ "$DIR_MODE" = 1 ]; then
+    echo "mounts: dir=$VOLUME (all-in-/data)"
+  elif [ "$NO_MOUNTS" = 0 ]; then
     echo "mounts: state=$STATE_DIR config=$CONFIG_DIR"
+  fi
   [ "$state" = running ] || return 0
   dexec blue-launch -S || true
 }

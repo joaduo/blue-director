@@ -43,6 +43,11 @@ one-liner runs (overrides go on `bash`: `curl … | EXTRA_ENV="…" bash`):
 curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install-full.sh | bash
 ```
 
+Picking the state dir is one knob everywhere — `--dir DIR` on
+`install-full.sh` (or the second positional: `bash install-full.sh
+IMAGE DIR`), `DATA_DIR=…` on both installers, `--dir DIR` on
+`stack.sh` (below). Default: `~/blue-director-data`.
+
 Env overrides (`VAR=… bash <script>`): `install.sh` takes `DATA_DIR`
 (default `~/blue-director-data`), `NAME`, `PUBLISH` (default
 `8080:5177`). `install-full.sh` takes the same plus `IMAGE` (or the
@@ -54,8 +59,9 @@ vars the run line doesn't expose, e.g.
 
 All durable user state lives under that one **host directory** —
 deleting the image or the container loses nothing (see *Ports and
-volumes*). `docker/release/stack.sh up` boots the same stack but with
-a finer-grained split-mount layout aimed at development.
+volumes*). `docker/release/stack.sh --dir DIR up` boots the same
+single-dir stack from the repo side; a bare `stack.sh up` uses a
+finer-grained split-mount layout aimed at development instead.
 
 `docker/release/stack.sh` is the repo-side driver (build/up/smoke/
 down/shell/exec/status/logs/setup — same UX as
@@ -238,8 +244,13 @@ is `/data/config/port-keeper/registry.yaml`.
   - `git-local/`, `logs/` — local-lane canonical repos (the
     `--canonical host` store; gitserver adds live on `git/`) and
     service window logs.
-- **`stack.sh` mounts — the dev layout.** `stack.sh up`/`dev` keep a
-  split-mount layout instead of the single dir: `--state-dir`
+- **`stack.sh` mounts.** `--dir DIR` is the documented persistence
+  flag: one host dir at `/data`, no other binds — the same single-dir
+  layout the installers produce (it is sugar over
+  `--volume DIR --no-mounts`, and refuses to combine with the
+  split-mount flags). A fresh dir is a clean install; an existing dir
+  is a full state reuse. Without `--dir`, `stack.sh up`/`dev` keep a
+  split-mount layout aimed at development: `--state-dir`
   (`BLUE_RELEASE_STATE_DIR`, default `~/.local/share/blue-director`)
   binds `home/`, `git/`, `homes/` separately; `--config-dir`
   (`BLUE_RELEASE_CONFIG_DIR`, default `~/.config/blue-director`) binds

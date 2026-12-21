@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LANE_ENV = ROOT / "docker" / "lane-env.sh"
 INSTALL = ROOT / "docker" / "release" / "install.sh"
 INSTALL_FULL = ROOT / "docker" / "release" / "install-full.sh"
+STACK = ROOT / "docker" / "release" / "stack.sh"
 
 RELEASE_MANAGED = ("RELEASE_ENV|RELEASE_MODE|RELEASE_HOME|RELEASE_GIT|"
                    "RELEASE_GIT_PORT|RELEASE_SVC_USER")
@@ -273,6 +274,85 @@ class TestInstallFullSh(unittest.TestCase):
         run = self.run_call()
         self.assertIn("-e BLUE_ENV=prod", run)
         self.assertNotIn("ALLOW_HOST", run)
+
+    def test_dir_flag(self):
+        """--dir DIR picks the same one host dir at /data."""
+        data = self.fake.home / "picked-dir"
+        r = subprocess.run(
+            ["bash", str(INSTALL_FULL), "--dir", str(data)],
+            env=self.fake.env(), capture_output=True, text=True,
+            timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.run_call()
+        self.assertEqual(run.count("-v "), 1)
+        self.assertIn(f"-v {data}:/data ", run)
+        self.assertTrue(data.is_dir())
+
+    def test_dir_positional(self):
+        """Second positional is the data dir (first stays the image)."""
+        data = self.fake.home / "pos-dir"
+        r = subprocess.run(
+            ["bash", str(INSTALL_FULL), "test-image:tag", str(data)],
+            env=self.fake.env(), capture_output=True, text=True,
+            timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.run_call()
+        self.assertIn(f"-v {data}:/data ", run)
+        self.assertTrue(run.rstrip().endswith("test-image:tag"))
+
+
+class TestStackShDir(unittest.TestCase):
+    """stack.sh --dir — one host dir at /data, no split binds; refuses
+    to combine with the mount plumbing flags."""
+
+    def setUp(self):
+        # No spaces in the prefix — the fake docker logs a flattened
+        # argv, and the -v source must stay one token.
+        self.tmp = tempfile.TemporaryDirectory(prefix="stack-sh-")
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = FakeDocker(Path(self.tmp.name))
+        self.data = Path(self.tmp.name) / "data"
+
+    def run_stack(self, *args, cwd=None):
+        return subprocess.run(
+            ["bash", str(STACK), *args], env=self.fake.env(),
+            capture_output=True, text=True, timeout=60, cwd=cwd)
+
+    def test_dir_single_bind(self):
+        """--dir produces exactly `-v <dir>:/data` — no state/config
+        binds — and creates a fresh dir."""
+        r = self.run_stack("--dir", str(self.data), "up")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        runs = self.fake.calls("run ")
+        self.assertEqual(len(runs), 1)
+        run = runs[0]
+        self.assertEqual(run.count("-v "), 1)
+        self.assertIn(f"-v {self.data}:/data ", run)
+        self.assertTrue(self.data.is_dir())
+
+    def test_dir_relative_pinned_absolute(self):
+        """A relative --dir would become a named volume on `docker -v`
+        — stack.sh pins it absolute."""
+        r = self.run_stack("--dir", "rel-data", "up",
+                           cwd=self.tmp.name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.fake.calls("run ")[0]
+        real = os.path.realpath(self.tmp.name)   # /tmp → /private/tmp
+        self.assertIn(f"-v {real}/rel-data:/data ", run)
+
+    def test_dir_conflicts(self):
+        """--dir IS the mount decision — the split-mount flags are a
+        clear error, not a silent override."""
+        for extra in (["--state-dir", "/s"], ["--config-dir", "/c"],
+                      ["--volume", "v"], ["--no-mounts"],
+                      ["--no-volume"]):
+            r = self.run_stack("--dir", str(self.data), *extra, "up")
+            self.assertNotEqual(r.returncode, 0, extra)
+            self.assertIn("--dir", r.stderr)
+
+    def test_dir_needs_a_value(self):
+        r = self.run_stack("--dir")
+        self.assertNotEqual(r.returncode, 0)
 
 
 if __name__ == "__main__":
