@@ -38,6 +38,7 @@ From then on the same file is the manager:
 blue status     blue logs       blue setup
 blue update     blue restart    blue down   blue up
 blue doctor     blue version
+blue space      blue freespace  blue uninstall
 ```
 
 `up` converges to the requested spec — absent: create+boot; stopped
@@ -47,6 +48,21 @@ on the same image; running with the same spec: no-op. `update` is the
 only verb that touches the image: registry refs pull, `BLUE_IMAGE_URL`
 streams a tarball into `docker load`, and the container is recreated
 only if the image id moved — state survives on the `/data` mount.
+
+The lifecycle verbs own teardown and disk: `space` is a read-only
+report (managed image size, container writable layer, resolved state
+dir, `docker system df` totals). `freespace` removes the managed
+image — it refuses while a container exists (`blue down` first, or
+`blue uninstall`), keeps the state dir otherwise, and
+`--clear-user-data` tears down container + image + state dir instead.
+`uninstall` removes the whole product — container, image, the manager
+config (`~/.config/blue-director/blue.conf`, and its dir only when
+left empty), then the installed `blue` on PATH last since it may be
+the file running; the state dir is user data and is KEPT — the final
+message names it and the `rm -rf` to run by hand — unless
+`--clear-user-data` deletes it too. All three resolve the state dir
+the way `down`/`status` do (the live container's `/data` mount wins
+over the pinned `--dir`) and stay idempotent.
 
 The setup checklist at the end of install is interactive — under
 `curl | bash` stdin is the pipe, so when a real terminal still exists
@@ -503,8 +519,9 @@ from a localhost HTTP server into a throwaway HOME and drives the full
 lifecycle — install (run under `setsid`, so the terminal-less
 auto-setup skip and the `blue setup` pointer are asserted), self-install
 on PATH, spec convergence, `--dir`/`--env` recreates, the
-`BLUE_IMAGE_URL` tarball `update`, and `down` reporting the live `/data`
-mount — on the toy image under `scripts/e2e/release-manager/`
+`BLUE_IMAGE_URL` tarball `update`, `down` reporting the live `/data`
+mount, and the `space`/`freespace`/`uninstall` lifecycle verbs — on
+the toy image under `scripts/e2e/release-manager/`
 (`blue-setup` there is a mock that mirrors the real non-tty abort).
 It proves the manager mechanics in seconds; the real image is this
 section's `release-e2e.sh` lane's job.

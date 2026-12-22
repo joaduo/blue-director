@@ -6,7 +6,8 @@
 #   fetches `blue`) -> `blue` on PATH -> docker-missing guidance ->
 #   blue up -> /health + app page -> mock blue-setup -> --dir remount
 #   (recreate) -> --env spec drift -> stop/up/restart -> BLUE_IMAGE_URL
-#   tarball update -> down/status/logs.
+#   tarball update -> down/status/logs -> space/freespace/uninstall
+#   lifecycle verbs.
 #
 # The stack under test is the TOY image in ./release-manager/image/
 # (built locally, ~seconds): same shape as the real one — /health on
@@ -322,3 +323,79 @@ check $? "blue up boots a fresh container on the existing state dir"
 
 BLUE --name "$NAME" doctor 2>&1 | expect_grep 'daemon .*: reachable' "blue doctor reports a reachable daemon"
 BLUE --name "$NAME" version 2>&1 | expect_grep "image .*: $IMAGE" "blue version reports the image ref"
+
+# ---------------------------------------------------------------------
+say "lifecycle verbs — space / freespace / uninstall"
+# The final up above converged back to the pinned config default —
+# the fresh container mounts STATE_A again.
+BLUE --name "$NAME" space 2>&1 | expect_grep "$IMAGE" "blue space lists the managed image"
+
+BLUE --name "$NAME" space 2>&1 | expect_grep "$STATE_A" "blue space lists the live state dir"
+
+REFUSE_OUT="$(BLUE --name "$NAME" freespace 2>&1)"; rc=$?
+[ "$rc" != 0 ] && echo "$REFUSE_OUT" | grep -q 'blue down'
+check $? "freespace refuses while a container exists and points at down"
+
+docker inspect "$NAME" >/dev/null 2>&1 && docker image inspect "$IMAGE" >/dev/null 2>&1
+check $? "the refusal touched neither container nor image"
+
+FREECLR_OUT="$(BLUE --name "$NAME" freespace --clear-user-data 2>&1)"; rc=$?
+echo "$FREECLR_OUT"
+[ "$rc" = 0 ]
+check $? "freespace --clear-user-data exits 0 with a live container"
+
+[ -z "$(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null)" ]
+check $? "freespace --clear-user-data removed the container"
+
+! docker image inspect "$IMAGE" >/dev/null 2>&1
+check $? "freespace --clear-user-data removed the image"
+
+[ ! -d "$STATE_A" ]
+check $? "freespace --clear-user-data deleted the mounted state dir"
+
+# Rebuild the image straight from the fixture context — layer cache
+# makes it near-instant — so the keep-dir lane has an image to drop.
+docker build -q -t "$IMAGE" --build-arg ALPINE_TAG=3.20 \
+  -f "$FIXTURES/image/Dockerfile" "$FIXTURES" >/dev/null
+check $? "image rebuilt for the keep-dir freespace lane"
+
+FREE_OUT="$(BLUE --name "$NAME" --dir "$STATE_B" freespace 2>&1)"; rc=$?
+echo "$FREE_OUT"
+[ "$rc" = 0 ] && ! docker image inspect "$IMAGE" >/dev/null 2>&1 && [ -d "$STATE_B" ]
+check $? "freespace removes the image but keeps the state dir"
+
+echo "$FREE_OUT" | grep -qF "$STATE_B" && echo "$FREE_OUT" | grep -q -- '--clear-user-data'
+check $? "freespace names the kept dir and the --clear-user-data pointer"
+
+BLUE --name "$NAME" freespace 2>&1 | expect_grep 'not present' "freespace is graceful when the image is already gone"
+
+UNIN_OUT="$(BLUE --name "$NAME" --dir "$STATE_B" uninstall 2>&1)"; rc=$?
+echo "$UNIN_OUT"
+[ "$rc" = 0 ]
+check $? "blue uninstall exits 0"
+
+[ ! -e "$FAKE/.local/bin/blue" ]
+check $? "uninstall removed the installed 'blue' binary"
+
+[ ! -f "$FAKE/.config/blue-director/blue.conf" ]
+check $? "uninstall removed the manager config"
+
+[ -d "$STATE_B" ]
+check $? "uninstall keeps the user data dir"
+
+echo "$UNIN_OUT" | grep -qF "$STATE_B"
+check $? "uninstall names the kept dir the user must delete by hand"
+
+# Re-seat an installed copy, then uninstall --clear-user-data via the
+# repo file itself: the PATH copy must still be found and removed,
+# while the file doing the uninstalling (not on PATH) is left alone.
+cp "$WEBROOT/blue" "$FAKE/.local/bin/blue"
+chmod +x "$FAKE/.local/bin/blue"
+env HOME=$FAKE PATH=$FAKE/.local/bin:$SYSBIN \
+  bash "$ROOT/docker/release/blue" --dir "$STATE_B" uninstall --clear-user-data >/dev/null 2>&1
+rc=$?
+[ "$rc" = 0 ]
+check $? "uninstall --clear-user-data from a non-PATH file exits 0"
+
+[ ! -e "$FAKE/.local/bin/blue" ] && [ ! -d "$STATE_B" ] && [ -f "$ROOT/docker/release/blue" ]
+check $? "it removed the PATH copy and the state dir, never the source file"

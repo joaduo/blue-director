@@ -18,6 +18,10 @@
 #   --git-publish P docker -p spec publishing the store sshd
 #                   (e.g. 2222:8011; default: not published)
 #   --context NAME  docker context        (default: active)
+#   --clear-user-data   destructive modifier for freespace/uninstall:
+#                   also delete the resolved state dir. No prompt, no
+#                   undo — the flag IS the consent; the exact dir is
+#                   printed before deletion.
 #
 #   install     full install: docker prereq -> `blue` on PATH -> pin
 #               config -> image local -> converge container -> /health
@@ -41,6 +45,18 @@
 #   setup       run blue-setup inside the container (args forwarded)
 #   doctor      report docker host health (CLI, daemon, context)
 #   version     which source build the image/container carries
+#
+#   space       disk usage, read-only: managed image, container
+#               writable layer, resolved state dir, docker df totals
+#   freespace   remove the managed image to reclaim disk. User data in
+#               the state dir is KEPT — reported with the pointer to
+#               remove it. Refuses while a container exists ('blue
+#               down' first); --clear-user-data instead tears down:
+#               container + image + the state dir itself.
+#   uninstall   remove the product: container, image, manager config,
+#               and 'blue' on PATH — binary LAST, since it may be this
+#               very script. The state dir is user data: KEPT unless
+#               --clear-user-data; the kept/deleted path is printed.
 #
 # Env overrides (BLUE_* names; the bare names are install aliases):
 #   BLUE_DIR | DATA_DIR        host state dir mounted at /data
@@ -95,6 +111,7 @@ GIT_PUBLISH="${E_GITPUB:-${BLUE_GIT_PUBLISH:-}}"
 EXTRA_ENV="${E_EXTRA:-${BLUE_EXTRA_ENV:-}}"
 CONTEXT=""
 DIR_SET=0
+CLEAR=0
 
 CMD=""
 CMDARGS=()
@@ -120,8 +137,9 @@ while [ $# -gt 0 ]; do
     --git-publish=*) GIT_PUBLISH="${1#--git-publish=}" ;;
     --context)      CONTEXT="${2:?}"; shift ;;
     --context=*)    CONTEXT="${1#--context=}" ;;
+    --clear-user-data) CLEAR=1 ;;
     -h|--help)      [ ! -f "${BASH_SOURCE[0]:-}" ] \
-                      || sed -n '2,71p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+                      || sed -n '2,87p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
                     exit 0 ;;
     --)             shift; CMDARGS+=("$@"); break ;;
     -*)             case "$CMD" in
@@ -208,6 +226,17 @@ abs_dir() {
   DATA_DIR="$(cd "$DATA_DIR" && pwd)"
 }
 
+# abs_dir_ro — canonicalize DATA_DIR without creating it: space/
+# freespace/uninstall report and delete a dir that may not exist, and
+# mkdir-ing it first would be a mutation `space` promises not to make.
+abs_dir_ro() {
+  if [ -d "$DATA_DIR" ]; then
+    DATA_DIR="$(cd "$DATA_DIR" && pwd)"
+  elif [ "${DATA_DIR#/}" = "$DATA_DIR" ]; then
+    DATA_DIR="$PWD/$DATA_DIR"
+  fi
+}
+
 # adopt_container_dir — when --dir wasn't passed and a container
 # exists, its current /data mount IS the managed state dir: a
 # flag-less `up`/`update` must not remount back to the config default
@@ -218,6 +247,37 @@ adopt_container_dir() {
   m="$(container_data_dir)"
   [ -n "$m" ] && DATA_DIR="$m"
   return 0   # trailing &&-lists return the test's status — set -e trap
+}
+
+# resolve_state_dir — where the managed user data actually lives, the
+# same way down/status report it: the live container's real /data
+# mount when a container exists (source of truth even over an explicit
+# --dir — that is where the bytes are), else the configured dir.
+resolve_state_dir() {
+  local m
+  m="$(container_data_dir)"
+  [ -n "$m" ] && DATA_DIR="$m"
+  abs_dir_ro
+}
+
+# remove_container_if_present — rm -f the managed container; absent is
+# a clean no-op. Resolve the state dir FIRST — once the container is
+# gone its /data mount can no longer be inspected.
+remove_container_if_present() {
+  [ -n "$(container_state)" ] || { note "no container"; return 0; }
+  "${docker_cmd[@]}" rm -f "$NAME" >/dev/null
+  note "container $NAME removed"
+}
+
+# remove_image_if_present — rmi the managed image ref; already-gone is
+# a clean no-op so the lifecycle verbs stay idempotent.
+remove_image_if_present() {
+  if "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1; then
+    "${docker_cmd[@]}" rmi "$IMAGE" >/dev/null
+    note "image $IMAGE removed"
+  else
+    note "image $IMAGE not present — nothing to remove"
+  fi
 }
 
 # ensure_image — the image is obtained, never assumed: local refs are
@@ -619,6 +679,114 @@ cmd_version() {
   fi
 }
 
+# =====================================================================
+# LIFECYCLE — space / freespace / uninstall. The state dir is user
+# data: every verb resolves it first (container mount wins, like
+# down/status) and only --clear-user-data ever deletes it.
+# =====================================================================
+
+cmd_space() {
+  resolve_state_dir
+  if "${docker_cmd[@]}" info >/dev/null 2>&1; then
+    local isize csize
+    isize="$("${docker_cmd[@]}" images --format '{{.Size}}' "$IMAGE" \
+      2>/dev/null | head -1)"
+    echo "image     : $IMAGE   ${isize:-not present}"
+    csize="$("${docker_cmd[@]}" ps -a -s \
+      --filter "name=^/${NAME}\$" --format '{{.Size}}' 2>/dev/null | head -1)"
+    echo "container : $NAME   ${csize:-absent}"
+  else
+    echo "image     : $IMAGE   (docker daemon unreachable)"
+    echo "container : $NAME   (docker daemon unreachable)"
+  fi
+  local dsize="absent"
+  [ -d "$DATA_DIR" ] \
+    && dsize="$(du -sh "$DATA_DIR" 2>/dev/null | awk '{print $1}')"
+  echo "state dir : $DATA_DIR   $dsize"
+  "${docker_cmd[@]}" system df \
+    --format 'docker    : {{.Type}} {{.TotalCount}}, {{.Size}} ({{.Reclaimable}} reclaimable)' \
+    2>/dev/null | head -4 || true
+}
+
+cmd_freespace() {
+  need_daemon
+  resolve_state_dir
+  if [ -n "$(container_state)" ] && [ "$CLEAR" != 1 ]; then
+    die "container $NAME exists — 'blue down' first (or 'blue uninstall' for the whole product; --clear-user-data tears down everything)"
+  fi
+  remove_container_if_present
+  remove_image_if_present
+  if [ "$CLEAR" = 1 ]; then
+    if [ -d "$DATA_DIR" ]; then
+      rm -rf "$DATA_DIR"
+      note "user data deleted: $DATA_DIR"
+    else
+      note "state dir $DATA_DIR already absent"
+    fi
+    say "freespace complete — container, image and user data are gone"
+  else
+    say "image removed — disk reclaimed"
+    if [ -d "$DATA_DIR" ]; then
+      indent "USER DATA KEPT at $DATA_DIR"
+      indent "remove it too with: blue freespace --clear-user-data"
+    fi
+  fi
+}
+
+cmd_uninstall() {
+  resolve_state_dir   # before any container removal — see the helper
+  if "${docker_cmd[@]}" info >/dev/null 2>&1; then
+    remove_container_if_present
+    remove_image_if_present
+  else
+    note "docker daemon unreachable — container/image left in place"
+  fi
+
+  if [ "$CLEAR" = 1 ]; then
+    if [ -d "$DATA_DIR" ]; then
+      rm -rf "$DATA_DIR"
+      note "user data deleted: $DATA_DIR"
+    else
+      note "state dir $DATA_DIR already absent"
+    fi
+  fi
+
+  if [ -f "$CONFIG" ]; then
+    rm -f "$CONFIG"
+    note "config removed: $CONFIG"
+    # The config dir itself goes only when nothing else lives there —
+    # ~/.config/blue-director is shared with other tools.
+    rmdir "$(dirname "$CONFIG")" 2>/dev/null || true
+  else
+    note "no config at $CONFIG"
+  fi
+
+  # The binary goes LAST — it may be this very script. Every `blue`
+  # file in $BLUE_BINDIR or on PATH carrying the spec marker is an
+  # installed copy; a run from a repo checkout (`bash docker/release/
+  # blue uninstall`) is not on PATH and its own file is left alone.
+  local d target seen=":"
+  local IFS=:
+  for d in $BLUE_BINDIR $PATH; do
+    [ -n "$d" ] || continue
+    target="$d/blue"
+    case "$seen" in *":$target:"*) continue ;; esac
+    seen="$seen$target:"
+    [ -f "$target" ] || continue
+    grep -q 'blue.release.spec' "$target" 2>/dev/null || continue
+    rm -f "$target"
+    note "removed installed 'blue': $target"
+  done
+
+  if [ "$CLEAR" = 1 ]; then
+    say "uninstall complete — product AND user data ($DATA_DIR) removed"
+  else
+    say "blue uninstalled"
+    indent "USER DATA KEPT at $DATA_DIR"
+    indent "'blue' is gone — delete it by hand: rm -rf '$DATA_DIR'"
+  fi
+}
+
 case "$CMD" in
   install) cmd_install ;;
   up)      cmd_up ;;
@@ -627,6 +795,9 @@ case "$CMD" in
   stop)    cmd_stop ;;
   restart) cmd_restart ;;
   status)  cmd_status ;;
+  space)   cmd_space ;;
+  freespace) cmd_freespace ;;
+  uninstall) cmd_uninstall ;;
   # ${arr[@]+...}: bash 3.2 under `set -u` errors on "${arr[@]}" when
   # the array is empty — the + guard expands to nothing instead.
   logs)    cmd_logs ${CMDARGS[@]+"${CMDARGS[@]}"} ;;
