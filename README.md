@@ -1,7 +1,59 @@
 # Blue Director
 
 A personal secretary that turns text or speech into plans for coding
-agents. The director server runs the conversation on a coding-agent
+agents.
+
+## Install
+
+Two lanes — both need Docker already installed and running.
+
+### Quick — `curl | bash`
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh | bash
+```
+
+Fetches and runs the `blue` installer/manager: it lands on PATH as
+`~/.local/bin/blue`, pulls the image, starts the container and waits
+for health — the first run pulls a multi-GB image, so it takes a few
+minutes. First-run setup stays opt-in: `blue setup` opens the
+credential checklist whenever you're at a terminal. Afterwards manage
+with `blue status`, `blue logs`, `blue update`, `blue restart`,
+`blue down`, `blue up`.
+
+### Safe — `docker run` only
+
+No host scripts — nothing is fetched or executed outside the
+container:
+
+```bash
+# assumes Docker is installed and running
+mkdir -p ~/blue-director-data
+docker run -d --init --name blue-director -p 8080:5177 -e BLUE_ENV=prod -v ~/blue-director-data:/data ghcr.io/joaduo/blue-director:latest
+docker exec -it blue-director blue-setup   # first-run setup
+```
+
+The trade-off: safe runs everything inside the container with nothing
+executed on the host, and you drive plain `docker` commands yourself;
+quick installs the `blue` manager for the lifecycle verbs (`update`,
+`status`, recreate on drift).
+
+### What `blue-setup` asks for
+
+An interactive checklist — everything is opt-in:
+
+- **admin login** — the web-client user/password, needed to log in at
+  `http://localhost:8080/`
+- **agent credential** — a Claude Code OAuth/API token or a Devin API
+  key so the secretary can run real coding sessions (it stays a demo
+  `echo` responder otherwise)
+- **Groq API key** — only for cloud speech-to-text on uploaded audio
+- optionally: GitHub push tokens, Tailscale publish, container sudo
+
+`blue status` verifies the container is up; `blue setup` re-runs the
+checklist any time. Details: `docs/operations/release-image.md`.
+
+The director server runs the conversation on a coding-agent
 backend (Devin or Claude ACP) — plan drafts, agent dispatch, plan
 queues, repo administration and multi-env stacks.
 
@@ -17,21 +69,6 @@ web client or Android app.
                   secagent + worker sidecars -> agent sessions
                   (dedicated OS users or Docker containers)
 ```
-
-## Docker install (no checkout needed)
-
-On any machine with Docker, the whole stack ships as one public image
-— `docker/release/blue.sh` fetches the `blue` installer/manager
-(`docker/release/blue`) and hands off:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh | bash
-# then open http://localhost:8080/
-```
-
-`blue` installs itself into `~/.local/bin` — later re-runs, upgrades
-and lifecycle are `blue`, `blue update`, `blue status`, `blue logs`…
-Details: `docs/operations/release-image.md`.
 
 ## Requirements
 
