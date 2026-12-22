@@ -27,7 +27,10 @@ A mode name is `<where>-<units>`:
 The **release image** (`docker/release/`, `ghcr.io/<owner>/blue-director`)
 is a *distribution*, not a fifth mode: it packages host-single (default)
 or host-multi (`BLUE_INNER_USERS=multi`) inside one pull-and-run
-container — see `docs/operations/release-image.md`.
+container — see `docs/operations/release-image.md`. Its end-user
+installer/manager is `docker/release/blue` (reached through
+`docker/release/blue.sh`'s `curl | bash`) — a different file from the
+`blue` shim despite sharing the installed name.
 
 **One front door, one launcher, four shapes.** `blue` (`scripts/blue`)
 is the user-facing shim: one flag surface over every boot mode — it
@@ -129,6 +132,7 @@ for humans and agents, not a replacement inside automation.
 | `host-multi` | `tests/test_users_isolation.py`, `test_users_safe_directory.py`, `test_users_node.py` (mocked sudo/dscl — provisioning, sudoers pinning, isolation audit); `blue-agent/tests/test_agent_users.py` (broker agent-user mode); **docker-single `--multi`** — `e2e-docker-single.sh up --multi && smoke-multi` runs the real `bsec user add` + sudoers + per-uid spawn path in the fat container and asserts the session uid; the `beta` stack is the live exercise. |
 | `docker-multi` | `tests/test_bdocker.py` (bdocker lifecycle, non-owner coexistence); `tests/test_docker_runtime.py`, `test_secagent_docker.py`, `test_gitserver.py`, `test_docker_network.py`, `test_isolated_compose_docker.py`, `test_repo_manager.py`; opt-in `BLUE_GUARD_DOCKER_TEST=1` real-container test; the `dev_e2e` env + `scripts/e2e/e2e-live.sh dev_e2e` (resettable dockerized env — `docs/operations/dev-as-secretary.md`). |
 | `docker-single` | `tests/test_bdocker.py::TestDockerSingle` (config schema + dispatch, RecordingRunner); `docker/docker-single/stack.sh` — `up` provisions a fat ubuntu:24.04 container + boots the env inside it (`smoke` gate: director `/health`, published web client, one echo turn, gitserver-lane ssh banner); `up --multi` + `smoke-multi` add the host-multi lane (real `bsec user add` accounts, per-uid echo spawn). Driven by `bdocker -e <env>` on `env_mode: docker-single` envs or by the `e2e-docker-single.sh` `leg` lane (`blue test fast --mode docker-single`). Requires a host-side docker daemon; no DinD inside. |
+| release image *(distribution)* | `docker/release/stack.sh build` + `up` + `smoke`; `scripts/e2e/release-e2e.sh fast|live` (`blue test fast --mode release`); `scripts/e2e/release-manager-e2e.sh` — `docker/release/blue` manager mechanics against a toy image (no real image build). |
 
 `tests/test_blue.py` covers the `blue` shim itself — flag parsing,
 per-mode delegation argv, the release lane file and the `bsec`

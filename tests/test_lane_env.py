@@ -1,8 +1,8 @@
 """Unit tests for the release lane-state plumbing —
 docker/lane-env.sh (preserve setup/operator-managed keys across
-re-provisioning) and docker/release/{install,blue}.sh — the minimal
-auditable script's three commands and the bootstrap's EXTRA_ENV
-passthrough.
+re-provisioning) and docker/release/{blue,blue.sh} — the
+installer/manager's run argv + env surface and the thin curl|bash
+entry's fetch-and-handoff.
 
 The provision scripts themselves run only inside the container as
 root; the shared writer they delegate to is exercised directly, and a
@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LANE_ENV = ROOT / "docker" / "lane-env.sh"
-INSTALL = ROOT / "docker" / "release" / "install.sh"
+BLUE = ROOT / "docker" / "release" / "blue"
 BLUE_SH = ROOT / "docker" / "release" / "blue.sh"
 STACK = ROOT / "docker" / "release" / "stack.sh"
 
@@ -141,8 +141,8 @@ class FakeDocker:
         docker.write_text("""#!/bin/bash
 echo "docker $*" >> "$DOCKER_LOG"
 case "$1" in
-  # `-it` execs (blue-setup) fail on demand — health execs stay 0
-  exec) case "$*" in *-it*) exit "${DOCKER_FAKE_EXEC_RC:-0}" ;; esac ;;
+  # blue-setup execs (-it or -i) fail on demand — health execs stay 0
+  exec) case "$*" in *-it*|*blue-setup*) exit "${DOCKER_FAKE_EXEC_RC:-0}" ;; esac ;;
 esac
 if [ -n "${DOCKER_FAKE_STATE:-}" ]; then
   S="$DOCKER_FAKE_STATE"
@@ -196,150 +196,287 @@ exit 0
                 if line.startswith(f"docker {prefix}")]
 
 
-class TestInstallSh(unittest.TestCase):
-    """install.sh — the auditable three commands: mkdir, `docker run`
-    with a single /data bind, `docker exec … blue-setup`."""
+class TestBlueManager(unittest.TestCase):
+    """docker/release/blue — the installer/manager: no command is the
+    full install (self-install + config pin + converge `docker run` +
+    health wait + blue-setup); flags and env pick the same knobs."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
+        # No spaces in the prefix — the fake docker logs a flattened
+        # argv, and the -v source must stay one token.
+        self.tmp = tempfile.TemporaryDirectory(prefix="blue-mgr-")
         self.addCleanup(self.tmp.cleanup)
         self.fake = FakeDocker(Path(self.tmp.name))
+        self.state = Path(self.tmp.name) / "docker-state"
+        self.conf = (self.fake.home / ".config" / "blue-director"
+                     / "blue.conf")
 
-    def run_install(self, **overrides):
-        return subprocess.run(["bash", str(INSTALL)],
-                              env=self.fake.env(**overrides),
-                              capture_output=True, text=True, timeout=30)
-
-    def test_three_commands(self):
-        """mkdir → docker run (one /data bind, pinned public image) →
-        docker exec blue-setup — nothing else."""
-        r = self.run_install()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        runs = self.fake.calls("run ")
-        self.assertEqual(len(runs), 1)
-        run = runs[0]
-        self.assertIn("run -d ", run)
-        self.assertIn("--name blue-director ", run)
-        self.assertIn("-p 8080:5177 ", run)
-        # Exactly one mount: the data dir → /data, nothing else.
-        self.assertEqual(run.count("-v "), 1)
-        self.assertIn(f"-v {self.fake.home}/blue-director-data:/data ", run)
-        self.assertTrue(run.rstrip().endswith(
-            "ghcr.io/joaduo/blue-director:latest"))
-        # …and straight into the interactive setup.
-        execs = self.fake.calls("exec ")
-        self.assertEqual(len(execs), 1)
-        self.assertIn("exec -it blue-director blue-setup", execs[0])
-        self.assertTrue(
-            (self.fake.home / "blue-director-data").is_dir())
-
-    def test_data_dir_override(self):
-        data = self.fake.home / "custom-state"
-        r = self.run_install(DATA_DIR=str(data), NAME="bd-test")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        run = self.fake.calls("run ")[0]
-        self.assertIn(f"-v {data}:/data ", run)
-        self.assertIn("--name bd-test ", run)
-        self.assertTrue(data.is_dir())
-
-    def test_script_stays_minimal(self):
-        """The whole point is auditability — pin the small size."""
-        lines = INSTALL.read_text().splitlines()
-        self.assertLessEqual(len(lines), 15)
-
-
-class TestBlueSh(unittest.TestCase):
-    """blue.sh — the guided bootstrap: docker check, one host
-    dir bound at /data, EXTRA_ENV tokens each become `docker run -e`."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
-        self.addCleanup(self.tmp.cleanup)
-        self.fake = FakeDocker(Path(self.tmp.name))
-
-    def run_install(self, extra=None, **overrides):
+    def run_blue(self, *args, state=False, **overrides):
         env = self.fake.env(**overrides)
-        if extra is not None:
-            env["EXTRA_ENV"] = extra
+        if state:
+            env["DOCKER_FAKE_STATE"] = str(self.state)
         return subprocess.run(
-            ["bash", str(BLUE_SH), "test-image:tag"],
-            env=env, capture_output=True, text=True, timeout=30)
+            ["bash", str(BLUE), *args], env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=60)
 
     def run_call(self):
         calls = self.fake.calls("run ")
         return calls[0] if calls else ""
 
-    def test_default_run_argv(self):
-        """Detached container, web publish, one host dir at /data,
-        image from the arg — then a health wait + blue-setup exec."""
-        r = self.run_install()
+    def test_install_full_flow(self):
+        """Bare `blue` = install: self-install on PATH, config pin,
+        one /data bind `docker run`, health wait, blue-setup exec."""
+        r = self.run_blue()
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.run_call()
         self.assertIn("run -d --init ", run)
         self.assertIn("--name blue-director ", run)
         self.assertIn("-p 8080:5177 ", run)
         self.assertIn("-e BLUE_ENV=prod ", run)
-        self.assertEqual(run.count("-v "), 1)
-        self.assertIn(f"-v {self.fake.home}/blue-director-data:/data ", run)
-        self.assertTrue(run.rstrip().endswith("test-image:tag"))
+        # Exactly one mount: the data dir → /data, nothing else —
+        # then the spec label, then the image ref last.
+        argv = run.split(" -l blue.release.spec=", 1)
+        self.assertEqual(argv[0].count("-v "), 1)
+        self.assertIn(
+            f"-v {self.fake.home}/blue-director-data:/data", argv[0])
+        self.assertTrue(run.rstrip().endswith(
+            "ghcr.io/joaduo/blue-director:latest"))
         self.assertTrue(
             (self.fake.home / "blue-director-data").is_dir())
+        blue_bin = self.fake.home / ".local" / "bin" / "blue"
+        self.assertEqual(blue_bin.read_text(), BLUE.read_text())
+        conf = self.conf.read_text()
+        self.assertIn(
+            f"BLUE_DIR={self.fake.home}/blue-director-data\n", conf)
+        self.assertIn("BLUE_IMAGE=ghcr.io/joaduo/blue-director:latest\n",
+                      conf)
         self.assertTrue(
             any("blue-setup" in c for c in self.fake.calls("exec ")))
 
-    def test_data_dir_override(self):
+    def test_image_flag(self):
+        r = self.run_blue("--image", "test-image:tag")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.run_call().rstrip().endswith(
+            "test-image:tag"))
+
+    def test_dir_flag(self):
+        """--dir DIR picks the one host dir at /data — and pins it in
+        the config so a flag-less run converges on the same dir."""
+        data = self.fake.home / "picked-dir"
+        r = self.run_blue("--dir", str(data))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.run_call()
+        self.assertIn(f"-v {data}:/data ", run)
+        self.assertTrue(data.is_dir())
+        self.assertIn(f"BLUE_DIR={data}\n", self.conf.read_text())
+
+    def test_data_dir_env(self):
         data = self.fake.home / "custom-state"
-        r = self.run_install(DATA_DIR=str(data), NAME="bd-test")
+        r = self.run_blue(BLUE_DIR=str(data), BLUE_NAME="bd-test")
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.run_call()
         self.assertIn(f"-v {data}:/data ", run)
         self.assertIn("--name bd-test ", run)
         self.assertTrue(data.is_dir())
 
+    def test_env_flag(self):
+        r = self.run_blue("--env", "beta")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("-e BLUE_ENV=beta ", self.run_call())
+
+    def test_git_publish_flag(self):
+        r = self.run_blue("--git-publish", "2222:8011")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("-p 2222:8011 ", self.run_call())
+
     def test_extra_env_forwarded(self):
-        r = self.run_install(
-            "BLUE_WEB_CLIENT_ALLOW_HOST=box.ts.net SECOND=1")
+        r = self.run_blue(
+            EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=box.ts.net SECOND=1")
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.run_call()
         self.assertIn("-e BLUE_WEB_CLIENT_ALLOW_HOST=box.ts.net", run)
         self.assertIn("-e SECOND=1", run)
 
     def test_bare_key_passthrough(self):
-        r = self.run_install("BLUE_WEB_CLIENT_ALLOW_HOST")
+        r = self.run_blue(EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("-e BLUE_WEB_CLIENT_ALLOW_HOST ", self.run_call())
 
-    def test_no_extra_env(self):
-        r = self.run_install()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        run = self.run_call()
-        self.assertIn("-e BLUE_ENV=prod", run)
-        self.assertNotIn("ALLOW_HOST", run)
+    def test_docker_missing_guidance(self):
+        """No docker on PATH → OS guidance, nothing installed."""
+        env = {**os.environ, "HOME": str(self.fake.home),
+               "PATH": "/usr/bin:/bin"}
+        r = subprocess.run(["bash", str(BLUE)], env=env,
+                           stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("docker CLI not found", r.stderr)
+        self.assertFalse(
+            (self.fake.home / ".local" / "bin" / "blue").exists())
 
-    def test_dir_flag(self):
-        """--dir DIR picks the same one host dir at /data."""
-        data = self.fake.home / "picked-dir"
-        r = subprocess.run(
-            ["bash", str(BLUE_SH), "--dir", str(data)],
-            env=self.fake.env(), capture_output=True, text=True,
-            timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        run = self.run_call()
-        self.assertEqual(run.count("-v "), 1)
-        self.assertIn(f"-v {data}:/data ", run)
-        self.assertTrue(data.is_dir())
+    def test_daemon_unreachable_guidance(self):
+        """docker present but the daemon is down → start-it guidance."""
+        stub = self.fake.home / "stub"
+        stub.mkdir()
+        (stub / "docker").write_text("#!/bin/sh\nexit 1\n")
+        (stub / "docker").chmod(0o755)
+        env = {**os.environ, "HOME": str(self.fake.home),
+               "PATH": f"{stub}:/usr/bin:/bin"}
+        r = subprocess.run(["bash", str(BLUE)], env=env,
+                           stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("daemon unreachable", r.stderr)
 
-    def test_dir_positional(self):
-        """Second positional is the data dir (first stays the image)."""
-        data = self.fake.home / "pos-dir"
-        r = subprocess.run(
-            ["bash", str(BLUE_SH), "test-image:tag", str(data)],
-            env=self.fake.env(), capture_output=True, text=True,
-            timeout=30)
+    def test_up_converge(self):
+        """up is idempotent: same spec → no-op; drift → rm + recreate;
+        stopped same-spec → docker start."""
+        r = self.run_blue("up", state=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        run = self.run_call()
-        self.assertIn(f"-v {data}:/data ", run)
-        self.assertTrue(run.rstrip().endswith("test-image:tag"))
+        self.assertEqual(len(self.fake.calls("run ")), 1)
+        r = self.run_blue("up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already up", r.stdout)
+        self.assertEqual(len(self.fake.calls("run ")), 1)
+        # Spec drift on a running container → rm + recreate.
+        r = self.run_blue("--publish", "9090:5177", "up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("spec changed", r.stdout)
+        self.assertTrue(self.fake.calls("rm "))
+        self.assertEqual(len(self.fake.calls("run ")), 2)
+        # stop → up reuses (docker start), no third run.
+        r = self.run_blue("stop", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_blue("--publish", "9090:5177", "up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("reusing stopped container", r.stdout)
+        self.assertEqual(len(self.fake.calls("run ")), 2)
+        self.assertTrue(self.fake.calls("start "))
+
+    def test_update_registry_pulls(self):
+        """Registry ref → update pulls, then converges (the fake's
+        image inspect answers empty, so no recreate)."""
+        ref = "ghcr.io/acme/blue:latest"
+        r = self.run_blue("--image", ref, "up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_blue("--image", ref, "update", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fake.calls("pull "),
+                         [f"docker pull {ref}"])
+
+    def test_update_local_ref_points_at_stack_sh(self):
+        """A local ref can't be pulled — `blue` never builds; update
+        dies pointing at stack.sh."""
+        r = self.run_blue("--image", "blue-release-test:latest", "up",
+                          state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_blue("--image", "blue-release-test:latest",
+                          "update", state=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("stack.sh", r.stderr)
+
+    def test_missing_local_ref_points_at_stack_sh(self):
+        """ensure_image can't pull a local ref either — same
+        boundary: a build is a checkout job."""
+        env = self.fake.env()
+        # The fake's `image inspect` exits 0 — force the missing-image
+        # path with a docker whose inspect fails.
+        (self.fake.bin / "docker").write_text("""#!/bin/bash
+echo "docker $*" >> "$DOCKER_LOG"
+case "$1" in image|inspect) exit 1 ;; esac
+exit 0
+""")
+        (self.fake.bin / "docker").chmod(0o755)
+        r = subprocess.run(["bash", str(BLUE), "--image",
+                            "blue-release-test:latest", "up"], env=env,
+                           stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("stack.sh", r.stderr)
+
+    def test_config_driven_up(self):
+        """The install-pinned config drives a later flag-less `blue`:
+        `down` then a bare `up` remounts the SAME state dir."""
+        data = self.fake.home / "pinned-dir"
+        r = self.run_blue("--dir", str(data), state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_blue("down", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_blue("up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        runs = self.fake.calls("run ")
+        self.assertEqual(len(runs), 2)
+        self.assertIn(f"-v {data}:/data ", runs[1])
+
+
+class TestBlueShEntry(unittest.TestCase):
+    """docker/release/blue.sh — the thin curl|bash entry: fetch `blue`
+    from BLUE_URL, verify the marker, hand the args off."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="blue-sh-")
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.bin = self.home / "bin"
+        self.bin.mkdir()
+        (self.bin / "curl").write_text("""#!/bin/bash
+out="" prev=""
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out="$a"
+  prev="$a"
+done
+if [ -n "$out" ]; then
+  cp "$CURL_FIXTURE" "$out" 2>/dev/null || true
+fi
+exit "${CURL_RC:-0}"
+""")
+        (self.bin / "curl").chmod(0o755)
+        self.fixture = self.home / "blue-served"
+        self.fixture.write_text("""#!/usr/bin/env bash
+echo "HANDOFF:args:$*"
+echo "HANDOFF:base:$BLUE_BASE_URL"
+# blue.release.spec
+""")
+
+    def run_entry(self, *args, fixture=None, rc="0"):
+        env = {**os.environ, "HOME": str(self.home),
+               "PATH": f"{self.bin}:/usr/bin:/bin",
+               "CURL_FIXTURE": str(fixture or self.fixture),
+               "CURL_RC": rc}
+        return subprocess.run(["bash", str(BLUE_SH), *args], env=env,
+                              capture_output=True, text=True,
+                              timeout=30)
+
+    def test_fetch_verify_handoff(self):
+        """The entry downloads `blue`, runs it, passes every flag —
+        and exports BLUE_BASE_URL for the child's own re-downloads."""
+        r = self.run_entry("--dir", "/x", "--env", "beta")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("HANDOFF:args:--dir /x --env beta", r.stdout)
+        self.assertIn("HANDOFF:base:https://raw.githubusercontent.com/"
+                      "joaduo/blue-director/main/docker/release",
+                      r.stdout)
+
+    def test_marker_reject(self):
+        """A 200 that isn't the program (an error page) fails the
+        marker grep — nothing runs."""
+        bogus = self.home / "bogus"
+        bogus.write_text("<html>not found</html>\n")
+        r = self.run_entry(fixture=bogus)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("doesn't look like", r.stderr)
+        self.assertNotIn("HANDOFF", r.stdout)
+
+    def test_fetch_failure(self):
+        r = self.run_entry(rc="22")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("couldn't fetch", r.stderr)
+
+    def test_stays_minimal(self):
+        """The whole point is auditability — pin the small size."""
+        lines = BLUE_SH.read_text().splitlines()
+        self.assertLessEqual(len(lines), 35)
 
 
 class TestStackShDir(unittest.TestCase):
@@ -513,12 +650,12 @@ class TestStackShUp(unittest.TestCase):
         self.assertEqual(len(self.fake.calls("run ")), 1)
 
 
-class TestBlueShSelfInstall(unittest.TestCase):
-    """self_install_blue — a file run copies itself into ~/.local/bin
-    as `blue`; a piped (curl|bash) run has no file to copy so it
-    re-downloads BLUE_RAW_URL (file:// in tests — never the network)
+class TestBlueSelfInstall(unittest.TestCase):
+    """self_install — a file run of `blue` copies itself into
+    ~/.local/bin; a piped (curl|bash) run has no file to copy so it
+    re-downloads BLUE_URL (file:// in tests — never the network)
     instead. Either way an existing different `blue` is backed up and
-    the install can never fail the script."""
+    the self-install can never fail the install."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="install test ")
@@ -527,21 +664,21 @@ class TestBlueShSelfInstall(unittest.TestCase):
         self.blue = self.fake.home / ".local" / "bin" / "blue"
 
     def run_file(self, **overrides):
-        """`bash blue.sh` — file mode, non-interactive stdin
-        (the install happens unconditionally either way)."""
+        """`bash docker/release/blue` — file mode, non-interactive
+        stdin (the self-install happens unconditionally either way)."""
         return subprocess.run(
-            ["bash", str(BLUE_SH)], stdin=subprocess.DEVNULL,
+            ["bash", str(BLUE)], stdin=subprocess.DEVNULL,
             env=self.fake.env(**overrides),
             capture_output=True, text=True, timeout=30)
 
     def run_piped(self, **overrides):
-        """The curl|bash shape: script text piped to a bare `bash`
-        ($0 has no path; stdin is never a TTY). BLUE_RAW_URL points at
-        the local file — the piped path fetches it over file://."""
+        """The curl|bash shape: the manager's text piped to a bare
+        `bash` ($0 has no path; stdin is never a TTY). BLUE_URL points
+        at the local file — the piped path fetches it over file://."""
         env = self.fake.env(**overrides)
-        env.setdefault("BLUE_RAW_URL", f"file://{BLUE_SH}")
+        env.setdefault("BLUE_URL", f"file://{BLUE}")
         return subprocess.run(
-            ["bash"], input=BLUE_SH.read_text(), env=env,
+            ["bash"], input=BLUE.read_text(), env=env,
             capture_output=True, text=True, timeout=30)
 
     def test_file_run_installs_blue(self):
@@ -551,7 +688,7 @@ class TestBlueShSelfInstall(unittest.TestCase):
         self.assertTrue(self.blue.is_file())
         self.assertTrue(os.access(self.blue, os.X_OK))
         self.assertEqual(self.blue.read_text(),
-                         BLUE_SH.read_text())
+                         BLUE.read_text())
         self.assertIn("installed: 'blue'", r.stdout)
         self.assertIn("not on PATH", r.stdout)
         bindir = self.fake.home / ".local" / "bin"
@@ -575,7 +712,7 @@ class TestBlueShSelfInstall(unittest.TestCase):
         r = self.run_file()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.blue.read_text(),
-                         BLUE_SH.read_text())
+                         BLUE.read_text())
         bak = self.blue.parent / "blue.bak"
         self.assertTrue(bak.is_file())
         self.assertIn("other-blue", bak.read_text())
@@ -583,47 +720,37 @@ class TestBlueShSelfInstall(unittest.TestCase):
 
     def test_identical_reinstall_no_backup(self):
         self.blue.parent.mkdir(parents=True)
-        self.blue.write_text(BLUE_SH.read_text())
+        self.blue.write_text(BLUE.read_text())
         r = self.run_file()
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already installed", r.stdout)
         self.assertFalse((self.blue.parent / "blue.bak").exists())
 
-    def test_other_blue_on_path_only_noted(self):
-        """A `blue` living elsewhere on PATH is reported, not touched."""
-        other = self.fake.bin / "blue"
-        other.write_text("#!/bin/sh\necho other\n")
-        r = self.run_file()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(self.blue.is_file())
-        self.assertIn("another 'blue' exists at", r.stdout)
-        self.assertIn("other", other.read_text())
-
     def test_piped_downloads_and_installs(self):
-        """A piped run can't copy itself — it downloads BLUE_RAW_URL
+        """A piped run can't copy itself — it downloads BLUE_URL
         and lands `blue` exactly like a file run does."""
         r = self.run_piped()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(self.blue.is_file())
         self.assertTrue(os.access(self.blue, os.X_OK))
-        self.assertEqual(self.blue.read_text(), BLUE_SH.read_text())
+        self.assertEqual(self.blue.read_text(), BLUE.read_text())
         self.assertIn("installed: 'blue'", r.stdout)
 
     def test_piped_download_failure_prints_recipe(self):
         """A failed download falls back to the recipe — never fails
         the install, never leaves a half file."""
-        r = self.run_piped(BLUE_RAW_URL="file:///nonexistent/blue.sh")
+        r = self.run_piped(BLUE_URL="file:///nonexistent/blue")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("couldn't fetch", r.stdout)
         self.assertIn("curl -fsSL", r.stdout)
-        self.assertIn("blue.sh", r.stdout)
         self.assertFalse(self.blue.exists())
 
     def test_piped_download_bad_content_prints_recipe(self):
-        """A 200 that isn't the script (an error page) fails the
+        """A 200 that isn't the program (an error page) fails the
         marker grep — recipe, no install."""
-        bogus = self.fake.home / "bogus.sh"
+        bogus = self.fake.home / "bogus"
         bogus.write_text("<html>not found</html>\n")
-        r = self.run_piped(BLUE_RAW_URL=f"file://{bogus}")
+        r = self.run_piped(BLUE_URL=f"file://{bogus}")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("couldn't fetch", r.stdout)
         self.assertFalse(self.blue.exists())
@@ -635,7 +762,7 @@ class TestBlueShSelfInstall(unittest.TestCase):
         self.blue.write_text("#!/bin/sh\necho other-blue\n")
         r = self.run_piped()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.blue.read_text(), BLUE_SH.read_text())
+        self.assertEqual(self.blue.read_text(), BLUE.read_text())
         bak = self.blue.parent / "blue.bak"
         self.assertIn("other-blue", bak.read_text())
 
@@ -651,11 +778,11 @@ class TestBlueShSelfInstall(unittest.TestCase):
         self.assertNotIn("setup needs a terminal", r.stdout)
 
     def test_setup_hint_when_exec_fails(self):
-        """docker exec -it genuinely failing (no tty anywhere) → the
-        manual instruction prints."""
+        """The blue-setup exec genuinely failing → the manual
+        instruction prints (the install still succeeds)."""
         env = self.fake.env(DOCKER_FAKE_EXEC_RC="1",
-                            BLUE_RAW_URL=f"file://{BLUE_SH}")
-        r = subprocess.run(["bash"], input=BLUE_SH.read_text(),
+                            BLUE_URL=f"file://{BLUE}")
+        r = subprocess.run(["bash"], input=BLUE.read_text(),
                            env=env, capture_output=True, text=True,
                            timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)

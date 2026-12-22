@@ -158,7 +158,7 @@ INSTALL_OUT="$(curl -fsSL "$BASE/blue.sh" \
   | env -i PATH=$SYSBIN HOME=$FAKE TMPDIR=${TMPDIR:-/tmp} \
         BLUE_BASE_URL=$BASE BLUE_IMAGE=$IMAGE \
         BLUE_NAME=$NAME BLUE_PUBLISH=127.0.0.1:$APP_PORT:5177 \
-        BLUE_DIR=$STATE_A bash 2>&1 </dev/null)"
+        BLUE_DIR=$STATE_A bash 2>&1)"
 rc=$?
 echo "$INSTALL_OUT"
 [ "$rc" = 0 ]

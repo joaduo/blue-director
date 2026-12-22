@@ -72,7 +72,7 @@ mkdir -p "$CONF" "$PKCONF" \
 
 # /data ownership — a fresh named volume inherits the image layout;
 # a volume that outlived a pre-nonroot image (or a host bind owned by
-# a foreign uid, e.g. install.sh's single data dir) arrives
+# a foreign uid, e.g. a `blue --dir` single data dir) arrives
 # root/foreign-owned and the service account can't reclaim it — root
 # does it here, on every boot. /data itself is re-owned too so the
 # service account can traverse a foreign-uid bind. Mounts a chown

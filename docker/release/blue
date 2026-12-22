@@ -118,7 +118,7 @@ while [ $# -gt 0 ]; do
     --git-publish=*) GIT_PUBLISH="${1#--git-publish=}" ;;
     --context)      CONTEXT="${2:?}"; shift ;;
     --context=*)    CONTEXT="${1#--context=}" ;;
-    -h|--help)      [ ! -f "${BASH_SOURCE[0]}" ] \
+    -h|--help)      [ ! -f "${BASH_SOURCE[0]:-}" ] \
                       || sed -n '2,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
                     exit 0 ;;
     --)             shift; CMDARGS+=("$@"); break ;;
@@ -314,7 +314,7 @@ self_install() {
     say "  curl -fsSL $BLUE_URL -o $BLUE_BINDIR/blue && chmod +x $BLUE_BINDIR/blue"
     return 0
   fi
-  local target="$dir/blue" src="" self="${BASH_SOURCE[0]}"
+  local target="$dir/blue" src="" self="${BASH_SOURCE[0]:-}"
 
   if [ -f "$self" ] && grep -q 'blue.release.spec' "$self" 2>/dev/null; then
     src="$(cd "$(dirname "$self")" && pwd)/$(basename "$self")"

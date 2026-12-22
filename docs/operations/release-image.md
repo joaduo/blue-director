@@ -12,68 +12,93 @@
 
 ## Quickstart
 
-The whole install is three commands — `docker/release/install.sh` is
-`mkdir -p` + `docker run` + `docker exec … blue-setup` with the image
-ref already filled in. The repo and the GHCR image are public, so no
-auth is needed anywhere. Download it, read it (it fits on a screen),
-run it:
+On any machine with Docker, the whole install is one piped command —
+`docker/release/blue.sh` fetches the `blue` program
+(`docker/release/blue` in the repo — installer **and** runtime manager
+in one file), marker-verifies it and hands off. The repo and the GHCR
+image are public, so no auth is needed anywhere:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install.sh -o install.sh
-bash install.sh    # boots the container, then opens the setup checklist
+curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh | bash
 # open http://localhost:8080/ and log in with the admin user you created
 ```
 
-Fully manual — exactly what the script does:
+`blue.sh` stays auditable in one screen: fetch `blue`, verify the
+`blue.release.spec` marker, run it. `blue` then runs its `install`
+command — docker preflight (with OS-specific missing-docker guidance)
+→ self-install to `~/.local/bin/blue` → pin the run spec to
+`~/.config/blue-director/blue.conf` → obtain the image (registry pull,
+or `BLUE_IMAGE_URL` tarball) → `docker run` → wait for `/health` → the
+interactive `blue-setup` checklist. Re-running converges — it never
+duplicates a container.
+
+From then on the same file is the manager:
+
+```sh
+blue status     blue logs       blue setup
+blue update     blue restart    blue down   blue up
+blue doctor     blue version
+```
+
+`up` converges to the requested spec — absent: create+boot; stopped
+with the same spec: `docker start`; ANY drift (image/dir/publish/env)
+recorded in the container's `blue.release.spec` label: rm + recreate
+on the same image; running with the same spec: no-op. `update` is the
+only verb that touches the image: registry refs pull, `BLUE_IMAGE_URL`
+streams a tarball into `docker load`, and the container is recreated
+only if the image id moved — state survives on the `/data` mount.
+
+The setup checklist at the end of install is interactive — under
+`curl | bash` stdin is the pipe, so when a real terminal still exists
+`blue` attaches `docker exec -it` to `/dev/tty` and the checklist works
+normally; with no terminal at all it runs unattended.
+
+Fully manual — exactly what `blue up` ends up doing:
 
 ```sh
 mkdir -p ~/blue-director-data
 docker run -d --init --name blue-director -p 8080:5177 \
-  -v ~/blue-director-data:/data \
+  -e BLUE_ENV=prod -v ~/blue-director-data:/data \
   ghcr.io/joaduo/blue-director:latest
 docker exec -it blue-director blue-setup   # first-run setup (see below)
 ```
 
-Or the guided bootstrap — `docker/release/blue.sh` checks docker is
-installed and running, waits for the stack to come up and then opens
-the setup checklist. It's the script the `curl | bash` one-liner
-runs (overrides go on `bash`: `curl … | EXTRA_ENV="…" bash`):
+Picking the state dir is one knob everywhere — `--dir DIR` (or
+`BLUE_DIR=`/`DATA_DIR=`) on `blue`/`blue.sh`, `--dir DIR` on
+`stack.sh` (below). Default: `~/blue-director-data`. A fresh dir is a
+clean install; an existing dir is a full state reuse; remounting a
+different dir recreates the container and leaves the image untouched.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh | bash
-```
+Flags beat env, env beats the `blue.conf` config file:
+`--image`/`BLUE_IMAGE|IMAGE` (default
+`ghcr.io/joaduo/blue-director:latest`), `--name`/`BLUE_NAME|NAME`
+(default `blue-director`), `--publish`/`BLUE_PUBLISH|PUBLISH` (default
+`8080:5177`), `--env`/`BLUE_ENV` (inner env, default `prod`),
+`--git-publish`/`BLUE_GIT_PUBLISH|GIT_PUBLISH` (a full `docker -p`
+spec for the store sshd, e.g. `2222:8011` — off by default), and
+`BLUE_EXTRA_ENV|EXTRA_ENV` — a space-separated list of extra
+`docker run -e` entries (`KEY=VAL`, or a bare `KEY` to forward the
+caller's own value) for vars the run line doesn't expose, e.g.
+`EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net"`.
+`BLUE_NO_SETUP=1` skips the in-container first-run setup;
+`BLUE_CONFIG` points the defaults file elsewhere; `BLUE_BASE_URL` /
+`BLUE_URL` / `BLUE_IMAGE_URL` override where the program and the image
+come from.
 
-The setup checklist at the end is interactive — under `curl | bash`
-stdin is the pipe, so when a real terminal still exists the script
-attaches `docker exec -it` to `/dev/tty` and the checklist works
-normally; only when no terminal exists at all does it fall back to
-printing the manual `docker exec -it blue-director blue-setup` line.
+**Boundary vs `stack.sh`** — `blue` is the end-user product:
+pull-and-run, it *never builds* (a source build needs the checkout; a
+local ref it can't find dies with a pointer to
+`docker/release/stack.sh --image <ref> build`, which is also how a
+local ref gets refreshed for `update`). `stack.sh` is the repo-side
+developer orchestrator (build/dev-mode/smoke). For a registry ref,
+`blue update` and `stack.sh update` are the same lane: pull + recreate.
 
-When it finishes the bootstrap installs itself as `blue` into
-`~/.local/bin` (or the first writable PATH dir) — later
-re-runs/upgrades are just `blue` (or `blue --dir <path>`). A file run
-(`bash blue.sh`) copies the script itself; a piped `curl | bash` run
-can't reach its own file, so it re-downloads `BLUE_RAW_URL` —
-marker-verified, and if the fetch fails it prints the one-liner
-instead (the install never fails over it). An existing different
-`blue` at the target is backed up to `blue.bak` first; one living
-elsewhere on PATH is only noted. If the target dir isn't on PATH it
-warns and prints the `export PATH` line.
-
-Picking the state dir is one knob everywhere — `--dir DIR` on
-`blue.sh` (or the second positional: `bash blue.sh
-IMAGE DIR`), `DATA_DIR=…` on both installers, `--dir DIR` on
-`stack.sh` (below). Default: `~/blue-director-data`.
-
-Env overrides (`VAR=… bash <script>`): `install.sh` takes `DATA_DIR`
-(default `~/blue-director-data`), `NAME`, `PUBLISH` (default
-`8080:5177`). `blue.sh` takes the same plus `IMAGE` (or the
-first argument), `GIT_PUBLISH` (e.g. `2222:8011`), `BLUE_ENV`,
-`EXTRA_ENV` — a space-separated list of extra `docker run -e` entries
-(`KEY=VAL`, or a bare `KEY` to forward the caller's own value) for
-vars the run line doesn't expose, e.g.
-`EXTRA_ENV="BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net"` —
-and `BLUE_RAW_URL` (where the self-install download comes from).
+**Two `blue`s** — `docker/release/blue` (this manager) and
+`scripts/blue` (the dev front-door shim that `scripts/install` also
+links as `~/.local/bin/blue`) share the installed name. On an
+end-user machine there is no checkout and no collision; on a dev
+machine the manager's self-install backs a different `blue` up to
+`blue.bak` rather than clobber it silently.
 
 All durable user state lives under that one **host directory** —
 deleting the image or the container loses nothing (see *Ports and
@@ -259,7 +284,7 @@ is `/data/config/port-keeper/registry.yaml`.
   (optional — lets outside hosts clone/push the canonical store),
   `8766` director (optional — raw API). **Never publish :3000** (the
   vault daemon).
-- **The data dir — all durable user state.** `install.sh` mounts one
+- **The data dir — all durable user state.** `blue --dir` mounts one
   host dir (`DATA_DIR`, default `~/blue-director-data`) at `/data`;
   provisioning creates the layout inside it on first boot, so the host
   only ever does `mkdir -p`. `docker rmi` + re-run loses nothing;
@@ -332,13 +357,15 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 
 ## Upgrade and backup
 
-- **Upgrade**: `docker pull` the new tag, `docker rm -f blue-director`,
-  re-run `install.sh` (or `blue` — the bootstrap installs itself
-  under that name — or the same `docker run`) — the data dir
-  carries config, vault, conversations and the git store forward. The
+- **Upgrade**: `blue update` — pulls the new tag (or `docker load`s
+  `BLUE_IMAGE_URL`), then recreates the container only if the image id
+  moved; the data dir carries config, vault, conversations and the git
+  store forward. Fully manual: `docker pull` the new tag,
+  `docker rm -f blue-director`, then the same `docker run`. The
   repo side does the same in one step: `stack.sh update` (or
-  `blue update --mode release`) pulls a registry ref / rebuilds a
-  local one and recreates the container. The
+  `blue update --mode release` — that `blue` is the dev shim, see
+  *Two `blue`s*) pulls a registry ref / rebuilds a local one and
+  recreates the container. The
   entrypoint re-provisions idempotently without touching seeded state
   (it also *repairs* an env home / `secretary-home.git` left empty by
   pre-fix images — a follow-up seed commit, never a force-push).
@@ -361,7 +388,7 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
   docker run --rm -v blue-director-data:/v \
     -v "$d":/m ubuntu sh -c 'cp -a /v/logs /m/ 2>/dev/null; \
       cp -a /v/git-local /m/ 2>/dev/null; true'
-  bash install.sh   # next boot's provisioning re-owns the tree
+  blue --dir "$d" up   # next boot's provisioning re-owns the tree
   ```
 
 ## Building and publishing
@@ -459,6 +486,15 @@ scripts/e2e/release-e2e.sh live   # real credentials — slow, manual only
   path below) instead of `up`, so the fast lane exercises the same
   live-source loop agents use daily. `up` stays the default so the
   harness still validates the real image.
+
+A second, cheaper lane covers the end-user manager itself:
+`scripts/e2e/release-manager-e2e.sh` `curl | bash`es `blue.sh`→`blue`
+from a localhost HTTP server into a throwaway HOME and drives the full
+lifecycle — install, self-install on PATH, spec convergence,
+`--dir`/`--env` recreates, the `BLUE_IMAGE_URL` tarball `update` — on
+the toy image under `scripts/e2e/release-manager/` (`blue-setup` there
+is a mock). It proves the manager mechanics in seconds; the real image
+is this section's `release-e2e.sh` lane's job.
 
 ## Dev mode (`stack.sh dev`)
 

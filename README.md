@@ -21,18 +21,16 @@ web client or Android app.
 ## Docker install (no checkout needed)
 
 On any machine with Docker, the whole stack ships as one public image
-— `docker/release/install.sh` is three commands
-(`mkdir` + `docker run` + `docker exec … blue-setup`), so read it,
-then run it:
+— `docker/release/blue.sh` fetches the `blue` installer/manager
+(`docker/release/blue`) and hands off:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/install.sh -o install.sh
-bash install.sh    # then open http://localhost:8080/
+curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh | bash
+# then open http://localhost:8080/
 ```
 
-A guided variant (`blue.sh` — docker check, waits for boot)
-is what `curl | bash` points at; either way it installs
-itself as `blue` into `~/.local/bin` for later re-runs/upgrades.
+`blue` installs itself into `~/.local/bin` — later re-runs, upgrades
+and lifecycle are `blue`, `blue update`, `blue status`, `blue logs`…
 Details: `docs/operations/release-image.md`.
 
 ## Requirements
