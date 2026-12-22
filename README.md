@@ -5,10 +5,28 @@ agents.
 
 ## Install
 
+### Manual Install — just docker container
+
+Safe zero-trust install.
+
+```bash
+# Where all the blue director information will be stored (mounted on the docker container)
+mkdir -p ~/blue-director-data
+
+# Download and run the docker (Docker should be installed and running)
+docker run -d --init --name blue-director -p 8080:5177 -e BLUE_ENV=prod -v ~/blue-director-data:/data ghcr.io/joaduo/blue-director:latest
+
+# Finish setup
+docker exec -it blue-director blue-setup   # first-run setup
+```
+
+Runs everything inside the container with nothing
+executed on the host, and you drive plain `docker` commands yourself.
+
 ### Quick Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release/blue.sh | bash
+curl -fsSL https://bluedirector.dev/install.sh | bash
 ```
 
 Fetches and runs the `blue` installer/manager: it lands on PATH as
@@ -17,21 +35,6 @@ You need Docker already installed and running.
 
 `blue status` verifies the container is up; `blue setup` re-runs the
 checklist any time. Details: `docs/operations/release-image.md`.
-
-### Manual Install — `docker run` only
-
-No host scripts
-
-```bash
-# assumes Docker is installed and running
-mkdir -p ~/blue-director-data
-docker run -d --init --name blue-director -p 8080:5177 -e BLUE_ENV=prod -v ~/blue-director-data:/data ghcr.io/joaduo/blue-director:latest
-docker exec -it blue-director blue-setup   # first-run setup
-```
-
-Runs everything inside the container with nothing
-executed on the host, and you drive plain `docker` commands yourself
-You need Docker already installed and running.
 
 ### What `blue-setup` asks for
 
@@ -93,3 +96,10 @@ web client or Android app.
 Detailed install/operations (dev-as-secretary, ephemeral envs, Linux
 setup, Docker-first `bdocker`) live in `docs/operations/`; per-subsystem
 capabilities live in `docs/project-features/`.
+
+
+## Contribution and status
+
+Contributions and ideas are welcomed.
+
+Feel free to open an issue.
