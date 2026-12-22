@@ -51,7 +51,11 @@ only if the image id moved — state survives on the `/data` mount.
 The setup checklist at the end of install is interactive — under
 `curl | bash` stdin is the pipe, so when a real terminal still exists
 `blue` attaches `docker exec -it` to `/dev/tty` and the checklist works
-normally; with no terminal at all it runs unattended.
+normally. With no terminal at all the install is fully
+non-interactive-safe: it never auto-execs the setup (an exhausted
+stdin inside `blue-setup` aborts with guidance rather than running
+steps unprompted) and prints a pointer instead — first-run setup is
+opt-in afterwards via `blue setup`.
 
 Fully manual — exactly what `blue up` ends up doing:
 
@@ -68,6 +72,9 @@ Picking the state dir is one knob everywhere — `--dir DIR` (or
 `stack.sh` (below). Default: `~/blue-director-data`. A fresh dir is a
 clean install; an existing dir is a full state reuse; remounting a
 different dir recreates the container and leaves the image untouched.
+`down` reports the preserved state from the container's actual `/data`
+mount, so the message always names the dir that is really kept even
+when the pinned default has since moved.
 
 Flags beat env, env beats the `blue.conf` config file:
 `--image`/`BLUE_IMAGE|IMAGE` (default
@@ -214,8 +221,11 @@ On a TTY it opens a **checklist**: pick the steps to run by number or
 name (`1,2,3`, `all`, `none`; blank keeps just the admin login). Agent
 auth is opt-in one CLI at a time, Tailscale is opt-in — nothing runs
 that you didn't select. `--dry-run` prints actions without writing,
-`--only admin,devin,...` runs a subset non-interactively (a closed
-stdin also runs every step, preserving the legacy pipe behaviour).
+`--only admin,devin,...` runs a subset non-interactively. A non-tty
+stdin carrying no selection (an exhausted pipe, `</dev/null`) aborts
+with a run-it-from-a-terminal message instead of auto-running every
+step — interactive steps never execute unprompted; `--dry-run` still
+walks them all, printing only.
 Every token lands in the **same** Port Keeper vault the `/secrets`
 endpoints and the Credentials UI use — one secrets path:
 
@@ -490,11 +500,14 @@ scripts/e2e/release-e2e.sh live   # real credentials — slow, manual only
 A second, cheaper lane covers the end-user manager itself:
 `scripts/e2e/release-manager-e2e.sh` `curl | bash`es `blue.sh`→`blue`
 from a localhost HTTP server into a throwaway HOME and drives the full
-lifecycle — install, self-install on PATH, spec convergence,
-`--dir`/`--env` recreates, the `BLUE_IMAGE_URL` tarball `update` — on
-the toy image under `scripts/e2e/release-manager/` (`blue-setup` there
-is a mock). It proves the manager mechanics in seconds; the real image
-is this section's `release-e2e.sh` lane's job.
+lifecycle — install (run under `setsid`, so the terminal-less
+auto-setup skip and the `blue setup` pointer are asserted), self-install
+on PATH, spec convergence, `--dir`/`--env` recreates, the
+`BLUE_IMAGE_URL` tarball `update`, and `down` reporting the live `/data`
+mount — on the toy image under `scripts/e2e/release-manager/`
+(`blue-setup` there is a mock that mirrors the real non-tty abort).
+It proves the manager mechanics in seconds; the real image is this
+section's `release-e2e.sh` lane's job.
 
 ## Dev mode (`stack.sh dev`)
 

@@ -18,8 +18,9 @@
 #
 # With a TTY and no --only, blue-setup opens a checklist — pick the
 # steps to run (agent auth is opt-in, one CLI at a time; Tailscale is
-# opt-in). A closed stdin keeps the legacy run-everything behaviour so
-# pipes, smoke tests and --dry-run stay safe.
+# opt-in). With no TTY a selection must arrive on stdin or via --only:
+# an exhausted pipe aborts with guidance — interactive steps never run
+# unprompted. --dry-run still walks every step (prints only).
 #
 # Vault slots (file-mode keeper — writes go straight to registry.yaml;
 # the :3000 daemon hot-reloads it):
@@ -101,7 +102,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1 ;;
     --check)   CHECK=1 ;;
     --only)    ONLY="${2:?--only needs a step list}"; shift ;;
-    -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option '$1'" >&2; exit 1 ;;
   esac
   shift
@@ -180,11 +181,13 @@ lane_set() {
 
 AGENT_CFG="$CONF/$ENV_NAME.agent_config.yaml"
 
-# secretary_agent — current agent.secretary.agent value (bare word).
+# secretary_agent — current agent.secretary.agent value (bare word,
+# empty when the config is absent — a missing file must not trip
+# pipefail + set -e in dry-run/check passes).
 secretary_agent() {
   grep -m1 -A6 '^  secretary:' "$AGENT_CFG" 2>/dev/null \
     | grep -m1 -oE 'agent:[[:space:]]*[A-Za-z_-]+' | cut -d: -f2- \
-    | tr -d ' '
+    | tr -d ' ' || true
 }
 
 # set_secretary_agent NAME — surgical line-edit of
@@ -285,8 +288,12 @@ menu_label() {
 }
 
 # menu_pick — interactive checklist over MENU_KEYS. A TTY with a blank
-# answer keeps the minimum (admin only); a closed stdin keeps the
-# legacy run-everything behaviour so pipes and --dry-run stay safe.
+# answer keeps the minimum (admin only). A non-TTY stdin must carry a
+# selection: an empty/EOF read (the `curl | bash` install shape) aborts
+# with guidance — never auto-run interactive steps unprompted (an
+# exhausted pipe used to select every step and 'tailscale up' blocked
+# on auth — the real-install hang). --dry-run still walks all steps
+# non-interactively: it only prints.
 menu_pick() {
   local i key
   echo "== setup checklist ==" >&2
@@ -296,8 +303,20 @@ menu_pick() {
   local sel=""
   read -rp "select steps (csv numbers or names, all, none) [1]: " sel || true
   if [ ! -t 0 ] && [ -z "$sel" ]; then
-    ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")"
-    return 0
+    if [ "$DRY" = 1 ]; then
+      ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")"
+      return 0
+    fi
+    cat >&2 <<'EOF'
+blue-setup: stdin is not a terminal and carried no selection — aborting.
+Run it interactively from a terminal:
+  blue setup                                  (host manager)
+  docker exec -it <container> blue-setup      (direct)
+Or drive it non-interactively:
+  blue setup --only admin,groq
+  printf 'admin\n' | blue setup
+EOF
+    exit 1
   fi
   sel="${sel:-1}"
   local norm

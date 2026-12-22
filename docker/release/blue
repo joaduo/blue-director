@@ -21,8 +21,10 @@
 #
 #   install     full install: docker prereq -> `blue` on PATH -> pin
 #               config -> image local -> converge container -> /health
-#               -> blue-setup inside. Idempotent: re-running converges,
-#               it never duplicates. (bare `blue` with no command too)
+#               -> blue-setup inside when a terminal is attached (a
+#               terminal-less run prints the `blue setup` pointer
+#               instead — never auto-runs it). Idempotent: re-running
+#               converges, it never duplicates. (bare `blue` = install)
 #   up          converge to the spec — absent: create+boot; stopped
 #               same spec: start; any drift (image/dir/publish/env):
 #               rm + recreate; running same spec: no-op. Waits /health.
@@ -119,7 +121,7 @@ while [ $# -gt 0 ]; do
     --context)      CONTEXT="${2:?}"; shift ;;
     --context=*)    CONTEXT="${1#--context=}" ;;
     -h|--help)      [ ! -f "${BASH_SOURCE[0]:-}" ] \
-                      || sed -n '2,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+                      || sed -n '2,71p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
                     exit 0 ;;
     --)             shift; CMDARGS+=("$@"); break ;;
     -*)             case "$CMD" in
@@ -138,6 +140,16 @@ docker_cmd=(docker)
 
 container_state() {
   "${docker_cmd[@]}" inspect "$NAME" --format '{{.State.Status}}' 2>/dev/null || true
+}
+
+# container_data_dir — the host dir the live container actually mounts
+# at /data (empty when absent). The container is the source of truth
+# for state reporting: after a --dir recreate the config default still
+# points at the previous dir.
+container_data_dir() {
+  "${docker_cmd[@]}" inspect "$NAME" \
+    --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' \
+    2>/dev/null || true
 }
 
 resolve_publish() {
@@ -203,9 +215,7 @@ abs_dir() {
 adopt_container_dir() {
   [ "$DIR_SET" = 1 ] && return 0
   local m
-  m="$("${docker_cmd[@]}" inspect "$NAME" \
-    --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' \
-    2>/dev/null || true)"
+  m="$(container_data_dir)"
   [ -n "$m" ] && DATA_DIR="$m"
   return 0   # trailing &&-lists return the test's status — set -e trap
 }
@@ -350,8 +360,9 @@ self_install() {
     say "installed: 'blue' -> $target"
     [ -z "$backup" ] || say "  previous different 'blue' backed up -> $backup"
     if ! on_path "$dir"; then
-      say "  warning: $dir is not on PATH — 'blue' won't resolve yet:"
-      say "  export PATH=\"$dir:\$PATH\"  (add it to your shell rc too)"
+      say "  warning: $dir is not on PATH — 'blue' won't resolve in"
+      say "  this shell. It usually resolves on next login (shell"
+      say "  profiles add it); for now: export PATH=\"$dir:\$PATH\""
     fi
   else
     say "couldn't install 'blue' to $target — by hand:"
@@ -383,8 +394,9 @@ EOF
 # stdin is the (exhausted) pipe — attach a real terminal when one
 # exists so the interactive checklist works in piped mode too. With no
 # terminal, stdin passes through untouched: a pipe feeding answers
-# (`printf ... | blue setup --only X`) must reach the setup, and an
-# already-closed pipe reads EOF which is the run-everything path.
+# (`printf ... | blue setup --only X`) must reach the setup — and an
+# exhausted pipe now aborts inside blue-setup with guidance instead of
+# running every step (the real-install hang fix).
 exec_setup() {
   if { : < /dev/tty; } 2>/dev/null; then
     "${docker_cmd[@]}" exec -it "$NAME" blue-setup "$@" < /dev/tty \
@@ -411,7 +423,17 @@ cmd_install() {
    logs       : blue logs
 EOF
 
-  [ "${BLUE_NO_SETUP:-}" = 1 ] || exec_setup
+  # First-run setup only auto-runs with a real terminal attached — a
+  # terminal-less `curl | bash` gets the pointer instead: an exhausted
+  # stdin inside blue-setup used to run every step and hang on
+  # 'tailscale up' (the real-install finding).
+  if [ "${BLUE_NO_SETUP:-}" != 1 ]; then
+    if { : < /dev/tty; } 2>/dev/null; then
+      exec_setup
+    else
+      note "first-run setup: run 'blue setup' when you're at a terminal"
+    fi
+  fi
 
   cat <<'EOF'
 >> done — manage with:
@@ -508,8 +530,12 @@ cmd_update() {
 
 cmd_down() {
   [ -n "$(container_state)" ] || { note "no container"; return 0; }
+  local mdir
+  mdir="$(container_data_dir)"
   "${docker_cmd[@]}" rm -f "$NAME" >/dev/null
-  note "container removed — state kept in $DATA_DIR"
+  # Report the container's real /data mount, not the config default —
+  # after a --dir recreate the pinned dir is the stale one.
+  note "container removed — state kept in ${mdir:-$DATA_DIR}"
 }
 
 cmd_stop() {
@@ -530,9 +556,7 @@ cmd_status() {
   echo "container: ${state:-absent}   image: $IMAGE   publish: ${PUBLISH}   env: $ENV_NAME"
   [ -n "$state" ] || return 0
   local mdir
-  mdir="$("${docker_cmd[@]}" inspect "$NAME" \
-    --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' \
-    2>/dev/null || true)"
+  mdir="$(container_data_dir)"
   echo "mounts: ${mdir:-none} -> /data   web: http://$(resolve_publish)/"
   [ "$state" = running ] || return 0
   if "${docker_cmd[@]}" exec "$NAME" curl -sf --max-time 2 \

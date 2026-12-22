@@ -13,6 +13,7 @@ Run: .venv/bin/python -m unittest tests.test_lane_env -v
 """
 
 import os
+import pty
 import subprocess
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LANE_ENV = ROOT / "docker" / "lane-env.sh"
 BLUE = ROOT / "docker" / "release" / "blue"
 BLUE_SH = ROOT / "docker" / "release" / "blue.sh"
+SETUP = ROOT / "docker" / "release" / "setup.sh"
 STACK = ROOT / "docker" / "release" / "stack.sh"
 
 RELEASE_MANAGED = ("RELEASE_ENV|RELEASE_MODE|RELEASE_HOME|RELEASE_GIT|"
@@ -128,9 +130,9 @@ class FakeDocker:
     """A `docker` on PATH that logs every argv and exits 0 — install
     scripts are exercised end-to-end without a daemon. With
     DOCKER_FAKE_STATE set it also keeps a tiny container record
-    (state/name/spec label) so `stack.sh up`/`update` lifecycle paths
-    are reachable: inspect answers from it, run/start/stop/rm update
-    it."""
+    (state/name/spec label/mount source) so `stack.sh up`/`update`
+    lifecycle paths are reachable: inspect answers from it,
+    run/start/stop/rm update it."""
 
     def __init__(self, home):
         self.home = home
@@ -155,19 +157,22 @@ if [ -n "${DOCKER_FAKE_STATE:-}" ]; then
           [ "$st" = absent ] || echo "$st" ;;
         *release.spec*)
           grep '^spec=' "$S" | cut -d= -f2- ;;
+        *.Mounts*)
+          grep '^mount=' "$S" | cut -d= -f2- ;;
       esac ;;
     run)
-      spec="" name="" prev=""
+      spec="" name="" mount="" prev=""
       for a in "$@"; do
         case "$prev" in
           --name)    name="$a" ;;
+          -v)        case "$a" in *:/data) mount="${a%:/data}" ;; esac ;;
           -l|--label)
             case "$a" in blue.release.spec=*) spec="${a#blue.release.spec=}" ;; esac ;;
         esac
         prev="$a"
       done
-      printf 'state=running\\nname=%s\\nspec=%s\\n' \\
-        "$name" "$spec" > "$S" ;;
+      printf 'state=running\\nname=%s\\nspec=%s\\nmount=%s\\n' \\
+        "$name" "$spec" "$mount" > "$S" ;;
     start|stop|rm)
       st=""; [ "$1" = start ] && st=running; [ "$1" = stop ] && st=exited
       if [ -n "$st" ]; then
@@ -211,14 +216,40 @@ class TestBlueManager(unittest.TestCase):
         self.conf = (self.fake.home / ".config" / "blue-director"
                      / "blue.conf")
 
-    def run_blue(self, *args, state=False, **overrides):
+    def run_blue(self, *args, state=False, detached=False, **overrides):
         env = self.fake.env(**overrides)
         if state:
             env["DOCKER_FAKE_STATE"] = str(self.state)
         return subprocess.run(
             ["bash", str(BLUE), *args], env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, start_new_session=detached,
             capture_output=True, text=True, timeout=60)
+
+    def run_blue_tty(self, *args, state=False, **overrides):
+        """Run `blue` with a real controlling terminal: the child
+        leads a new session and acquires a pty as its ctty, so the
+        tty lane of the install's setup exec (`docker exec -it <
+        /dev/tty`) is exercised deterministically."""
+        master, slave = pty.openpty()
+        slave_name = os.ttyname(slave)
+
+        def _ctty():
+            os.setsid()
+            # The first terminal a session leader opens becomes its
+            # controlling terminal.
+            os.close(os.open(slave_name, os.O_RDWR))
+
+        env = self.fake.env(**overrides)
+        if state:
+            env["DOCKER_FAKE_STATE"] = str(self.state)
+        try:
+            return subprocess.run(
+                ["bash", str(BLUE), *args], env=env,
+                stdin=subprocess.DEVNULL, preexec_fn=_ctty,
+                capture_output=True, text=True, timeout=60)
+        finally:
+            os.close(master)
+            os.close(slave)
 
     def run_call(self):
         calls = self.fake.calls("run ")
@@ -227,7 +258,7 @@ class TestBlueManager(unittest.TestCase):
     def test_install_full_flow(self):
         """Bare `blue` = install: self-install on PATH, config pin,
         one /data bind `docker run`, health wait, blue-setup exec."""
-        r = self.run_blue()
+        r = self.run_blue_tty()
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.run_call()
         self.assertIn("run -d --init ", run)
@@ -408,6 +439,97 @@ exit 0
         runs = self.fake.calls("run ")
         self.assertEqual(len(runs), 2)
         self.assertIn(f"-v {data}:/data ", runs[1])
+
+    def test_install_no_tty_skips_setup(self):
+        """Terminal-less install (`curl | bash` with no ctty): the
+        first-run setup is never auto-exec'd — an exhausted stdin
+        inside blue-setup used to read as run-everything and hang on
+        'tailscale up' (the real-install finding). The `blue setup`
+        pointer prints instead."""
+        r = self.run_blue(detached=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(
+            any("blue-setup" in c for c in self.fake.calls("exec ")),
+            self.fake.log.read_text())
+        self.assertIn("blue setup", r.stdout)
+
+    def test_down_reports_actual_mount(self):
+        """`down` names the container's live /data mount — after a
+        --dir recreate the pinned config dir is the stale one
+        (the real install printed the default though both dirs were kept)."""
+        alt = self.fake.home / "alt-data"
+        r = self.run_blue("--dir", str(alt), "up", state=True,
+                          detached=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # Flag-less down: DATA_DIR falls back to the built-in default
+        # while the container mounts `alt` — the message follows the
+        # mount.
+        r = self.run_blue("down", state=True, detached=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"state kept in {alt}", r.stdout)
+        self.assertNotIn(
+            f"state kept in {self.fake.home}/blue-director-data",
+            r.stdout)
+
+    def test_up_adopts_container_mount(self):
+        """A flag-less `up` adopts the container's /data mount (the
+        same inspect feed `down` reports from) — without it the spec
+        drifts and a recreate would follow."""
+        alt = self.fake.home / "alt-data"
+        r = self.run_blue("--dir", str(alt), "up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_blue("up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already up", r.stdout)
+        self.assertEqual(len(self.fake.calls("run ")), 1)
+
+
+class TestBlueSetupGuard(unittest.TestCase):
+    """docker/release/setup.sh — a non-tty stdin carrying no
+    selection must abort with guidance, never auto-run the checklist
+    (the real-install hang: an exhausted `curl | bash` pipe used to select
+    every step and `tailscale up` blocked on auth). A pipe carrying a
+    selection and `--dry-run` still work non-interactively."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="blue-setup-")
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+
+    def run_setup(self, *args, stdin=""):
+        """Piped stdin — `input=""` EOFs immediately (the closed-pipe
+        shape); the guard keys on `[ ! -t 0 ]` + an empty read."""
+        return subprocess.run(
+            ["bash", str(SETUP), *args], input=stdin,
+            env={**os.environ, "HOME": str(self.home)},
+            capture_output=True, text=True, timeout=30)
+
+    root_skip = unittest.skipIf(
+        os.geteuid() == 0,
+        "setup.sh re-execs under the service account as root")
+
+    @root_skip
+    def test_closed_stdin_aborts(self):
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a terminal", r.stderr)
+        self.assertIn("blue setup", r.stderr)
+
+    @root_skip
+    def test_piped_selection_still_runs(self):
+        """Scripted installs keep working — a pipe carrying a
+        selection drives exactly those steps."""
+        r = self.run_setup(stdin="none\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("nothing selected", r.stdout)
+
+    @root_skip
+    def test_dry_run_closed_stdin_walks_all_steps(self):
+        """--dry-run stays the safe non-interactive lane — it prints
+        every step's actions and writes nothing."""
+        r = self.run_setup("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("dry-run:", r.stdout)
 
 
 class TestBlueShEntry(unittest.TestCase):
@@ -681,6 +803,38 @@ class TestBlueSelfInstall(unittest.TestCase):
             ["bash"], input=BLUE.read_text(), env=env,
             capture_output=True, text=True, timeout=30)
 
+    def run_piped_detached(self, **overrides):
+        """Piped install with no controlling terminal at all (a fresh
+        session) — the headless `curl | bash` shape."""
+        env = self.fake.env(**overrides)
+        env.setdefault("BLUE_URL", f"file://{BLUE}")
+        return subprocess.run(
+            ["bash"], input=BLUE.read_text(), env=env,
+            start_new_session=True,
+            capture_output=True, text=True, timeout=30)
+
+    def run_piped_tty(self, **overrides):
+        """Piped install WITH a controlling terminal — a pty the
+        child session-leads onto, so /dev/tty opens and the -it lane
+        of the setup exec runs deterministically."""
+        master, slave = pty.openpty()
+        slave_name = os.ttyname(slave)
+
+        def _ctty():
+            os.setsid()
+            os.close(os.open(slave_name, os.O_RDWR))
+
+        env = self.fake.env(**overrides)
+        env.setdefault("BLUE_URL", f"file://{BLUE}")
+        try:
+            return subprocess.run(
+                ["bash"], input=BLUE.read_text(), env=env,
+                preexec_fn=_ctty,
+                capture_output=True, text=True, timeout=30)
+        finally:
+            os.close(master)
+            os.close(slave)
+
     def test_file_run_installs_blue(self):
         """~/.local/bin not on PATH → file lands + the PATH warning."""
         r = self.run_file()
@@ -691,6 +845,7 @@ class TestBlueSelfInstall(unittest.TestCase):
                          BLUE.read_text())
         self.assertIn("installed: 'blue'", r.stdout)
         self.assertIn("not on PATH", r.stdout)
+        self.assertIn("next login", r.stdout)
         bindir = self.fake.home / ".local" / "bin"
         self.assertIn(f'export PATH="{bindir}:$PATH"', r.stdout)
 
@@ -766,25 +921,33 @@ class TestBlueSelfInstall(unittest.TestCase):
         bak = self.blue.parent / "blue.bak"
         self.assertIn("other-blue", bak.read_text())
 
-    def test_setup_exec_attempted_piped(self):
-        """Piped or not, blue-setup is exec'd — /dev/tty is attached
-        for stdin when a terminal exists (invisible in argv, but the
-        exec always happens)."""
-        r = self.run_piped()
+    def test_setup_exec_piped_with_tty(self):
+        """A piped install on a real terminal still runs the
+        checklist — /dev/tty is attached for stdin, so the exec goes
+        out with -it."""
+        r = self.run_piped_tty()
         self.assertEqual(r.returncode, 0, r.stderr)
+        execs = self.fake.calls("exec ")
         self.assertTrue(
-            any("blue-setup" in c for c in self.fake.calls("exec ")),
-            r.stdout)
+            any("blue-setup" in c and "-it" in c for c in execs),
+            f"{execs}\n{r.stdout}")
         self.assertNotIn("setup needs a terminal", r.stdout)
+
+    def test_setup_skipped_piped_no_tty(self):
+        """A piped install with NO controlling terminal never execs
+        blue-setup — the pointer prints instead (the real-install hang:
+        the exhausted stdin read as run-everything inside)."""
+        r = self.run_piped_detached()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(
+            any("blue-setup" in c for c in self.fake.calls("exec ")),
+            self.fake.log.read_text())
+        self.assertIn("blue setup", r.stdout)
 
     def test_setup_hint_when_exec_fails(self):
         """The blue-setup exec genuinely failing → the manual
         instruction prints (the install still succeeds)."""
-        env = self.fake.env(DOCKER_FAKE_EXEC_RC="1",
-                            BLUE_URL=f"file://{BLUE}")
-        r = subprocess.run(["bash"], input=BLUE.read_text(),
-                           env=env, capture_output=True, text=True,
-                           timeout=30)
+        r = self.run_piped_tty(DOCKER_FAKE_EXEC_RC="1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("setup needs a terminal", r.stdout)
 

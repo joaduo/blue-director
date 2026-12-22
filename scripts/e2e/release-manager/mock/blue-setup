@@ -13,9 +13,11 @@
 #   blue-setup --check         read-only verify report (always exits 0
 #                              — a mock has no real probes to fail)
 #
-# With a TTY and no --only, blue-setup opens a checklist; a closed
-# stdin keeps the legacy run-everything behaviour so pipes, smoke
-# tests and --dry-run stay safe.
+# With a TTY and no --only, blue-setup opens a checklist; with no TTY
+# a selection must arrive on stdin or via --only — an exhausted pipe
+# aborts with guidance (interactive steps never run unprompted, same
+# contract as the real setup). --dry-run still walks every step,
+# printing only.
 #
 # Mock state (observable from the host through the --dir state mount):
 #   $MOCK_VAULT/registry   enrolled slot names:  <slot>|<NAME>
@@ -34,7 +36,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1 ;;
     --check)   CHECK=1 ;;
     --only)    ONLY="${2:?--only needs a step list}"; shift ;;
-    -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option '$1'" >&2; exit 1 ;;
   esac
   shift
@@ -145,6 +147,9 @@ menu_label() {
   esac
 }
 
+# menu_pick — same contract as the real setup: a non-TTY stdin must
+# carry a selection, an empty/EOF read aborts with guidance (never
+# auto-runs interactive steps); --dry-run still walks every step.
 menu_pick() {
   local i key
   echo "== setup checklist ==" >&2
@@ -154,8 +159,20 @@ menu_pick() {
   local sel=""
   read -rp "select steps (csv numbers or names, all, none) [1]: " sel || true
   if [ ! -t 0 ] && [ -z "$sel" ]; then
-    ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")"
-    return 0
+    if [ "$DRY" = 1 ]; then
+      ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")"
+      return 0
+    fi
+    cat >&2 <<'EOF'
+blue-setup [mock]: stdin is not a terminal and carried no selection — aborting.
+Run it interactively from a terminal:
+  blue setup                                  (host manager)
+  docker exec -it <container> blue-setup      (direct)
+Or drive it non-interactively:
+  blue setup --only admin,groq
+  printf 'admin\n' | blue setup
+EOF
+    exit 1
   fi
   sel="${sel:-1}"
   local norm

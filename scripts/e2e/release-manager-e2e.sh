@@ -154,11 +154,15 @@ check $? "nothing installed on the docker-missing path"
 
 # ---------------------------------------------------------------------
 say "curl | bash — real install into temp HOME"
+# setsid strips the controlling terminal — the headless install must
+# behave the same whether this script runs from a terminal or not
+# (the real-install finding: auto-setup on an exhausted stdin hung).
 INSTALL_OUT="$(curl -fsSL "$BASE/blue.sh" \
   | env -i PATH=$SYSBIN HOME=$FAKE TMPDIR=${TMPDIR:-/tmp} \
         BLUE_BASE_URL=$BASE BLUE_IMAGE=$IMAGE \
         BLUE_NAME=$NAME BLUE_PUBLISH=127.0.0.1:$APP_PORT:5177 \
-        BLUE_DIR=$STATE_A bash 2>&1)"
+        BLUE_DIR=$STATE_A \
+        python3 -c 'import os; os.setsid(); os.execvp("bash", ["bash"])' 2>&1)"
 rc=$?
 echo "$INSTALL_OUT"
 [ "$rc" = 0 ]
@@ -170,8 +174,11 @@ check $? "'blue' installed on PATH (~/.local/bin)"
 grep -q "BLUE_DIR=$STATE_A" "$FAKE/.config/blue-director/blue.conf"
 check $? "installer pinned the --dir default in ~/.config/blue-director/blue.conf"
 
-echo "$INSTALL_OUT" | grep -q 'setup checklist'
-check $? "mock blue-setup ran inside the container"
+echo "$INSTALL_OUT" | grep -q "run 'blue setup'"
+check $? "no-tty install prints the 'blue setup' pointer"
+
+! echo "$INSTALL_OUT" | grep -q 'setup checklist'
+check $? "no-tty install never auto-runs the setup checklist"
 
 [ "$(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null)" = running ]
 check $? "container running"
@@ -193,6 +200,10 @@ rc=$?
 check $? "admin step enrolled a client into the state dir (mock vault)"
 
 docker exec "$NAME" blue-setup --check | expect_grep 'admin web-login clients.*1 enrolled' "blue-setup --check reports the enrolled client"
+
+ABORT_OUT="$(docker exec -i "$NAME" blue-setup </dev/null 2>&1)"; rc=$?
+[ "$rc" != 0 ] && echo "$ABORT_OUT" | grep -q 'not a terminal'
+check $? "blue-setup aborts on a closed stdin — never auto-runs steps"
 
 # ---------------------------------------------------------------------
 say "manager lifecycle — status/logs/stop/up/restart"
@@ -291,7 +302,12 @@ env HOME=$FAKE PATH=$FAKE/.local/bin:$SYSBIN \
 
 # ---------------------------------------------------------------------
 say "down / status / final up"
-BLUE --name "$NAME" down >/dev/null
+# The pinned config dir is STATE_A but the live container mounts
+# STATE_B — `down` must report the container's actual mount.
+DOWN_OUT="$(BLUE --name "$NAME" down 2>&1)"
+echo "$DOWN_OUT" | grep -qF "state kept in $STATE_B"
+check $? "blue down reports the container's live mount, not the pinned dir"
+
 [ -z "$(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null)" ]
 check $? "blue down removes the container"
 
