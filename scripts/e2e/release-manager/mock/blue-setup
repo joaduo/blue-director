@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# blue-setup [MOCK] — the docker-release testbed's stand-in for the
+# real first-run setup (blue-director docker/release/setup.sh). Same
+# checklist menu, same flags, same prompts — fake behaviour: "secrets"
+# land in a flat mock vault file instead of the Port Keeper registry,
+# so the whole install orchestration can be exercised without the real
+# stack. Copyable into blue-director as the documented test mock.
+#
+#   blue-setup                 interactive checklist menu
+#   blue-setup --dry-run       print every action, write nothing
+#   blue-setup --only STEPS    comma list: admin,devin,claude,groq,
+#                              github,tailscale,agent,sudo
+#   blue-setup --check         read-only verify report (always exits 0
+#                              — a mock has no real probes to fail)
+#
+# With a TTY and no --only, blue-setup opens a checklist; a closed
+# stdin keeps the legacy run-everything behaviour so pipes, smoke
+# tests and --dry-run stay safe.
+#
+# Mock state (observable from the host through the --dir state mount):
+#   $MOCK_VAULT/registry   enrolled slot names:  <slot>|<NAME>
+#   $MOCK_VAULT/clients    admin web-login users, one per line
+#   $MOCK_VAULT/agent      secretary agent pick (agent.secretary.agent)
+#   $MOCK_VAULT/lane.env   setup-managed lane keys (RELEASE_SUDO)
+set -euo pipefail
+
+ENV_NAME="${BLUE_ENV:-prod}"
+DRY=0
+ONLY=""
+CHECK=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --check)   CHECK=1 ;;
+    --only)    ONLY="${2:?--only needs a step list}"; shift ;;
+    -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option '$1'" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+if [ -d /data ]; then
+  MOCK_VAULT="${MOCK_VAULT:-/data/mock-vault}"
+else
+  MOCK_VAULT="${MOCK_VAULT:-$HOME/.mock-blue}"
+fi
+REGISTRY="$MOCK_VAULT/registry"
+CLIENTS="$MOCK_VAULT/clients"
+AGENT_FILE="$MOCK_VAULT/agent"
+LANE_FILE="$MOCK_VAULT/lane.env"
+
+# ---------------------------------------------------------------------
+# Same registry/menu shape as the real setup: each ACP agent CLI is
+# one "key|bin|label" entry; appending one grows the menu.
+AGENTS=(
+  "devin|devin|Devin CLI (devin auth login --force-manual-token-flow)"
+  "claude|claude|Claude Code (claude setup-token)"
+)
+MENU_KEYS=(admin)
+for _a in "${AGENTS[@]}"; do MENU_KEYS+=("${_a%%|*}"); done
+MENU_KEYS+=(groq github tailscale agent sudo)
+
+want() { [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]; }
+say()  { echo ">> $*"; }
+note() { echo "   $*"; }
+
+vault_dir() { [ -d "$MOCK_VAULT" ] || mkdir -p "$MOCK_VAULT"; }
+
+# vault_write SLOT NAME — record the slot as enrolled (never stores a
+# real secret value; the mock only tracks set/unset).
+vault_write() {
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: mock-vault set $1 $2"
+    cat >/dev/null
+    return 0
+  fi
+  vault_dir
+  grep -qxF "$1|$2" "$REGISTRY" 2>/dev/null || echo "$1|$2" >> "$REGISTRY"
+  note "mock vault: $1 $2 = set"
+}
+
+is_set() { grep -qxF "$1|$2" "$REGISTRY" 2>/dev/null; }
+
+# prompt_secret VAR LABEL — hidden-echo read on a TTY, plain read on a
+# pipe (same contract as the real prompt_secret).
+prompt_secret() {
+  local __var="$1" label="$2" v=""
+  if [ -t 0 ]; then
+    read -rsp "$label: " v; echo >&2
+  else
+    read -r v || true
+  fi
+  printf -v "$__var" '%s' "$v"
+}
+
+# lane_set KEY=VAL — upsert into the mock lane file.
+lane_set() {
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: mock lane $1"
+    return 0
+  fi
+  vault_dir; touch "$LANE_FILE"
+  if grep -q "^${1%%=*}=" "$LANE_FILE"; then
+    # Portable in-place upsert (BSD/GNU sed -i take different forms).
+    grep -v "^${1%%=*}=" "$LANE_FILE" > "$LANE_FILE.tmp" || true
+    mv "$LANE_FILE.tmp" "$LANE_FILE"
+  fi
+  echo "$1" >> "$LANE_FILE"
+}
+
+secretary_agent() { cat "$AGENT_FILE" 2>/dev/null || echo echo; }
+
+set_secretary_agent() {
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: agent.secretary.agent=$1"
+    return 0
+  fi
+  vault_dir; echo "$1" > "$AGENT_FILE"
+  note "agent.secretary.agent = $1"
+}
+
+menu_label() {
+  case "$1" in
+    admin)     echo "admin web login (mock client)" ;;
+    groq)      echo "Groq STT key (GROQ_API_KEY)" ;;
+    github)    echo "GitHub push tokens (GITHUB_TOKEN_DIRECTOR / GH_TOKEN_SECRETARY)" ;;
+    tailscale) echo "Tailscale — join tailnet + publish stack (optional)" ;;
+    agent)     echo "secretary agent switch (agent.secretary.agent)" ;;
+    sudo)      echo "container: passwordless sudo for 'blue' (advanced — off by default)" ;;
+    *)
+      local a k b l
+      for a in "${AGENTS[@]}"; do
+        IFS='|' read -r k b l <<< "$a"
+        if [ "$k" = "$1" ]; then
+          if command -v "$b" >/dev/null 2>&1; then
+            echo "agent: $l"
+          else
+            echo "agent: $l — $b not installed (token paste only)"
+          fi
+          return 0
+        fi
+      done
+      echo "$1" ;;
+  esac
+}
+
+menu_pick() {
+  local i key
+  echo "== setup checklist ==" >&2
+  for i in "${!MENU_KEYS[@]}"; do
+    printf "  %d) %s\n" "$((i + 1))" "$(menu_label "${MENU_KEYS[$i]}")" >&2
+  done
+  local sel=""
+  read -rp "select steps (csv numbers or names, all, none) [1]: " sel || true
+  if [ ! -t 0 ] && [ -z "$sel" ]; then
+    ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")"
+    return 0
+  fi
+  sel="${sel:-1}"
+  local norm
+  norm="$(printf '%s' "$sel" | tr 'A-Z ' 'a-z,')"
+  case "$norm" in
+    all|a)
+      ONLY="$(IFS=,; echo "${MENU_KEYS[*]}")" ;;
+    none|n)
+      ONLY="none" ;;
+    *)
+      ONLY=""
+      local -a parts
+      IFS=',' read -ra parts <<< "$norm"
+      local p ok
+      for p in "${parts[@]}"; do
+        [ -n "$p" ] || continue
+        if [[ "$p" =~ ^[0-9]+$ ]]; then
+          if [ "$p" -lt 1 ] || [ "$p" -gt "${#MENU_KEYS[@]}" ]; then
+            echo "bad selection '$p'" >&2; exit 1
+          fi
+          p="${MENU_KEYS[$((p - 1))]}"
+        fi
+        ok=0
+        for key in "${MENU_KEYS[@]}"; do [ "$p" = "$key" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "unknown step '$p'" >&2; exit 1; }
+        ONLY="${ONLY:+$ONLY,}$p"
+      done
+      [ -n "$ONLY" ] || { echo "nothing selected" >&2; exit 1; } ;;
+  esac
+}
+
+# ---------------------------------------------------------------------
+step_admin() {
+  say "admin — web-login user (mock vault client)"
+  local user pass
+  read -rp "   username [admin]: " user || true
+  user="${user:-admin}"
+  prompt_secret pass "   password for '$user' (blank = keep/skip)"
+  [ -n "$pass" ] || { note "skipped"; return 0; }
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: mock-vault client set $user"
+    return 0
+  fi
+  vault_dir; touch "$CLIENTS"
+  grep -qxF "$user" "$CLIENTS" 2>/dev/null || echo "$user" >> "$CLIENTS"
+  note "user '$user' enrolled — log in to the web client with it"
+}
+
+step_devin() {
+  say "devin — 'devin auth login --force-manual-token-flow' or DEVIN_API_KEY"
+  is_set shared/blue-agent DEVIN_API_KEY && note "currently set — blank keeps it"
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: devin auth login --force-manual-token-flow"
+    say "dry-run: harvest credentials.toml -> DEVIN_API_KEY"
+  fi
+  local k=""
+  prompt_secret k "   DEVIN_API_KEY"
+  [ -n "$k" ] || { note "skipped"; return 0; }
+  printf '%s' "$k" | vault_write shared/blue-agent DEVIN_API_KEY
+}
+
+step_claude() {
+  say "claude — 'claude setup-token' (supported headless auth) or ANTHROPIC_API_KEY"
+  is_set shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN && note "oauth token currently set"
+  is_set shared/blue-agent ANTHROPIC_API_KEY && note "api key currently set"
+  local k="" which=""
+  read -rp "   token type [oauth/api]: " which || true
+  prompt_secret k "   token value (blank = skip)"
+  [ -n "$k" ] || { note "skipped"; return 0; }
+  case "$which" in
+    api|API|anthropic) printf '%s' "$k" | vault_write shared/blue-agent ANTHROPIC_API_KEY ;;
+    *)                 printf '%s' "$k" | vault_write shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN ;;
+  esac
+}
+
+step_groq() {
+  say "groq — GROQ_API_KEY (speech-to-text for uploaded takes)"
+  is_set blue-director GROQ_API_KEY && note "currently set — blank keeps it"
+  local k=""
+  prompt_secret k "   GROQ_API_KEY"
+  [ -n "$k" ] || { note "skipped"; return 0; }
+  printf '%s' "$k" | vault_write blue-director GROQ_API_KEY
+}
+
+step_github() {
+  say "github — optional push/mirror identities"
+  note "GITHUB_TOKEN_DIRECTOR -> director role"
+  note "GH_TOKEN_SECRETARY -> secagent role"
+  local k=""
+  is_set blue-director GITHUB_TOKEN && note "GITHUB_TOKEN_DIRECTOR currently set"
+  prompt_secret k "   GITHUB_TOKEN_DIRECTOR (blank = skip)"
+  [ -z "$k" ] || printf '%s' "$k" | vault_write blue-director GITHUB_TOKEN
+  k=""
+  is_set blue-agent-secretary GH_TOKEN && note "GH_TOKEN_SECRETARY currently set"
+  prompt_secret k "   GH_TOKEN_SECRETARY (blank = skip)"
+  [ -z "$k" ] || printf '%s' "$k" | vault_write blue-agent-secretary GH_TOKEN
+  return 0
+}
+
+step_tailscale() {
+  say "tailscale — join the tailnet + publish the stack via Tailscale Serve"
+  if ! command -v tailscale >/dev/null 2>&1; then
+    note "tailscale not installed in this image — skipped"; return 0
+  fi
+  note "mock: would run 'tailscale up' + publish"
+}
+
+step_agent() {
+  say "agent — which backend drives the secretary's own sessions"
+  local cur="" pick="" opts="echo" a k
+  for a in "${AGENTS[@]}"; do k="${a%%|*}"; opts="$opts | $k"; done
+  cur="$(secretary_agent)"
+  note "current: ${cur:-unknown} ($opts)"
+  read -rp "   secretary agent [keep]: " pick || true
+  case "$pick" in
+    echo) ;;
+    "")
+      note "kept"; return 0 ;;
+    *)
+      local ok=0
+      for a in "${AGENTS[@]}"; do [ "$pick" = "${a%%|*}" ] && ok=1; done
+      [ "$ok" = 1 ] || { note "kept"; return 0; } ;;
+  esac
+  set_secretary_agent "$pick"
+}
+
+step_sudo() {
+  say "sudo — optional passwordless sudo for the 'blue' account"
+  note "OFF by default — mock only persists the lane flag"
+  local cur=off pick=""
+  grep -q "^RELEASE_SUDO=on" "$LANE_FILE" 2>/dev/null && cur=on
+  note "current: $cur"
+  read -rp "   allow 'blue' passwordless sudo? [on/off/keep]: " pick || true
+  case "$(printf '%s' "$pick" | tr 'A-Z' 'a-z')" in
+    on)  pick=on ;;
+    off) pick=off ;;
+    *)   note "kept ($cur)"; return 0 ;;
+  esac
+  lane_set "RELEASE_SUDO=$pick"
+  note "persisted — a real image applies it on exit via sudo-apply"
+}
+
+# ---------------------------------------------------------------------
+check_row() { printf '  %-42s %s\n' "$1" "$2"; }
+slot_state() { is_set "$1" "$2" && echo set || echo unset; }
+
+cmd_check() {
+  echo "blue-setup [mock] --check — env '$ENV_NAME' (read-only)"
+  local clients
+  clients="$(grep -c . "$CLIENTS" 2>/dev/null || true)"
+  check_row "admin web-login clients" "${clients:-0} enrolled"
+  check_row "shared/blue-agent: DEVIN / ANTHROPIC / CLAUDE_OAUTH" \
+    "$(slot_state shared/blue-agent DEVIN_API_KEY) / \
+$(slot_state shared/blue-agent ANTHROPIC_API_KEY) / \
+$(slot_state shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN)"
+  check_row "env/blue-director: GROQ / GITHUB_TOKEN_DIRECTOR" \
+    "$(slot_state blue-director GROQ_API_KEY) / \
+$(slot_state blue-director GITHUB_TOKEN)"
+  check_row "env/blue-agent-secretary: GH_TOKEN_SECRETARY" \
+    "$(slot_state blue-agent-secretary GH_TOKEN)"
+  check_row "secretary agent (agent.secretary.agent)" "$(secretary_agent)"
+  local sudo_persisted=off
+  grep -q "^RELEASE_SUDO=on" "$LANE_FILE" 2>/dev/null && sudo_persisted=on
+  check_row "passwordless sudo (persisted)" "$sudo_persisted"
+  check_row "tailscale" "not installed"
+  echo "  services: mock — nothing to probe"
+  return 0
+}
+
+# ---------------------------------------------------------------------
+echo "blue-setup [mock] — env '$ENV_NAME' (vault: $REGISTRY)"
+[ "$CHECK" = 1 ] && { cmd_check; exit $?; }
+[ "$DRY" = 1 ] && echo "== dry run: nothing will be written =="
+[ -n "$ONLY" ] || menu_pick
+[ "$ONLY" = "none" ] && { echo ">> nothing selected — done"; exit 0; }
+for key in "${MENU_KEYS[@]}"; do
+  want "$key" && "step_$key"
+done
+echo ">> done — [mock] no real state was configured"

@@ -1,0 +1,613 @@
+#!/usr/bin/env bash
+# blue — the Blue Director release image in ONE file: installer AND
+# runtime manager. `curl | bash` reaches it through blue.sh;
+# afterwards it lives on PATH as ~/.local/bin/blue.
+#
+#   bash blue [install] [flags]   the installer (no command = install)
+#   blue [opts] <command> [args]  the manager
+#
+#   --dir DIR       host state dir mounted at /data — THE persistence
+#                   flag: fresh dir = clean install, existing dir =
+#                   full state reuse. Remounting a different dir
+#                   recreates the container; the image is untouched.
+#   --image IMG     image ref
+#                   (default ghcr.io/joaduo/blue-director:latest)
+#   --name NAME     container name        (default blue-director)
+#   --publish H:P   web client publish    (default 8080:5177)
+#   --env NAME      inner env name        (default prod → BLUE_ENV)
+#   --git-publish P docker -p spec publishing the store sshd
+#                   (e.g. 2222:8011; default: not published)
+#   --context NAME  docker context        (default: active)
+#
+#   install     full install: docker prereq -> `blue` on PATH -> pin
+#               config -> image local -> converge container -> /health
+#               -> blue-setup inside. Idempotent: re-running converges,
+#               it never duplicates. (bare `blue` with no command too)
+#   up          converge to the spec — absent: create+boot; stopped
+#               same spec: start; any drift (image/dir/publish/env):
+#               rm + recreate; running same spec: no-op. Waits /health.
+#   down        stop + rm the container (state dir kept)
+#   stop        docker stop (container kept for a later start/up)
+#   restart     docker restart + health wait
+#   status      container state, image, publish, mounts, health
+#   logs [args] docker logs (e.g. `blue logs -f`, `blue logs --tail 50`)
+#   update      refresh the image (registry refs pull; BLUE_IMAGE_URL
+#               streams a tarball into docker load) then recreate the
+#               container if the image id moved — state survives on
+#               the /data mount. A local ref is only refreshed by
+#               rebuilding it in a checkout (docker/release/stack.sh).
+#   setup       run blue-setup inside the container (args forwarded)
+#   doctor      report docker host health (CLI, daemon, context)
+#   version     which source build the image/container carries
+#
+# Env overrides (BLUE_* names; the bare names are install aliases):
+#   BLUE_DIR | DATA_DIR        host state dir mounted at /data
+#                              (default ~/blue-director-data)
+#   BLUE_IMAGE | IMAGE         image ref (ghcr.io/joaduo/blue-director:latest)
+#   BLUE_NAME | NAME           container name            (blue-director)
+#   BLUE_PUBLISH | PUBLISH     web client publish          (8080:5177)
+#   BLUE_ENV                   inner env name                    (prod)
+#   BLUE_GIT_PUBLISH | GIT_PUBLISH   store sshd publish spec    (none)
+#   BLUE_EXTRA_ENV | EXTRA_ENV extra `docker run -e` tokens, space-
+#                              separated (KEY=VAL, or a bare KEY to
+#                              forward this shell's own value)
+#   BLUE_BASE_URL      fetch root — used if self-install must
+#                      re-download `blue` (non-file invocation)
+#                      (default: the raw GitHub URL of this script)
+#   BLUE_IMAGE_URL     optional prebuilt image tarball URL — streamed
+#                      into `docker load` INSTEAD of a registry pull
+#   BLUE_NO_SETUP=1    skip the in-container first-run setup
+#   BLUE_CONFIG        defaults file (default
+#                      ~/.config/blue-director/blue.conf, written by
+#                      install); env beats config, flags beat both.
+#
+# Boundary: this is the END-USER manager — pull-and-run, it never
+# builds from source (a build needs the checkout; that is
+# docker/release/stack.sh's job). Not to be confused with
+# scripts/blue, the dev front door that scripts/install also links as
+# `blue` on machines WITH the repo — self-install backs up a colliding
+# `blue` to blue.bak rather than clobber it silently.
+set -euo pipefail
+
+BLUE_BASE_URL="${BLUE_BASE_URL:-https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release}"
+BLUE_URL="${BLUE_URL:-$BLUE_BASE_URL/blue}"
+CONFIG="${BLUE_CONFIG:-$HOME/.config/blue-director/blue.conf}"
+
+# Precedence: flags > env > config file > built-in defaults. Env values
+# are captured before the config is sourced so sourcing can only refill
+# BLUE_* slots, never shadow the caller's own env.
+E_NAME="${BLUE_NAME:-${NAME:-}}"; E_IMAGE="${BLUE_IMAGE:-${IMAGE:-}}"
+E_PUBLISH="${BLUE_PUBLISH:-${PUBLISH:-}}"; E_DIR="${BLUE_DIR:-${DATA_DIR:-}}"
+E_ENV="${BLUE_ENV:-}"
+E_GITPUB="${BLUE_GIT_PUBLISH:-${GIT_PUBLISH:-}}"
+E_EXTRA="${BLUE_EXTRA_ENV:-${EXTRA_ENV:-}}"
+# shellcheck disable=SC1090
+[ -f "$CONFIG" ] && . "$CONFIG"
+
+NAME="${E_NAME:-${BLUE_NAME:-blue-director}}"
+IMAGE="${E_IMAGE:-${BLUE_IMAGE:-ghcr.io/joaduo/blue-director:latest}}"
+PUBLISH="${E_PUBLISH:-${BLUE_PUBLISH:-8080:5177}}"
+DATA_DIR="${E_DIR:-${BLUE_DIR:-$HOME/blue-director-data}}"
+ENV_NAME="${E_ENV:-${BLUE_ENV:-prod}}"
+GIT_PUBLISH="${E_GITPUB:-${BLUE_GIT_PUBLISH:-}}"
+EXTRA_ENV="${E_EXTRA:-${BLUE_EXTRA_ENV:-}}"
+CONTEXT=""
+DIR_SET=0
+
+CMD=""
+CMDARGS=()
+
+die()  { echo "blue: $*" >&2; exit 1; }
+note() { echo "blue: $*"; }
+say()  { echo ">> $*"; }
+indent() { echo "   $*"; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dir)          DATA_DIR="${2:?--dir needs a path}"; DIR_SET=1; shift ;;
+    --dir=*)        DATA_DIR="${1#--dir=}"; DIR_SET=1 ;;
+    --image)        IMAGE="${2:?}"; shift ;;
+    --image=*)      IMAGE="${1#--image=}" ;;
+    --name)         NAME="${2:?}"; shift ;;
+    --name=*)       NAME="${1#--name=}" ;;
+    --publish)      PUBLISH="${2:?}"; shift ;;
+    --publish=*)    PUBLISH="${1#--publish=}" ;;
+    -e|--env)       ENV_NAME="${2:?--env needs a name}"; shift ;;
+    --env=*)        ENV_NAME="${1#--env=}" ;;
+    --git-publish)  GIT_PUBLISH="${2:?--git-publish needs a spec}"; shift ;;
+    --git-publish=*) GIT_PUBLISH="${1#--git-publish=}" ;;
+    --context)      CONTEXT="${2:?}"; shift ;;
+    --context=*)    CONTEXT="${1#--context=}" ;;
+    -h|--help)      [ ! -f "${BASH_SOURCE[0]}" ] \
+                      || sed -n '2,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+                    exit 0 ;;
+    --)             shift; CMDARGS+=("$@"); break ;;
+    -*)             case "$CMD" in
+                      logs|setup|exec) CMDARGS+=("$1") ;;
+                      *)               die "unknown option '$1'" ;;
+                    esac ;;
+    *)              if [ -z "$CMD" ]; then CMD="$1"; else CMDARGS+=("$1"); fi ;;
+  esac
+  shift
+done
+# No command = install — that's what the piped `curl | bash` run needs.
+[ -z "$CMD" ] && CMD=install
+
+docker_cmd=(docker)
+[ -z "$CONTEXT" ] || docker_cmd=(docker --context "$CONTEXT")
+
+container_state() {
+  "${docker_cmd[@]}" inspect "$NAME" --format '{{.State.Status}}' 2>/dev/null || true
+}
+
+resolve_publish() {
+  # `docker port NAME 5177/tcp` prints either `5177/tcp -> h:p` or a
+  # bare `h:p` depending on the daemon version — take the last field.
+  "${docker_cmd[@]}" port "$NAME" 5177/tcp 2>/dev/null \
+    | awk '{print $NF}' | head -1
+}
+
+wait_health() {
+  local i limit="${1:-240}"
+  for i in $(seq 1 "$limit"); do
+    if "${docker_cmd[@]}" exec "$NAME" curl -sf --max-time 2 \
+        http://127.0.0.1:8766/health >/dev/null 2>&1; then
+      note "healthy (http://$(resolve_publish)/)"
+      return 0
+    fi
+    [ "$((i % 30))" = 0 ] \
+      && note "waiting for director /health (${i}s) — first boot provisions the state dir"
+    sleep 1
+  done
+  note "/health never answered — 'blue logs' for details"
+  return 1
+}
+
+need_daemon() {
+  "${docker_cmd[@]}" info >/dev/null 2>&1 \
+    || die "docker daemon unreachable — start it first"
+}
+
+# is_registry_ref — a first /-component with '.' or ':' (or
+# 'localhost') is a registry host; anything else is a local ref.
+is_registry_ref() {
+  local first="${1%%/*}"
+  [ "$first" != "$1" ] \
+    && { [[ "$first" == *.* ]] || [[ "$first" == *:* ]] \
+         || [ "$first" = localhost ]; }
+}
+
+# spec_fingerprint — stable identity of the effective run config,
+# stored as the blue.release.spec label at `docker run` time and
+# compared on `up`. Dir, publish, env and image ref go in — never the
+# image id, so `update` doesn't by itself drift the spec.
+spec_fingerprint() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
+  else
+    printf '%s' "$1" | openssl dgst -sha256 | awk '{print $NF}'
+  fi
+}
+
+abs_dir() {
+  mkdir -p "$DATA_DIR"
+  DATA_DIR="$(cd "$DATA_DIR" && pwd)"
+}
+
+# adopt_container_dir — when --dir wasn't passed and a container
+# exists, its current /data mount IS the managed state dir: a
+# flag-less `up`/`update` must not remount back to the config default
+# and flip-flop the state the user just moved.
+adopt_container_dir() {
+  [ "$DIR_SET" = 1 ] && return 0
+  local m
+  m="$("${docker_cmd[@]}" inspect "$NAME" \
+    --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' \
+    2>/dev/null || true)"
+  [ -n "$m" ] && DATA_DIR="$m"
+  return 0   # trailing &&-lists return the test's status — set -e trap
+}
+
+# ensure_image — the image is obtained, never assumed: local refs are
+# reused; registry refs pull; BLUE_IMAGE_URL streams a prebuilt
+# tarball into docker load. Anything else needs a source build, which
+# is stack.sh's job — `blue` never builds.
+ensure_image() {
+  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 && return 0
+  if is_registry_ref "$IMAGE"; then
+    note "image $IMAGE not local — pulling"
+    "${docker_cmd[@]}" pull "$IMAGE"
+  elif [ -n "${BLUE_IMAGE_URL:-}" ]; then
+    say "image: streaming $BLUE_IMAGE_URL -> docker load"
+    curl -fsSL --max-time 300 "$BLUE_IMAGE_URL" | "${docker_cmd[@]}" load
+  else
+    die "image $IMAGE not local and not a registry ref — it has to be
+built from a checkout:
+  docker/release/stack.sh --image $IMAGE build
+(or point BLUE_IMAGE_URL at a prebuilt image tarball)"
+  fi
+}
+
+# =====================================================================
+# INSTALL — the same file installs itself.
+# =====================================================================
+
+# check_docker_install — CLI + reachable daemon, with OS-specific
+# install guidance (this path is itself under test).
+check_docker_install() {
+  local os
+  os="$(uname -s)"
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "blue: docker CLI not found." >&2
+    case "$os" in
+      Darwin)
+        cat >&2 <<'EOF'
+Install Docker Desktop for Mac:
+  https://docs.docker.com/desktop/setup/install/mac-install/
+or a lighter CLI runtime:
+  brew install colima docker && colima start
+EOF
+        ;;
+      Linux)
+        cat >&2 <<'EOF'
+Install Docker Engine:
+  https://docs.docker.com/engine/install/
+quick lane:
+  curl -fsSL https://get.docker.com | sh
+EOF
+        ;;
+      *)
+        echo "Get Docker: https://docs.docker.com/get-docker/" >&2 ;;
+    esac
+    exit 1
+  fi
+
+  if ! "${docker_cmd[@]}" info >/dev/null 2>&1; then
+    echo "blue: docker daemon unreachable." >&2
+    case "$os" in
+      Darwin)
+        cat >&2 <<'EOF'
+Start it first:
+  open -a Docker          # Docker Desktop
+  colima start            # colima
+EOF
+        ;;
+      Linux)
+        cat >&2 <<'EOF'
+Start it first:
+  sudo systemctl start docker    # systemd
+  sudo service docker start      # sysv
+EOF
+        ;;
+      *) echo "Start the docker daemon and re-run." >&2 ;;
+    esac
+    exit 1
+  fi
+  say "docker: $(docker version --format '{{.Client.Version}}' 2>/dev/null || echo ok), daemon reachable"
+}
+
+BLUE_BINDIR="$HOME/.local/bin"
+
+on_path() { case ":$PATH:" in *":$1:"*) return 0 ;; esac; return 1; }
+
+first_writable_path_dir() {
+  local d IFS=:
+  for d in $PATH; do
+    [ -d "$d" ] && [ -w "$d" ] && { echo "$d"; return; }
+  done
+  return 0   # empty output = nothing writable (trailing &&-list = set -e trap)
+}
+
+# self_install — put THIS file on PATH as `blue`. A run from a real
+# file (PATH copy, blue.sh's temp download) copies itself; a run with
+# no file behind it re-downloads from BLUE_URL. Marker-verified either
+# way. Runs first in install and can never fail it — a failed download
+# or unwritable target falls back to printing the recipe.
+self_install() {
+  mkdir -p "$BLUE_BINDIR" 2>/dev/null || true
+  local dir="$BLUE_BINDIR"
+  { [ -d "$dir" ] && [ -w "$dir" ]; } || dir="$(first_writable_path_dir)"
+  if [ -z "$dir" ]; then
+    say "can't write $BLUE_BINDIR and nothing on PATH is writable:"
+    say "  curl -fsSL $BLUE_URL -o $BLUE_BINDIR/blue && chmod +x $BLUE_BINDIR/blue"
+    return 0
+  fi
+  local target="$dir/blue" src="" self="${BASH_SOURCE[0]}"
+
+  if [ -f "$self" ] && grep -q 'blue.release.spec' "$self" 2>/dev/null; then
+    src="$(cd "$(dirname "$self")" && pwd)/$(basename "$self")"
+  else
+    local tmp
+    tmp="$(mktemp "${TMPDIR:-/tmp}/blue-manager.XXXXXX" 2>/dev/null || true)"
+    if [ -n "$tmp" ] \
+       && curl -fsSL --max-time 60 "$BLUE_URL" -o "$tmp" 2>/dev/null \
+       && grep -q 'blue.release.spec' "$tmp" 2>/dev/null; then
+      src="$tmp"
+    else
+      rm -f "$tmp"
+      say "couldn't fetch $BLUE_URL — install 'blue' by hand:"
+      say "  curl -fsSL $BLUE_URL -o $target && chmod +x $target"
+      return 0
+    fi
+  fi
+
+  # Identical re-install (or the installed `blue` re-run itself, where
+  # src IS the target and cp would fail) — nothing to do.
+  if cmp -s "$src" "$target" 2>/dev/null; then
+    say "'blue' already installed at $target"
+    return 0
+  fi
+  # An existing DIFFERENT 'blue' at the target is backed up, never
+  # clobbered silently; one elsewhere on PATH is only noted.
+  local backup=""
+  if { [ -e "$target" ] || [ -L "$target" ]; } \
+     && mv "$target" "$target.bak" 2>/dev/null; then
+    backup="$target.bak"
+  fi
+  if cp "$src" "$target" 2>/dev/null && chmod +x "$target"; then
+    say "installed: 'blue' -> $target"
+    [ -z "$backup" ] || say "  previous different 'blue' backed up -> $backup"
+    if ! on_path "$dir"; then
+      say "  warning: $dir is not on PATH — 'blue' won't resolve yet:"
+      say "  export PATH=\"$dir:\$PATH\"  (add it to your shell rc too)"
+    fi
+  else
+    say "couldn't install 'blue' to $target — by hand:"
+    say "  curl -fsSL $BLUE_URL -o $target && chmod +x $target"
+  fi
+  return 0
+}
+
+# write_config — pin the requested spec as `blue`'s defaults so later
+# bare `blue up` converges to THIS install without flags.
+write_config() {
+  local config_dir
+  config_dir="$(dirname "$CONFIG")"
+  mkdir -p "$config_dir"
+  cat > "$CONFIG" <<EOF
+# Written by 'blue install' — defaults for the blue release manager.
+BLUE_NAME=$NAME
+BLUE_IMAGE=$IMAGE
+BLUE_PUBLISH=$PUBLISH
+BLUE_DIR=$DATA_DIR
+BLUE_ENV=$ENV_NAME
+BLUE_GIT_PUBLISH=$GIT_PUBLISH
+BLUE_EXTRA_ENV=$EXTRA_ENV
+EOF
+  indent "config: $CONFIG"
+}
+
+# exec_setup — run blue-setup inside the container. Under `curl | bash`
+# stdin is the (exhausted) pipe — attach a real terminal when one
+# exists so the interactive checklist works in piped mode too. With no
+# terminal, stdin passes through untouched: a pipe feeding answers
+# (`printf ... | blue setup --only X`) must reach the setup, and an
+# already-closed pipe reads EOF which is the run-everything path.
+exec_setup() {
+  if { : < /dev/tty; } 2>/dev/null; then
+    "${docker_cmd[@]}" exec -it "$NAME" blue-setup "$@" < /dev/tty \
+      || say "setup needs a terminal — run: blue setup"
+  else
+    "${docker_cmd[@]}" exec -i "$NAME" blue-setup "$@" \
+      || say "setup needs a terminal — run: blue setup"
+  fi
+}
+
+cmd_install() {
+  check_docker_install
+  self_install
+  write_config
+  ensure_image
+  abs_dir
+  cmd_up
+
+  local hostport="${PUBLISH%:*}"; hostport="${hostport##*:}"
+  cat <<EOF
+>> $NAME is up
+   state      : $DATA_DIR
+   web client : http://localhost:$hostport/
+   logs       : blue logs
+EOF
+
+  [ "${BLUE_NO_SETUP:-}" = 1 ] || exec_setup
+
+  cat <<'EOF'
+>> done — manage with:
+     blue status     blue logs      blue setup
+     blue update     blue restart   blue down
+EOF
+}
+
+# =====================================================================
+# MANAGE
+# =====================================================================
+cmd_up() {
+  need_daemon
+  adopt_container_dir
+  abs_dir
+  local spec
+  spec="$(spec_fingerprint \
+    "$NAME|$IMAGE|$ENV_NAME|$PUBLISH|$GIT_PUBLISH|$EXTRA_ENV|$DATA_DIR")"
+
+  local state oldspec
+  state="$(container_state)"
+  case "$state" in
+    "") ;;
+    paused)
+      "${docker_cmd[@]}" unpause "$NAME" >/dev/null
+      wait_health; return 0 ;;
+    running|exited|created)
+      oldspec="$("${docker_cmd[@]}" inspect "$NAME" \
+        --format '{{index .Config.Labels "blue.release.spec"}}' \
+        2>/dev/null || true)"
+      if [ "$oldspec" != "$spec" ]; then
+        note "spec changed ($state) — rm + recreate on the same image"
+        cmd_down
+      elif [ "$state" = running ]; then
+        note "already up with the requested spec — nothing to do"
+        return 0
+      else
+        note "reusing stopped container (same spec)"
+        "${docker_cmd[@]}" start "$NAME" >/dev/null
+        wait_health; return 0
+      fi ;;
+    *)
+      note "container in state '$state' — rm + recreate"
+      cmd_down ;;
+  esac
+
+  ensure_image
+  local run_args=(run -d --init --name "$NAME" --hostname blue-director
+    -p "$PUBLISH" -e "BLUE_ENV=$ENV_NAME" -v "$DATA_DIR:/data")
+  [ -z "$GIT_PUBLISH" ] || run_args+=(-p "$GIT_PUBLISH")
+  local e
+  # EXTRA_ENV is a documented space-separated token list.
+  for e in $EXTRA_ENV; do run_args+=(-e "$e"); done
+  "${docker_cmd[@]}" "${run_args[@]}" \
+    -l "blue.release.spec=$spec" "$IMAGE" >/dev/null
+  wait_health
+}
+
+# refresh_image — update's "get the newest published image" lane:
+# registry refs pull, tarball overrides stream. A local ref can't be
+# pulled — it is rebuilt in a checkout by docker/release/stack.sh.
+refresh_image() {
+  if is_registry_ref "$IMAGE"; then
+    note "pulling $IMAGE"
+    "${docker_cmd[@]}" pull "$IMAGE"
+  elif [ -n "${BLUE_IMAGE_URL:-}" ]; then
+    say "image: streaming $BLUE_IMAGE_URL -> docker load"
+    curl -fsSL --max-time 300 "$BLUE_IMAGE_URL" | "${docker_cmd[@]}" load
+  else
+    die "a local image ref can only be refreshed by rebuilding it in a checkout:
+  docker/release/stack.sh --image $IMAGE build
+(or point BLUE_IMAGE_URL at a prebuilt image tarball)"
+  fi
+}
+
+cmd_update() {
+  need_daemon
+  [ -n "$(container_state)" ] || die "no container — 'blue up' first"
+  refresh_image
+  "${docker_cmd[@]}" image inspect "$IMAGE" >/dev/null 2>&1 \
+    || die "image $IMAGE not local — build or pull it first"
+  local want cur
+  want="$("${docker_cmd[@]}" image inspect "$IMAGE" --format '{{.Id}}')"
+  cur="$("${docker_cmd[@]}" inspect "$NAME" --format '{{.Image}}')"
+  if [ "$want" = "$cur" ]; then
+    note "already on the latest $IMAGE — nothing to do"
+    return 0
+  fi
+  adopt_container_dir
+  note "new image — recreating $NAME (state preserved on /data)"
+  cmd_down
+  cmd_up
+}
+
+cmd_down() {
+  [ -n "$(container_state)" ] || { note "no container"; return 0; }
+  "${docker_cmd[@]}" rm -f "$NAME" >/dev/null
+  note "container removed — state kept in $DATA_DIR"
+}
+
+cmd_stop() {
+  [ "$(container_state)" = running ] || die "container not running"
+  "${docker_cmd[@]}" stop "$NAME" >/dev/null
+  note "stopped — 'blue up' starts it again (same spec = start, not recreate)"
+}
+
+cmd_restart() {
+  [ -n "$(container_state)" ] || die "no container — 'blue up' first"
+  "${docker_cmd[@]}" restart "$NAME" >/dev/null
+  wait_health
+}
+
+cmd_status() {
+  local state
+  state="$(container_state)"
+  echo "container: ${state:-absent}   image: $IMAGE   publish: ${PUBLISH}   env: $ENV_NAME"
+  [ -n "$state" ] || return 0
+  local mdir
+  mdir="$("${docker_cmd[@]}" inspect "$NAME" \
+    --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' \
+    2>/dev/null || true)"
+  echo "mounts: ${mdir:-none} -> /data   web: http://$(resolve_publish)/"
+  [ "$state" = running ] || return 0
+  if "${docker_cmd[@]}" exec "$NAME" curl -sf --max-time 2 \
+      http://127.0.0.1:8766/health >/dev/null 2>&1; then
+    echo "health: ok"
+  else
+    echo "health: FAIL"
+  fi
+}
+
+cmd_logs() {
+  "${docker_cmd[@]}" logs "$NAME" "$@"
+}
+
+cmd_setup() {
+  [ "$(container_state)" = running ] || die "no running container — 'blue up' first"
+  exec_setup "$@"
+}
+
+cmd_doctor() {
+  echo "== blue doctor =="
+  if command -v docker >/dev/null 2>&1; then
+    echo "docker cli   : $(docker version --format '{{.Client.Version}}' 2>/dev/null || echo present)"
+  else
+    echo "docker cli   : MISSING — run 'blue install' for OS guidance"
+    return 1
+  fi
+  if "${docker_cmd[@]}" info >/dev/null 2>&1; then
+    echo "daemon       : reachable (context: $("${docker_cmd[@]}" context show 2>/dev/null || echo default))"
+    "${docker_cmd[@]}" info --format 'server       : {{.ServerVersion}} ({{.OSType}}/{{.Architecture}})' 2>/dev/null || true
+    "${docker_cmd[@]}" info --format 'resources    : {{.NCPU}} cpus, {{.MemTotal}} bytes' 2>/dev/null || true
+  else
+    echo "daemon       : unreachable"
+    return 1
+  fi
+  cmd_status
+}
+
+# cmd_version — which source build the image (and the running
+# container) carries: the image freezes the checkout identity into the
+# BLUE_REPO_* env at build time; the running director answers the same
+# stamp on /version.
+cmd_version() {
+  local env sha branch date state
+  env="$("${docker_cmd[@]}" image inspect "$IMAGE" \
+    --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null || true)"
+  sha="$(printf '%s\n' "$env" | sed -n 's/^BLUE_REPO_SHA=//p' | head -1)"
+  branch="$(printf '%s\n' "$env" | sed -n 's/^BLUE_REPO_BRANCH=//p' | head -1)"
+  date="$(printf '%s\n' "$env" | sed -n 's/^BLUE_REPO_DATE=//p' | head -1)"
+  echo "image    : $IMAGE (source ${branch:-unknown}@${sha:-unknown}, ${date:-unknown})"
+  state="$(container_state)"
+  if [ "$state" = running ]; then
+    local v
+    v="$("${docker_cmd[@]}" exec "$NAME" \
+      curl -sf --max-time 5 http://127.0.0.1:8766/version 2>/dev/null || true)"
+    [ -n "$v" ] || v='?'
+    echo "container: $v"
+  else
+    echo "container: ${state:-absent}"
+  fi
+}
+
+case "$CMD" in
+  install) cmd_install ;;
+  up)      cmd_up ;;
+  update)  cmd_update ;;
+  down)    cmd_down ;;
+  stop)    cmd_stop ;;
+  restart) cmd_restart ;;
+  status)  cmd_status ;;
+  # ${arr[@]+...}: bash 3.2 under `set -u` errors on "${arr[@]}" when
+  # the array is empty — the + guard expands to nothing instead.
+  logs)    cmd_logs ${CMDARGS[@]+"${CMDARGS[@]}"} ;;
+  setup)   cmd_setup ${CMDARGS[@]+"${CMDARGS[@]}"} ;;
+  doctor)  cmd_doctor ;;
+  version) cmd_version ;;
+  *)       die "unknown command '$CMD' (see --help)" ;;
+esac
