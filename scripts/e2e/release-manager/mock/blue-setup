@@ -6,7 +6,11 @@
 # so the whole install orchestration can be exercised without the real
 # stack. Copyable into blue-director as the documented test mock.
 #
-#   blue-setup                 interactive checklist menu
+#   blue-setup                 interactive whiptail TUI — the mock
+#                              doesn't stub the menu, so a TTY +
+#                              whiptail run drops to the checklist
+#                              with a note (same fallback contract)
+#   blue-setup --legacy        the line checklist (pre-TUI behavior)
 #   blue-setup --dry-run       print every action, write nothing
 #   blue-setup --only STEPS    comma list: admin,devin,claude,groq,
 #                              github,tailscale,agent,sudo
@@ -30,17 +34,29 @@ ENV_NAME="${BLUE_ENV:-prod}"
 DRY=0
 ONLY=""
 CHECK=0
+LEGACY=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --check)   CHECK=1 ;;
+    --legacy)  LEGACY=1 ;;
     --only)    ONLY="${2:?--only needs a step list}"; shift ;;
-    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option '$1'" >&2; exit 1 ;;
   esac
   shift
 done
+
+# Same mode gate as the real setup: a TTY with whiptail would open the
+# TUI — the mock doesn't stub the menu, so it notes and runs the
+# checklist (which is also what the real fallback produces without
+# whiptail/a TTY, and what --legacy forces).
+TUI=0
+if [ "$LEGACY" = 0 ] && [ -z "$ONLY" ] && [ "$CHECK" = 0 ] \
+   && [ -t 0 ] && command -v whiptail >/dev/null 2>&1; then
+  TUI=1
+fi
 
 if [ -d /data ]; then
   MOCK_VAULT="${MOCK_VAULT:-/data/mock-vault}"
@@ -346,6 +362,7 @@ $(slot_state blue-director GITHUB_TOKEN)"
 echo "blue-setup [mock] — env '$ENV_NAME' (vault: $REGISTRY)"
 [ "$CHECK" = 1 ] && { cmd_check; exit $?; }
 [ "$DRY" = 1 ] && echo "== dry run: nothing will be written =="
+[ "$TUI" = 1 ] && echo "== [mock] whiptail TUI — running the checklist instead ==" || true
 [ -n "$ONLY" ] || menu_pick
 [ "$ONLY" = "none" ] && { echo ">> nothing selected — done"; exit 0; }
 for key in "${MENU_KEYS[@]}"; do

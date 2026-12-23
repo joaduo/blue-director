@@ -29,7 +29,7 @@ command — docker preflight (with OS-specific missing-docker guidance)
 → self-install to `~/.local/bin/blue` → pin the run spec to
 `~/.config/blue-director/blue.conf` → obtain the image (registry pull,
 or `BLUE_IMAGE_URL` tarball) → `docker run` → wait for `/health` → the
-interactive `blue-setup` checklist. Re-running converges — it never
+interactive `blue-setup` UI. Re-running converges — it never
 duplicates a container.
 
 From then on the same file is the manager:
@@ -39,6 +39,7 @@ blue status     blue logs       blue setup
 blue update     blue restart    blue down   blue up
 blue doctor     blue version    blue update installer
 blue space      blue freespace  blue uninstall
+blue url        blue open       blue open tailscale
 ```
 
 `up` converges to the requested spec — absent: create+boot; stopped
@@ -52,6 +53,15 @@ only if the image id moved — state survives on the `/data` mount.
 it re-downloads `BLUE_URL`, marker-verifies it and swaps it in (a
 differing existing `blue` moves to `blue.bak`) — the image update
 never rewrites the manager.
+
+`blue url` prints every access URL — the localhost publish plus the
+tailnet URL when the stack is published on Tailscale (resolved inside
+the container from `tailscale serve status`, the same derivation the
+launcher uses). `blue open` opens the localhost URL in the host
+browser (`open` on macOS, `xdg-open` on Linux — a clear message when
+neither exists); `blue open tailscale` opens the tailnet URL instead
+and errors when nothing is published. `open` prints both URLs first
+either way, so every endpoint is visible regardless of which opens.
 
 The lifecycle verbs own teardown and disk: `space` is a read-only
 report (managed image size, container writable layer, resolved state
@@ -68,9 +78,9 @@ message names it and the `rm -rf` to run by hand — unless
 the way `down`/`status` do (the live container's `/data` mount wins
 over the pinned `--dir`) and stay idempotent.
 
-The setup checklist at the end of install is interactive — under
+The setup UI at the end of install is interactive — under
 `curl | bash` stdin is the pipe, so when a real terminal still exists
-`blue` attaches `docker exec -it` to `/dev/tty` and the checklist works
+`blue` attaches `docker exec -it` to `/dev/tty` and the setup works
 normally. With no terminal at all the install is fully
 non-interactive-safe: it never auto-execs the setup (an exhausted
 stdin inside `blue-setup` aborts with guidance rather than running
@@ -237,15 +247,29 @@ host.
 ## First-run setup (`blue-setup`)
 
 `docker exec -it blue-director blue-setup` — interactive, idempotent.
-On a TTY it opens a **checklist**: pick the steps to run by number or
-name (`1,2,3`, `all`, `none`; blank keeps just the admin login). Agent
-auth is opt-in one CLI at a time, Tailscale is opt-in — nothing runs
-that you didn't select. `--dry-run` prints actions without writing,
-`--only admin,devin,...` runs a subset non-interactively. A non-tty
-stdin carrying no selection (an exhausted pipe, `</dev/null`) aborts
-with a run-it-from-a-terminal message instead of auto-running every
-step — interactive steps never execute unprompted; `--dry-run` still
-walks them all, printing only.
+On a TTY with `whiptail` installed (the image ships it) it opens a
+**text-UI menu**: each row is a step with its live state (`[key set]`,
+`[published]`, `[off]`…), picking a row drops to a plain console
+moment that runs the step (the same `step_*` functions either way —
+steps that drive real CLIs like `devin auth login` or `tailscale up`
+keep their tty interaction), and the menu repaints with the refreshed
+state. Quitting prints a **run summary** — what changed this session —
+then offers the queued service restarts in one warned batch
+(`blue-launch -r` on the affected windows: the client/director/voice
+for the tailnet allow-lists, the agent sidecars for freshly enrolled
+credentials) and closes with the **access URLs** (the localhost
+publish plus the tailnet URL when published).
+`--legacy` pins the old **line checklist** instead — pick steps by
+number or name (`1,2,3`, `all`, `none`; blank keeps just the admin
+login). The checklist is also the automatic fallback when whiptail is
+missing or stdin is no TTY. Agent auth is opt-in one CLI at a time,
+Tailscale is opt-in — nothing runs that you didn't select.
+`--dry-run` prints actions without writing, `--only admin,devin,...`
+runs a subset non-interactively (an explicit list drives the line
+pipeline in either mode). A non-tty stdin carrying no selection (an
+exhausted pipe, `</dev/null`) aborts with a run-it-from-a-terminal
+message instead of auto-running every step — interactive steps never
+execute unprompted; `--dry-run` still walks them all, printing only.
 Every token lands in the **same** Port Keeper vault the `/secrets`
 endpoints and the Credentials UI use — one secrets path:
 
@@ -269,13 +293,18 @@ endpoints and the Credentials UI use — one secrets path:
   These destination-scoped names are what the prompts ask for; the
   keeper slot names are unchanged.
 - **tailscale** *(optional)* — `tailscale up` (prints the auth URL to
-  open), then publishes the stack with `tailscale serve` on the chosen
+  open; in the TUI a join-time input names the node —
+  `tailscale up --hostname=<name>`, default `blue-director`, and once
+  joined the name is read-only — renaming a joined node is
+  `tailscale set --hostname`), then publishes the stack with
+  `tailscale serve` on the chosen
   https port (`/` client, `/agent` director) — the port persists as
   `RELEASE_TS_PORT` in the lane file (`release.env`/`docker-single.env`,
   see below), so `docker restart` re-publishes automatically:
   `launch.sh` passes it as `--ts-port` and the launcher re-applies the
   mounts on every boot. The step finishes by bouncing the client,
-  director and voice windows (`blue-launch -r web,dr,vo`) so the
+  director and voice windows (`blue-launch -r web,dr,vo`; the TUI
+  queues it into the exit summary's restart batch) so the
   Host/Origin allow-lists — baked at window build — pick up the
   just-published tailnet name (the launcher derives it live from
   tailscaled; Caddy does no Host check). Userspace networking means
@@ -292,7 +321,8 @@ endpoints and the Credentials UI use — one secrets path:
 
 After a credential enrolls (devin or claude), the script offers to
 switch `agent.secretary.agent` off the seeded `echo` in one step and
-then restart the agent sidecars (`blue-launch -r sec,wk`) so the fresh
+then restart the agent sidecars (`blue-launch -r sec,wk`; the TUI
+queues it for the exit batch) so the fresh
 vault secret is exported into their env — say no and it stays manual:
 `blue-setup --only agent` later, `blue-launch -r sec,wk` to load creds.
 An explicit non-echo choice is never clobbered by a later enrollment.

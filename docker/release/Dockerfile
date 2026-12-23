@@ -61,7 +61,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-venv pipx \
     build-essential pkg-config \
     libportaudio2 libsndfile1 libopus0 ffmpeg \
-    jq ripgrep less \
+    jq ripgrep less whiptail \
  && rm -rf /var/lib/apt/lists/*
 
 # Node — official tarball + pnpm under /usr/local (same pin as

@@ -143,8 +143,13 @@ class FakeDocker:
         docker.write_text("""#!/bin/bash
 echo "docker $*" >> "$DOCKER_LOG"
 case "$1" in
-  # blue-setup execs (-it or -i) fail on demand — health execs stay 0
-  exec) case "$*" in *-it*|*blue-setup*) exit "${DOCKER_FAKE_EXEC_RC:-0}" ;; esac ;;
+  exec) case "$*" in
+    # blue-setup execs (-it or -i) fail on demand — health execs stay 0
+    *-it*|*blue-setup*) exit "${DOCKER_FAKE_EXEC_RC:-0}" ;;
+    # `blue url`/`open`'s in-container resolver (exec -i … bash -s) —
+    # print the canned tailnet URL
+    *"bash -s"*) printf '%s' "${DOCKER_FAKE_TS_URL:-}" ;;
+  esac ;;
 esac
 if [ -n "${DOCKER_FAKE_STATE:-}" ]; then
   S="$DOCKER_FAKE_STATE"
@@ -1039,6 +1044,190 @@ class TestBlueUpdateInstaller(unittest.TestCase):
         self.blue.parent.mkdir(parents=True, exist_ok=True)
         self.run_update("installer")
         self.assertFalse(self.fake.log.exists())
+
+
+class TestBlueUrlOpen(unittest.TestCase):
+    """`blue url` / `blue open` — the localhost publish plus the
+    tailnet URL resolved inside the container (the fake docker prints
+    a canned URL for the `bash -s` resolver exec). `open` picks the
+    lane and hands it to a stubbed `open`/`xdg-open`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="blue-url-")
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = FakeDocker(Path(self.tmp.name))
+        self.state = Path(self.tmp.name) / "docker-state"
+        self.open_log = Path(self.tmp.name) / "open.log"
+
+    def run_blue(self, *args, state=False, **overrides):
+        env = self.fake.env(**overrides)
+        if state:
+            env["DOCKER_FAKE_STATE"] = str(self.state)
+        return subprocess.run(
+            ["bash", str(BLUE), *args], env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=30)
+
+    def boot(self):
+        """A running container with the default 8080:5177 publish."""
+        r = self.run_blue("up", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def add_opener(self):
+        opener = self.fake.bin / "open"
+        opener.write_text("""#!/bin/sh
+echo "open $*" >> "$OPEN_LOG"
+""")
+        opener.chmod(0o755)
+
+    def test_url_localhost_only_without_container(self):
+        r = self.run_blue("url")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("local   : http://localhost:8080/", r.stdout)
+        self.assertNotIn("tailnet", r.stdout)
+
+    def test_url_tailnet_when_published(self):
+        self.boot()
+        r = self.run_blue("url", state=True,
+                          DOCKER_FAKE_TS_URL="https://box.ts.net:8443")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("local   : http://localhost:8080/", r.stdout)
+        self.assertIn("tailnet : https://box.ts.net:8443", r.stdout)
+
+    def test_open_localhost_default(self):
+        self.boot()
+        self.add_opener()
+        r = self.run_blue("open", state=True,
+                          OPEN_LOG=str(self.open_log))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("open http://localhost:8080/",
+                      self.open_log.read_text())
+
+    def test_open_tailscale_picks_tailnet_lane(self):
+        self.boot()
+        self.add_opener()
+        r = self.run_blue("open", "tailscale", state=True,
+                          OPEN_LOG=str(self.open_log),
+                          DOCKER_FAKE_TS_URL="https://box.ts.net:8443")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # Both URLs print first even though only the tailnet one opens.
+        self.assertIn("local   : http://localhost:8080/", r.stdout)
+        self.assertIn("tailnet : https://box.ts.net:8443", r.stdout)
+        self.assertIn("open https://box.ts.net:8443",
+                      self.open_log.read_text())
+
+    def test_open_tailscale_flag_alias(self):
+        self.boot()
+        self.add_opener()
+        r = self.run_blue("open", "--tailscale", state=True,
+                          OPEN_LOG=str(self.open_log),
+                          DOCKER_FAKE_TS_URL="https://box.ts.net:8443")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("open https://box.ts.net:8443",
+                      self.open_log.read_text())
+
+    def test_open_tailscale_unpublished_dies(self):
+        self.boot()
+        self.add_opener()
+        r = self.run_blue("open", "tailscale", state=True,
+                          OPEN_LOG=str(self.open_log))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no tailnet publish", r.stderr)
+        self.assertFalse(self.open_log.exists())
+
+    def test_open_no_opener_prints_message(self):
+        self.boot()
+        # A PATH with docker and passthroughs for the pipeline tools
+        # `resolve_publish` invokes — but neither `open` nor
+        # `xdg-open` (both live in /usr/bin on the dev host).
+        stub = self.fake.home / "stub"
+        stub.mkdir()
+        for name in ("awk", "head"):
+            (stub / name).write_text("#!/bin/sh\nexec cat\n")
+            (stub / name).chmod(0o755)
+        (stub / "docker").write_text(
+            (self.fake.bin / "docker").read_text())
+        (stub / "docker").chmod(0o755)
+        r = self.run_blue("open", state=True,
+                          PATH=f"{stub}:/bin")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no browser opener", r.stdout)
+
+
+class TestContainerTsUrlInner(unittest.TestCase):
+    """The in-container tailnet URL resolver `blue` pipes into
+    `docker exec … bash -s`: lane-file TS_PORT + serve-status block
+    match, Self.DNSName fallback, empty without a lane port."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ts-url-")
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        conf = self.home / ".config" / "blue-director"
+        conf.mkdir(parents=True)
+        self.lane = conf / "release.env"
+        bindir = self.home / "bin"
+        bindir.mkdir()
+        (bindir / "tailscale").write_text("""#!/bin/sh
+case "$1" in
+  serve)
+    [ "${2:-}" = status ] && printf '%s' "${TS_SERVE:-}" ;;
+  status)
+    [ "${2:-}" = "--json" ] && printf '%s' "${TS_JSON:-}" || exit 0 ;;
+esac
+exit 0
+""")
+        (bindir / "tailscale").chmod(0o755)
+        # The resolver body — lifted out of the `docker exec bash -s`
+        # heredoc so the test runs exactly what the manager pipes in.
+        text = BLUE.read_text()
+        body = text.index("\n", text.index("bash -s <<'EOS'")) + 1
+        self.script = Path(self.tmp.name) / "resolve.sh"
+        self.script.write_text(text[body:text.index("\nEOS", body)])
+
+    def resolve(self, lane=None, serve="", json_out="", env_name="prod"):
+        if lane is not None:
+            self.lane.write_text(lane)
+        return subprocess.run(
+            ["bash", str(self.script)],
+            env={"HOME": str(self.home),
+                 "PATH": f"{self.home}/bin:/usr/bin:/bin",
+                 "TS_SERVE": serve, "TS_JSON": json_out},
+            capture_output=True, text=True, timeout=30)
+
+    def test_serve_status_port_match(self):
+        r = self.resolve(
+            lane="RELEASE_TS_PORT=8443\n",
+            serve="https://box.ts.net:8443 (tailnet only)\n"
+                  "|-- / proxy http://127.0.0.1:5177\n")
+        self.assertEqual(r.stdout, "https://box.ts.net:8443")
+
+    def test_other_port_blocks_ignored(self):
+        r = self.resolve(
+            lane="RELEASE_TS_PORT=8443\n",
+            serve="https://box.ts.net:443 (tailnet only)\n")
+        # falls to the Self.DNSName + lane port derivation
+        self.assertEqual(r.stdout, "")
+        r = self.resolve(
+            lane="RELEASE_TS_PORT=8443\n",
+            serve="https://box.ts.net:443 (tailnet only)\n",
+            json_out='{"Self": {"DNSName": "box.ts.net."}}')
+        self.assertEqual(r.stdout, "https://box.ts.net:8443")
+
+    def test_dnsname_fallback(self):
+        r = self.resolve(
+            lane="RELEASE_TS_PORT=443\n",
+            json_out='{"Self": {"DNSName": "box.ts.net."}}')
+        self.assertEqual(r.stdout, "https://box.ts.net:443")
+
+    def test_no_lane_port_prints_nothing(self):
+        r = self.resolve(lane="RELEASE_ENV=prod\n")
+        self.assertEqual(r.stdout, "")
+
+    def test_no_tailscale_prints_nothing(self):
+        (self.home / "bin" / "tailscale").unlink()
+        r = self.resolve(lane="RELEASE_TS_PORT=8443\n")
+        self.assertEqual(r.stdout, "")
 
 
 if __name__ == "__main__":

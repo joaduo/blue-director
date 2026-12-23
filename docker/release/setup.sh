@@ -6,7 +6,11 @@
 # secrets path for the whole system. Idempotent: re-running refreshes
 # only what you re-enter; blank answers keep the current value.
 #
-#   blue-setup                 interactive checklist menu
+#   blue-setup                 interactive whiptail TUI (a TTY with
+#                              whiptail installed) — falls back to the
+#                              line checklist when whiptail is absent
+#                              or stdin is no TTY
+#   blue-setup --legacy        the line checklist (pre-TUI behavior)
 #   blue-setup --dry-run       print every action, write nothing
 #   blue-setup --only STEPS    comma list: admin,devin,claude,groq,
 #                              github,tailscale,agent,sudo
@@ -16,11 +20,15 @@
 #                              failed probe; unset secrets report
 #                              only)
 #
-# With a TTY and no --only, blue-setup opens a checklist — pick the
-# steps to run (agent auth is opt-in, one CLI at a time; Tailscale is
-# opt-in). With no TTY a selection must arrive on stdin or via --only:
-# an exhausted pipe aborts with guidance — interactive steps never run
-# unprompted. --dry-run still walks every step (prints only).
+# The TUI is a persistent menu: each row shows the step's live state,
+# picking a row drops out to a console moment running the same step_*
+# the legacy checklist drives, and quitting prints a change summary,
+# offers the queued service restarts and lists the access URLs.
+# --only is an explicit step list — it runs the line pipeline in
+# either mode. With no TTY a selection must arrive on stdin or via
+# --only: an exhausted pipe aborts with guidance — interactive steps
+# never run unprompted. --dry-run still walks every step (prints
+# only).
 #
 # Vault slots (file-mode keeper — writes go straight to registry.yaml;
 # the :3000 daemon hot-reloads it):
@@ -96,17 +104,59 @@ GROUP=blue-director
 DRY=0
 ONLY=""
 CHECK=0
+LEGACY=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --check)   CHECK=1 ;;
+    --legacy)  LEGACY=1 ;;
     --only)    ONLY="${2:?--only needs a step list}"; shift ;;
-    -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option '$1'" >&2; exit 1 ;;
   esac
   shift
 done
+
+# TUI — the default front end: a persistent whiptail menu over the
+# same step_* functions the legacy checklist walks. It engages only
+# for a bare interactive run: --legacy pins the checklist, --only is
+# an explicit step list (line pipeline in either mode), --check is
+# read-only, and a missing whiptail or a non-TTY stdin falls back so
+# pipes/`--only`/the e2e mock keep working unchanged. Steps run in a
+# console moment (the menu is a whiptail process that exits before the
+# step runs), so their reads/prompts need no porting — TUI mode only
+# changes how restarts are offered (queued to the exit summary instead
+# of inline prompts) and adds the tailnet hostname input.
+TUI=0
+if [ "$LEGACY" = 0 ] && [ -z "$ONLY" ] && [ "$CHECK" = 0 ] \
+   && [ -t 0 ] && command -v whiptail >/dev/null 2>&1; then
+  TUI=1
+fi
+RESULT=""            # a step's one-line outcome — recorded in CHANGES
+STEP_RAN=""          # space-separated keys that ran this session
+CHANGES=""           # newline-joined "<key>: <result>" exit summary
+RESTART_WINDOWS=""   # space-separated launcher window ids to restart
+RESTART_REASONS=""   # newline-joined "windows — why" exit-summary rows
+
+# mark_ran/add_change — session bookkeeping the exit summary renders.
+mark_ran()   { case " $STEP_RAN " in *" $1 "*) ;; *) STEP_RAN="$STEP_RAN $1" ;; esac; }
+add_change() { CHANGES="${CHANGES:+$CHANGES
+}$1: $2"; }
+
+# need_restart WINDOWS REASON — queue service restarts for the exit
+# summary (the TUI batches them into one warned blue-launch -r instead
+# of the steps' inline offers; WINDOWS is a csv like "web,dr,vo").
+need_restart() {
+  local w
+  for w in ${1//,/ }; do
+    case " $RESTART_WINDOWS " in
+      *" $w "*) ;; *) RESTART_WINDOWS="$RESTART_WINDOWS $w" ;;
+    esac
+  done
+  RESTART_REASONS="${RESTART_REASONS:+$RESTART_REASONS
+}$1 — $2"
+}
 
 # ---------------------------------------------------------------------
 # Agent registry — each ACP-compatible agent CLI is one "key|bin|label"
@@ -215,9 +265,16 @@ PY
 
 # offer_sidecar_restart — a freshly enrolled vault credential only
 # reaches the ACP backends after the sidecars re-export it at boot.
+# TUI mode queues the bounce for the exit summary's warned batch
+# instead of prompting mid-step.
 offer_sidecar_restart() {
   if [ "$DRY" = 1 ]; then
     say "dry-run: blue-launch -r sec,wk"
+    return 0
+  fi
+  if [ "$TUI" = 1 ]; then
+    need_restart "sec,wk" "sidecars export vault creds at boot"
+    note "sidecar restart queued — offered once at exit"
     return 0
   fi
   if [ -t 0 ]; then
@@ -363,6 +420,7 @@ step_admin() {
   printf '%s' "$pass" | port-keeper client hash "$user" \
     | port-keeper client set "$user"
   note "user '$user' enrolled — log in to the web client with it"
+  RESULT="web login '$user' password set"
 }
 
 # devin_harvest_key — pull the API token `devin auth login` stored in
@@ -397,6 +455,7 @@ step_devin() {
           if [ -n "$harvested" ]; then
             printf '%s' "$harvested" | vault_write shared/blue-agent DEVIN_API_KEY
             note "login token harvested → vault DEVIN_API_KEY"
+            RESULT="DEVIN_API_KEY enrolled"
             offer_agent_apply devin
             return 0
           fi
@@ -410,6 +469,7 @@ step_devin() {
   prompt_secret k "   DEVIN_API_KEY"
   [ -n "$k" ] || { note "skipped"; return 0; }
   printf '%s' "$k" | vault_write shared/blue-agent DEVIN_API_KEY
+  RESULT="DEVIN_API_KEY enrolled"
   offer_agent_apply devin
 }
 
@@ -434,8 +494,12 @@ step_claude() {
   prompt_secret k "   token value (blank = skip)"
   [ -n "$k" ] || { note "skipped"; return 0; }
   case "$which" in
-    api|API|anthropic) printf '%s' "$k" | vault_write shared/blue-agent ANTHROPIC_API_KEY ;;
-    *)                 printf '%s' "$k" | vault_write shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN ;;
+    api|API|anthropic)
+      printf '%s' "$k" | vault_write shared/blue-agent ANTHROPIC_API_KEY
+      RESULT="ANTHROPIC_API_KEY enrolled" ;;
+    *)
+      printf '%s' "$k" | vault_write shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN
+      RESULT="oauth token enrolled" ;;
   esac
   offer_agent_apply claude
 }
@@ -447,6 +511,7 @@ step_groq() {
   prompt_secret k "   GROQ_API_KEY"
   [ -n "$k" ] || { note "skipped"; return 0; }
   printf '%s' "$k" | vault_write blue-director GROQ_API_KEY
+  RESULT="GROQ_API_KEY set"
 }
 
 step_github() {
@@ -456,14 +521,21 @@ step_github() {
   note "GITHUB_TOKEN_DIRECTOR → director role (project_create remote minting)"
   note "GH_TOKEN_SECRETARY → secagent role (the secretary's own pushes"
   note "only; workers never see it)"
-  local k=""
+  local k="" wrote=""
   is_set blue-director GITHUB_TOKEN && note "GITHUB_TOKEN_DIRECTOR currently set"
   prompt_secret k "   GITHUB_TOKEN_DIRECTOR (blank = skip)"
-  [ -z "$k" ] || printf '%s' "$k" | vault_write blue-director GITHUB_TOKEN
+  if [ -n "$k" ]; then
+    printf '%s' "$k" | vault_write blue-director GITHUB_TOKEN
+    wrote="director"
+  fi
   k=""
   is_set blue-agent-secretary GH_TOKEN && note "GH_TOKEN_SECRETARY currently set"
   prompt_secret k "   GH_TOKEN_SECRETARY (blank = skip)"
-  [ -z "$k" ] || printf '%s' "$k" | vault_write blue-agent-secretary GH_TOKEN
+  if [ -n "$k" ]; then
+    printf '%s' "$k" | vault_write blue-agent-secretary GH_TOKEN
+    wrote="${wrote:+$wrote + }secretary"
+  fi
+  [ -n "$wrote" ] && RESULT="push token(s) set: $wrote"
   return 0
 }
 
@@ -480,11 +552,34 @@ step_tailscale() {
     return 0
   fi
   if tailscale status >/dev/null 2>&1; then
+    # Joined: the machine name is read-only here — renaming a joined
+    # node is `tailscale set --hostname`, not a join-time flag.
     note "already logged in: $(tailscale status --self --peers=false 2>/dev/null | head -1)"
+    [ "$TUI" = 1 ] && \
+      note "rename a joined node with 'tailscale set --hostname'" || true
   else
+    local up_args=()
+    if [ "$TUI" = 1 ]; then
+      # The tailnet machine name is join-time only — ask once (the
+      # input keeps "blue-director" as its editable default; the name
+      # must be unique in the tailnet).
+      local ts_name
+      ts_name="$(whiptail --title "blue-setup — tailscale" \
+        --inputbox "Name this node on the tailnet:" \
+        10 60 "blue-director" 3>&1 1>&2 2>&3)" \
+        || { note "cancelled"; return 0; }
+      up_args+=(--hostname="${ts_name:-blue-director}")
+    fi
     note "running 'tailscale up' — open the printed auth URL in a browser"
     note "(or pass an auth key: tailscale up --auth-key=tskey-...)"
-    if [ "$DRY" = 1 ]; then say "dry-run: tailscale up"; else tailscale up || note "tailscale up failed"; fi
+    if [ "$DRY" = 1 ]; then
+      say "dry-run: tailscale up ${up_args[*]}"
+    else
+      # ${arr[@]+...}: bash 3.2 under `set -u` errors on "${arr[@]}"
+      # when the array is empty — the + guard expands to nothing.
+      tailscale up ${up_args[@]+"${up_args[@]}"} \
+        || note "tailscale up failed"
+    fi
   fi
   # Publish: the launcher mounts / (client) + /agent (director) +
   # /voice on the tailnet port; persist the port so boots re-publish.
@@ -498,6 +593,7 @@ step_tailscale() {
   tailscale status >/dev/null 2>&1 || { note "not logged in — skipped"; return 0; }
   lane_set "RELEASE_TS_PORT=$ts_port"
   blue-launch -s tail --ts-port "$ts_port" || true
+  RESULT="tailnet published on :$ts_port"
   # The Host/Origin allow-lists bake at window build — bounce the
   # client (vite's Host check on the --preview fallback lane; Caddy
   # does no Host check) plus the OriginGate-gated director + voice so
@@ -505,9 +601,15 @@ step_tailscale() {
   # derives it live from tailscaled; lane_set above gives this run
   # --ts-port). The watchdog's `-s` probe converges on the same rebuilt
   # command — a no-op for running services — so it doesn't fight the
-  # restarts.
-  blue-launch -r web,dr,vo >/dev/null 2>&1 || true
-  note "published — 'blue-launch -S tail' shows the tailnet URL"
+  # restarts. TUI mode queues the bounce for the exit summary's warned
+  # batch; legacy restarts inline.
+  if [ "$TUI" = 1 ]; then
+    need_restart "web,dr,vo" "Host/Origin allow-lists pick up the tailnet name"
+    note "published — the allow-list restart is queued for exit"
+  else
+    blue-launch -r web,dr,vo >/dev/null 2>&1 || true
+    note "published — 'blue-launch -S tail' shows the tailnet URL"
+  fi
 }
 
 step_agent() {
@@ -531,6 +633,7 @@ step_agent() {
     return 0
   fi
   set_secretary_agent "$pick"
+  RESULT="secretary agent → $pick"
   # A real agent needs its credential exported at sidecar boot — offer
   # the bounce (echo needs nothing).
   [ "$pick" = "echo" ] || offer_sidecar_restart
@@ -556,6 +659,7 @@ step_sudo() {
     return 0
   fi
   lane_set "RELEASE_SUDO=$pick"
+  RESULT="passwordless sudo $pick"
   # The reconcile itself needs root — this unprivileged pass can't
   # touch /etc/sudoers.d. When sudo is already enabled `sudo -n`
   # applies the change inline; otherwise the invoking root wrapper
@@ -640,13 +744,206 @@ $(slot_state blue-director GITHUB_TOKEN)"
 }
 
 # ---------------------------------------------------------------------
+# TUI — the whiptail front end. A persistent menu mirrors MENU_KEYS
+# with each row's live state (step_state); picking a row clears to a
+# console moment and runs the same step_* function the legacy
+# checklist uses. Steps that drive real CLIs (devin/claude auth,
+# `tailscale up`) work unchanged — whiptail isn't running while the
+# step owns the terminal.
+
+# ts_self_name — the node's tailnet DNS name ("" before join).
+ts_self_name() {
+  tailscale status --self --peers=false 2>/dev/null \
+    | awk 'NR==1 {print $2}' || true
+}
+
+# step_state KEY — the one-line live state the menu row shows (and the
+# "per-step result" the plan wants: re-rendered after every run).
+step_state() {
+  case "$1" in
+    admin)
+      local n
+      n="$(port-keeper client list 2>/dev/null \
+        | grep -vc '^no clients$' || true)"
+      echo "clients: ${n:-0}" ;;
+    devin)
+      is_set shared/blue-agent DEVIN_API_KEY \
+        && echo "key set" || echo "unset" ;;
+    claude)
+      local s=""
+      is_set shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN && s="oauth"
+      is_set shared/blue-agent ANTHROPIC_API_KEY \
+        && s="${s:+$s + }api key"
+      echo "${s:-unset}" ;;
+    groq)
+      is_set blue-director GROQ_API_KEY \
+        && echo "key set" || echo "unset" ;;
+    github)
+      local d=unset s=unset
+      is_set blue-director GITHUB_TOKEN && d=set
+      is_set blue-agent-secretary GH_TOKEN && s=set
+      echo "director: $d, secretary: $s" ;;
+    tailscale)
+      if ! command -v tailscale >/dev/null 2>&1; then
+        echo "not installed"
+      elif ! pgrep -x tailscaled >/dev/null 2>&1; then
+        echo "tailscaled down"
+      elif ! tailscale status >/dev/null 2>&1; then
+        echo "not logged in"
+      elif tailscale serve status 2>/dev/null | grep -q '^https://'; then
+        echo "published ($(ts_self_name))"
+      else
+        echo "logged in ($(ts_self_name)) — not published"
+      fi ;;
+    agent) echo "current: $(secretary_agent)" ;;
+    sudo)
+      [ -f /etc/sudoers.d/blue ] && echo "on" || echo "off" ;;
+    *) echo "" ;;
+  esac
+}
+
+# tui_menu — paint the main menu; prints the picked tag (empty/ESC =
+# quit). check and quit are pseudo-entries outside MENU_KEYS.
+tui_menu() {
+  local items=() key st
+  for key in "${MENU_KEYS[@]}"; do
+    st="$(step_state "$key")"
+    case " $STEP_RAN " in *" $key "*) st="$st · ran" ;; esac
+    items+=("$key" "$(menu_label "$key")  [$st]")
+  done
+  items+=("check" "read-only verify report (the --check surface)")
+  items+=("quit"  "finish — change summary, restarts, access URLs")
+  whiptail --title "blue-setup — env '$ENV_NAME'" \
+    --menu "Run a step; its [state] refreshes after each one." \
+    24 78 16 "${items[@]}" 3>&1 1>&2 2>&3
+}
+
+# tui_console CMD — drop out of the menu to a clear console, run the
+# command (the step's own prompts + any real CLI output work on the
+# tty), then wait before repainting.
+tui_console() {
+  clear
+  "$@"
+  local rc=$?
+  echo
+  read -rp "   press Enter to return to the menu" _ || true
+  return "$rc"
+}
+
+# tui_run KEY — one step in its console moment; records the session
+# bookkeeping the exit summary renders.
+tui_run() {
+  local key="$1"
+  RESULT=""
+  if tui_console "step_$key"; then
+    mark_ran "$key"
+    [ -n "$RESULT" ] && add_change "$key" "$RESULT"
+  else
+    add_change "$key" "FAILED"
+  fi
+  return 0
+}
+
+# ts_url — the published tailnet URL ("" when not published): the
+# serve-status block bound to the persisted lane port, or the node's
+# Self.DNSName + that port when the mount predates this boot (the same
+# derivation blauncher's ts_url/ts_client_host use).
+ts_url() {
+  local ts_port="${RELEASE_TS_PORT:-${DOCKER_SINGLE_TS_PORT:-}}"
+  [ -n "$ts_port" ] || return 0
+  command -v tailscale >/dev/null 2>&1 || return 0
+  tailscale status >/dev/null 2>&1 || return 0
+  local url
+  url="$(tailscale serve status 2>/dev/null | awk -v p="$ts_port" '
+    /^https:\/\// {
+      h=$1; sub("^https://", "", h)
+      n=split(h, a, ":"); hp=(n > 1 ? a[n] : "443")
+      if (hp == p) { print $1; exit }
+    }')"
+  if [ -z "$url" ]; then
+    local dns
+    dns="$(tailscale status --json 2>/dev/null \
+      | sed -n 's/.*"DNSName":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+    [ -n "$dns" ] && url="https://${dns%.}:$ts_port"
+  fi
+  printf '%s' "$url"
+}
+
+# print_urls — the final access URLs: the local publish
+# (BLUE_SETUP_CLIENT_PORT is the host publish port the `blue`/`stack.sh`
+# managers inject on the exec; a bare `docker exec` falls back to the
+# container port) plus the tailnet URL when the stack is published.
+print_urls() {
+  echo
+  echo "  access URLs:"
+  echo "    local    : http://localhost:${BLUE_SETUP_CLIENT_PORT:-5177}/"
+  local url
+  url="$(ts_url)"
+  [ -n "$url" ] && echo "    tailnet  : $url"
+  return 0
+}
+
+# tui_finish — the exit screen: what changed this run, which service
+# windows restart because of it (warned, then one blue-launch -r), and
+# the access URLs.
+tui_finish() {
+  clear
+  echo "== blue-setup — run summary =="
+  if [ -n "$CHANGES" ]; then
+    echo "  changes this run:"
+    printf '%s\n' "$CHANGES" | sed 's/^/    - /'
+  else
+    echo "  nothing changed this run"
+  fi
+  if [ -n "$RESTART_WINDOWS" ]; then
+    echo
+    echo "  service restarts queued by those changes:"
+    printf '%s\n' "$RESTART_REASONS" | sed 's/^/    - /'
+    local csv yn=""
+    csv="$(printf '%s\n' $RESTART_WINDOWS | sort -u | paste -sd, -)"
+    read -rp "  restart them now (blue-launch -r $csv)? [Y/n]: " yn || true
+    case "$yn" in
+      n|N)
+        note "skipped — run 'blue-launch -r $csv' when ready" ;;
+      *)
+        if [ "$DRY" = 1 ]; then
+          say "dry-run: blue-launch -r $csv"
+        elif blue-launch -r "$csv" >/dev/null 2>&1; then
+          note "restarted $csv"
+        else
+          note "restart failed — 'blue-launch -r $csv' retries it"
+        fi ;;
+    esac
+  fi
+  print_urls
+}
+
+# tui_main — the menu loop; ESC/quit falls through to the summary.
+tui_main() {
+  local choice
+  while :; do
+    choice="$(tui_menu)" || break
+    case "$choice" in
+      ""|quit) break ;;
+      check)   tui_console cmd_check || true ;;
+      *)       tui_run "$choice" ;;
+    esac
+  done
+  tui_finish
+}
+
+# ---------------------------------------------------------------------
 echo "blue-setup — env '$ENV_NAME' (vault: $HOME/.config/port-keeper/registry.yaml)"
 [ "$CHECK" = 1 ] && { cmd_check; exit $?; }
 [ "$DRY" = 1 ] && echo "== dry run: nothing will be written =="
-[ -n "$ONLY" ] || menu_pick
-[ "$ONLY" = "none" ] && { echo ">> nothing selected — done"; exit 0; }
-for key in "${MENU_KEYS[@]}"; do
-  want "$key" && "step_$key"
-done
-echo ">> done — changes to secrets take effect on the next request; the"
-echo "   secretary agent switch is hot-reloaded for new conversations"
+if [ "$TUI" = 1 ]; then
+  tui_main
+else
+  [ -n "$ONLY" ] || menu_pick
+  [ "$ONLY" = "none" ] && { echo ">> nothing selected — done"; exit 0; }
+  for key in "${MENU_KEYS[@]}"; do
+    want "$key" && "step_$key"
+  done
+  echo ">> done — changes to secrets take effect on the next request; the"
+  echo "   secretary agent switch is hot-reloaded for new conversations"
+fi

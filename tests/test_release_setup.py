@@ -139,9 +139,10 @@ class ReleaseSetupGithubTest(unittest.TestCase):
         )
 
     def test_checklist_label_uses_destination_names(self):
-        # A closed stdin with no --only prints the checklist on stderr
-        # and runs every step (all prompts read empty → all skipped).
-        result = self.run_setup()
+        # A piped "none" selection prints the checklist on stderr and
+        # exits clean — the labels are what this test pins (a bare EOF
+        # aborts instead, per the no-auto-run contract).
+        result = self.run_setup(stdin="none\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
             "GitHub push tokens "
@@ -149,6 +150,26 @@ class ReleaseSetupGithubTest(unittest.TestCase):
             result.stderr,
         )
         self.assertNotIn("(GITHUB_TOKEN / GH_TOKEN)", result.stderr)
+
+    def test_legacy_flag_parses_and_runs_checklist(self):
+        """--legacy is accepted and drives the line checklist."""
+        result = self.run_setup("--legacy", stdin="none\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("nothing selected", result.stdout)
+
+    def test_no_tty_never_engages_tui(self):
+        """A pipe with a whiptail on PATH still gets the line
+        checklist — the TUI gate needs a real terminal."""
+        with tempfile.TemporaryDirectory() as td:
+            stubdir = Path(td)
+            (stubdir / "whiptail").write_text("#!/bin/sh\nexit 0\n")
+            (stubdir / "whiptail").chmod(0o755)
+            env = self.env()
+            env["PATH"] = f"{stubdir}:/usr/bin:/bin"
+            result = self.run_setup(stdin="none\n", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("nothing selected", result.stdout)
+        self.assertIn("== setup checklist ==", result.stderr)
 
 
 @unittest.skipUnless(hasattr(os, "fork"), "needs pty")
@@ -206,6 +227,137 @@ class ReleaseSetupGithubPromptTest(unittest.TestCase):
             os.close(fd)
             os.waitpid(pid, 0)
         return out
+
+
+@unittest.skipUnless(hasattr(os, "fork"), "needs pty")
+class ReleaseSetupTuiTest(unittest.TestCase):
+    """The whiptail TUI: a stubbed `whiptail` (choices come from a
+    file, one line per invocation — the tag goes to stderr like the
+    real tool) drives the menu over a pty; steps still run in their
+    console moment on the same tty."""
+
+    WHIPTAIL_STUB = """#!/bin/sh
+f="$WHIPTAIL_CHOICES"
+choice="quit"
+if [ -f "$f" ] && [ -s "$f" ]; then
+  choice="$(head -1 "$f")"
+  tail -n +2 "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+fi
+printf '%s' "$choice" >&2
+exit 0
+"""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.home = make_home(Path(self.dir.name) / "home")
+        self.calls = self.home / "calls"
+        self.choices = self.home / "whiptail-choices"
+        bindir = self.home / ".local" / "bin"
+        wt = bindir / "whiptail"
+        wt.write_text(self.WHIPTAIL_STUB)
+        wt.chmod(0o755)
+
+    def env(self, **extra):
+        return {
+            "HOME": str(self.home),
+            "PATH": "/usr/bin:/bin",
+            "CALLS": str(self.calls),
+            "WHIPTAIL_CHOICES": str(self.choices),
+            "TERM": "xterm",
+            **extra,
+        }
+
+    def drive(self, env, *args, feeds=()):
+        """Run setup on a pty; `feeds` are (needle, bytes) pairs —
+        each needle is awaited in the pty stream before its bytes are
+        written."""
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe("bash", ["bash", str(SETUP), *args], env)
+            os._exit(127)
+
+        out = b""
+        feeds = list(feeds)
+        deadline = time.monotonic() + 30
+        try:
+            while True:
+                if feeds and feeds[0][0] in out:
+                    os.write(fd, feeds[0][1])
+                    feeds.pop(0)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                ready, _, _ = select.select(
+                    [fd], [], [], min(0.5, remaining)
+                )
+                if not ready:
+                    continue
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+        finally:
+            os.close(fd)
+            os.waitpid(pid, 0)
+        return out
+
+    def calls_log(self):
+        if not self.calls.exists():
+            return []
+        return self.calls.read_text().splitlines()
+
+    def test_tui_quit_prints_summary_and_urls(self):
+        """TTY + whiptail + no --only → the TUI runs: menu → quit →
+        change summary + access URLs."""
+        self.choices.write_text("quit\n")
+        out = self.drive(self.env(BLUE_SETUP_CLIENT_PORT="8080"))
+        self.assertIn(b"run summary", out)
+        self.assertIn(b"nothing changed this run", out)
+        self.assertIn(b"http://localhost:8080/", out)
+        self.assertNotIn(b"select steps", out)
+
+    def test_tui_step_runs_and_reports(self):
+        """Picking a step drops to a console moment — the same step_*
+        the legacy checklist drives — then the exit summary carries
+        its RESULT."""
+        self.choices.write_text("groq\nquit\n")
+        out = self.drive(
+            self.env(),
+            feeds=(
+                (b"GROQ_API_KEY: ", b"pty-groq-key\n"),
+                (b"press Enter", b"\n"),
+            ),
+        )
+        self.assertIn(b"GROQ_API_KEY", out)
+        self.assertIn(b"groq: GROQ_API_KEY set", out)
+        self.assertIn(
+            "secret set blue-director/prod/blue-director "
+            "GROQ_API_KEY = pty-groq-key",
+            self.calls_log(),
+        )
+
+    def test_no_whiptail_tty_falls_back_to_checklist(self):
+        """A TTY without whiptail gets the line checklist — the
+        fallback the plan pins for a missing binary."""
+        (self.home / ".local" / "bin" / "whiptail").unlink()
+        out = self.drive(
+            self.env(), feeds=((b"select steps", b"none\n"),)
+        )
+        self.assertIn(b"setup checklist", out)
+        self.assertIn(b"nothing selected", out)
+
+    def test_legacy_flag_tty_runs_checklist(self):
+        """--legacy pins the checklist even with whiptail present."""
+        out = self.drive(
+            self.env(), "--legacy",
+            feeds=((b"select steps", b"none\n"),),
+        )
+        self.assertIn(b"setup checklist", out)
+        self.assertIn(b"nothing selected", out)
 
 
 if __name__ == "__main__":

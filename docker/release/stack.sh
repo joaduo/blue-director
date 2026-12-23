@@ -554,7 +554,13 @@ cmd_smoke() {
 
 cmd_setup() {
   [ "$(container_state)" = running ] || die "no running container — 'up' first"
-  dexec_it blue-setup
+  # Feed the setup's closing URL screen the host-side publish port —
+  # the container can't see the mapping on its own.
+  local hp envargs=()
+  hp="$(resolve_publish)"; hp="${hp##*:}"
+  [ -z "$hp" ] || envargs=(-e "BLUE_SETUP_CLIENT_PORT=$hp")
+  "${docker_cmd[@]}" exec -it ${envargs[@]+"${envargs[@]}"} \
+    "$NAME" blue-setup
 }
 
 cmd_reload() {

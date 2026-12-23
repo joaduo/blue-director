@@ -46,6 +46,11 @@
 #               `blue` script itself from BLUE_URL — the image update
 #               doesn't cover it.
 #   setup       run blue-setup inside the container (args forwarded)
+#   url         print the access URLs — the localhost publish plus the
+#               tailnet URL when the stack is published
+#   open        open the localhost URL in the browser; 'open
+#               tailscale' opens the tailnet URL (errors when none is
+#               published). Both URLs print either way.
 #   doctor      report docker host health (CLI, daemon, context)
 #   version     which source build the image/container carries
 #
@@ -146,8 +151,8 @@ while [ $# -gt 0 ]; do
                     exit 0 ;;
     --)             shift; CMDARGS+=("$@"); break ;;
     -*)             case "$CMD" in
-                      logs|setup|exec) CMDARGS+=("$1") ;;
-                      *)               die "unknown option '$1'" ;;
+                      logs|setup|exec|open) CMDARGS+=("$1") ;;
+                      *)                    die "unknown option '$1'" ;;
                     esac ;;
     *)              if [ -z "$CMD" ]; then CMD="$1"; else CMDARGS+=("$1"); fi ;;
   esac
@@ -461,17 +466,26 @@ EOF
 
 # exec_setup — run blue-setup inside the container. Under `curl | bash`
 # stdin is the (exhausted) pipe — attach a real terminal when one
-# exists so the interactive checklist works in piped mode too. With no
+# exists so the interactive setup UI works in piped mode too. With no
 # terminal, stdin passes through untouched: a pipe feeding answers
 # (`printf ... | blue setup --only X`) must reach the setup — and an
 # exhausted pipe now aborts inside blue-setup with guidance instead of
 # running every step (the real-install hang fix).
+# BLUE_SETUP_CLIENT_PORT feeds the setup's closing URL screen — the
+# container can't see the host-side publish mapping on its own.
 exec_setup() {
+  local hp envargs=()
+  hp="$(resolve_publish)"; hp="${hp##*:}"
+  [ -z "$hp" ] || envargs=(-e "BLUE_SETUP_CLIENT_PORT=$hp")
+  # ${arr[@]+...}: bash 3.2 under `set -u` errors on "${arr[@]}" when
+  # the array is empty — the + guard expands to nothing instead.
   if { : < /dev/tty; } 2>/dev/null; then
-    "${docker_cmd[@]}" exec -it "$NAME" blue-setup "$@" < /dev/tty \
+    "${docker_cmd[@]}" exec -it ${envargs[@]+"${envargs[@]}"} \
+      "$NAME" blue-setup "$@" < /dev/tty \
       || say "setup needs a terminal — run: blue setup"
   else
-    "${docker_cmd[@]}" exec -i "$NAME" blue-setup "$@" \
+    "${docker_cmd[@]}" exec -i ${envargs[@]+"${envargs[@]}"} \
+      "$NAME" blue-setup "$@" \
       || say "setup needs a terminal — run: blue setup"
   fi
 }
@@ -676,6 +690,94 @@ cmd_setup() {
   exec_setup "$@"
 }
 
+# local_url — the host-side web client URL: the live 5177 mapping when
+# the container exists (a --publish recreate can leave the pinned spec
+# stale), the configured --publish host port otherwise.
+local_url() {
+  local hp
+  hp="$(resolve_publish)"; hp="${hp##*:}"
+  if [ -z "$hp" ]; then hp="${PUBLISH%:*}"; hp="${hp##*:}"; fi
+  echo "http://localhost:$hp/"
+}
+
+# container_ts_url — the published tailnet URL ("" when not published),
+# resolved inside the container: the persisted RELEASE_TS_PORT lane
+# port + `tailscale serve status`' block bound to it, falling back to
+# `status --json` Self.DNSName — the same derivation blauncher's
+# ts_url()/ts_client_host() do.
+container_ts_url() {
+  "${docker_cmd[@]}" exec -i "$NAME" bash -s <<'EOS' 2>/dev/null
+CONF="${HOME}/.config/blue-director"
+[ -d "$CONF" ] || CONF=/var/lib/blue/.config/blue-director
+port=""
+for f in "$CONF/release.env" "$CONF/docker-single.env"; do
+  [ ! -f "$f" ] || . "$f"
+  port="${RELEASE_TS_PORT:-${DOCKER_SINGLE_TS_PORT:-$port}}"
+done
+[ -n "$port" ] || exit 0
+command -v tailscale >/dev/null 2>&1 || exit 0
+tailscale status >/dev/null 2>&1 || exit 0
+url="$(tailscale serve status 2>/dev/null | awk -v p="$port" '
+  /^https:\/\// {
+    h=$1; sub("^https://", "", h)
+    n=split(h, a, ":"); hp=(n > 1 ? a[n] : "443")
+    if (hp == p) { print $1; exit }
+  }')"
+if [ -z "$url" ]; then
+  dns="$(tailscale status --json 2>/dev/null \
+    | sed -n 's/.*"DNSName":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+  [ -n "$dns" ] && url="https://${dns%.}:$port"
+fi
+printf '%s' "$url"
+EOS
+}
+
+# ts_url — "" when the container isn't running or nothing is published.
+ts_url() {
+  [ "$(container_state)" = running ] || return 0
+  container_ts_url
+}
+
+cmd_url() {
+  local tail
+  tail="$(ts_url)"
+  echo "local   : $(local_url)"
+  [ -z "$tail" ] || echo "tailnet : $tail"
+  return 0
+}
+
+# cmd_open — open the client in the host browser: the localhost lane
+# by default, the tailnet lane with 'open tailscale' (a clear error
+# when nothing is published). Both URLs print first regardless.
+cmd_open() {
+  local target="" tail="" url
+  for a in "$@"; do
+    case "$a" in
+      tailscale|--tailscale) target=tailscale ;;
+      *) die "unknown open target '$a' (bare 'open' or 'open tailscale')" ;;
+    esac
+  done
+  tail="$(ts_url)"
+  echo "local   : $(local_url)"
+  [ -z "$tail" ] || echo "tailnet : $tail"
+  if [ "$target" = tailscale ]; then
+    [ -n "$tail" ] \
+      || die "no tailnet publish — join + publish first ('blue setup' → tailscale)"
+    url="$tail"
+  else
+    url="$(local_url)"
+  fi
+  if command -v open >/dev/null 2>&1; then
+    open "$url"
+    note "opened $url"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$url" >/dev/null 2>&1 &
+    note "opened $url"
+  else
+    note "no browser opener on this host — browse to $url"
+  fi
+}
+
 cmd_doctor() {
   echo "== blue doctor =="
   if command -v docker >/dev/null 2>&1; then
@@ -842,6 +944,8 @@ case "$CMD" in
   # the array is empty — the + guard expands to nothing instead.
   logs)    cmd_logs ${CMDARGS[@]+"${CMDARGS[@]}"} ;;
   setup)   cmd_setup ${CMDARGS[@]+"${CMDARGS[@]}"} ;;
+  url)     cmd_url ;;
+  open)    cmd_open ${CMDARGS[@]+"${CMDARGS[@]}"} ;;
   doctor)  cmd_doctor ;;
   version) cmd_version ;;
   *)       die "unknown command '$CMD' (see --help)" ;;
