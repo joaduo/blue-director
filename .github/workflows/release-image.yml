@@ -129,6 +129,9 @@ jobs:
       - name: Generate notes + publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No actions/checkout: GH_REPO supplies the OWNER/REPO that
+          # `gh release` would otherwise resolve from .git remotes.
+          GH_REPO: ${{ github.repository }}
         run: |
           set -e
           TAG="${GITHUB_REF#refs/tags/}"
