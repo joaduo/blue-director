@@ -55,7 +55,7 @@ MIN_PROTOCOL_VERSION = 1
 #: transcript ...] <text>`).
 _RESUME_NOTE_END = "Reply only to what follows.]\n"
 #: Starts the secretary's trailing notes (`\n\n[System note: ...]`,
-#: e.g. the default-title reminder).
+#: e.g. the on-call decision prompt).
 _TRAILING_NOTE = "\n\n[System note:"
 
 

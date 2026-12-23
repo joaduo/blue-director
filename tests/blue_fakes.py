@@ -106,8 +106,8 @@ class FakeBlueClient:
     def _unwrap(text: str) -> str:
         """The agent backend wraps prompts — a `[System note: ...]`
         resume-transcript prefix and a trailing `[System note: ...]`
-        title reminder. The records-era echo replied to the user's
-        text, so resolve replies against it."""
+        note (e.g. the on-call decision prompt). The records-era echo
+        replied to the user's text, so resolve replies against it."""
         text = text.split("Reply only to what follows.]\n", 1)[-1]
         head, sep, _ = text.rpartition("\n\n[System note:")
         return head if sep else text

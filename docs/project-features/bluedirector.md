@@ -216,13 +216,12 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
 - Tool calls scope to a conversation: `create_session`'s `conversation`
   is exported to the session env (`BLUE_CONVERSATION_ID`) and forwarded
   by `secretary-tools` as `X-Blue-Conversation`.
-- Titling: after `agent.sessions.title_reminder_user_msgs` user messages
-  on a default-titled conversation (default 1 — the reminder rides the
-  first user turn), the director appends a one-shot system note asking
-  the secretary to rename via `rename_conversation` — and, when the
-  topic clearly belongs to a registry project, to file it via
-  `organize_conversation`; every rename emits `conversation_titled`,
-  every filing `conversation_organized`.
+- Titling: the secretary retitles a conversation itself once the topic
+  is clear — its persona rules (`home-skel/AGENTS.md` +
+  `home-skel/.devin/rules/secretary.md`) instruct it to rename
+  unprompted via `rename_conversation` and to file the conversation
+  under its project via `organize_conversation`; every rename emits
+  `conversation_titled`, every filing `conversation_organized`.
 
 ## Configuration and secretary home
 

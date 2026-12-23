@@ -17,7 +17,6 @@ from .core import (
     ConversationChoiceError,
     CoreMixin,
     ModeConflictError,
-    TITLE_REMINDER_NOTE,
     _sentence_deltas,
     config_backend,
 )
@@ -37,7 +36,6 @@ __all__ = [
     "ONCALL_TAG",
     "ONCALL_TITLE",
     "Secretary",
-    "TITLE_REMINDER_NOTE",
     "_sentence_deltas",
     "config_backend",
 ]

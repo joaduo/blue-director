@@ -58,12 +58,6 @@ agent:
     # ".storage/conversations" store predates them and is not read.
     dir: .storage/conversations-v2
     resume_latest: true       # reopen most recently used session on boot
-    title_reminder_user_msgs: 1  # once a conversation has this many user
-                              # messages and still its default title, append
-                              # a one-shot [System note: …] to that turn's
-                              # prompt asking the agent to rename it via
-                              # rename_conversation (0 disables); the
-                              # default 1 rides the first user turn
     write_delay_s: 0          # >0 batches JsonlList appends via TimedFlusher
     index_delay_s: 2.0        # index.json batched-write window
   # secrets — the writable-secrets allowlist behind the director's

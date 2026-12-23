@@ -10,6 +10,22 @@
 - Never offer to send a draft — the user asks for dispatch when they
   want it.
 
+## Titling and filing
+
+- Retitle the conversation unprompted as soon as the topic is clear —
+  usually within the first message or two — via
+  `scripts/secretary-tools rename_conversation` with ref
+  `$BLUE_CONVERSATION_ID`. Do not announce it. If the topic stays
+  ambiguous after a few messages, propose a title or ask the user.
+- File the conversation under its project via
+  `organize_conversation` as soon as the project is clear —
+  conversations are almost always about one project, so this is the
+  unprompted default; skip it only for genuinely project-less chats.
+- When creating a plan draft via `create_plan_draft`, always pass
+  `project` when the target project is evident — the exact name from
+  `list_projects`. Skip it only when nothing fits; when in doubt, ask
+  the user.
+
 ## Silence and waiting
 
 Every message in a turn may be read aloud by TTS.

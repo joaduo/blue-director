@@ -23,7 +23,6 @@ from bluedirector.secretary import (
     ActiveConversationError,
     ConversationChoiceError,
     ModeConflictError,
-    TITLE_REMINDER_NOTE,
     _sentence_deltas,
 )
 from bluedirector.agent_chat import AgentTurn
@@ -509,7 +508,6 @@ class SecretarySessionsTest(unittest.TestCase):
                 "plans_dir": "plans",
                 "sessions": {
                     "resume_latest": True,
-                    "title_reminder_user_msgs": 3,
                 },
             }
         }
@@ -1527,88 +1525,6 @@ class SecretarySessionsTest(unittest.TestCase):
         self.assertEqual(self.sec._session.title_source, "explicit")
         bad = self.sec._tool_rename_conversation("999", "x")
         self.assertIn("error", bad)
-
-    def test_title_reminder_appended_once(self):
-        """Once the threshold is reached, exactly one turn's backend
-        prompt carries the [System note: …] title reminder — the
-        stored user message keeps the user's text."""
-        chat = _FakeChat()
-        self.sec._ctx.agent_chat = chat
-        for _ in range(4):
-            self.sec.respond("hola")
-        self.assertEqual(
-            chat.sent,
-            ["hola", "hola", f"hola\n\n{TITLE_REMINDER_NOTE}", "hola"],
-        )
-        user_msgs = [
-            r["text"]
-            for r in self.sec._session.lines
-            if r.get("kind") == "msg" and r.get("role") == "user"
-        ]
-        self.assertEqual(user_msgs, ["hola"] * 4)
-
-    def test_title_reminder_skips_non_auto_sources(self):
-        session = self.sec._session
-        session.title_source = "explicit"
-        chat = _FakeChat()
-        self.sec._ctx.agent_chat = chat
-        for _ in range(4):
-            self.sec.respond("hola")
-        self.assertEqual(chat.sent, ["hola"] * 4)
-        self.assertNotIn(session.ref, self.sec._title_reminded)
-
-    def test_title_reminder_disabled_at_zero(self):
-        self.sec._title_reminder_min = 0
-        chat = _FakeChat()
-        self.sec._ctx.agent_chat = chat
-        for _ in range(4):
-            self.sec.respond("hola")
-        self.assertEqual(chat.sent, ["hola"] * 4)
-        self.assertNotIn(self.sec._session.ref, self.sec._title_reminded)
-
-    def _make_secretary(self, sessions_cfg, store_name):
-        """An echo secretary on its own store/conversation, built with
-        the given ``agent.sessions`` config — the setUp fixture pins
-        ``title_reminder_user_msgs: 3``; these test other values."""
-        cfg = {"agent": {"plans_dir": "plans", "sessions": sessions_cfg}}
-        store = SessionStore(self.root / store_name)
-        self.addCleanup(store.close)
-        sec, _ = make_echo_secretary(
-            cfg,
-            EventBus(),
-            Conversation(),
-            self.runner,
-            self.root,
-            store,
-        )
-        self.addCleanup(sec.close)
-        return sec
-
-    def test_title_reminder_default_fires_first_turn(self):
-        """Built without ``title_reminder_user_msgs``, the default is
-        1 — the note rides the FIRST user turn's prompt, never again."""
-        sec = self._make_secretary({}, "conversations-default")
-        chat = _FakeChat()
-        sec._ctx.agent_chat = chat
-        sec.respond("hola")
-        sec.respond("hola")
-        self.assertEqual(
-            chat.sent, [f"hola\n\n{TITLE_REMINDER_NOTE}", "hola"]
-        )
-
-    def test_title_reminder_configured_one_fires_first_turn(self):
-        """``title_reminder_user_msgs: 1`` via config behaves the same
-        as the shipped default."""
-        sec = self._make_secretary(
-            {"title_reminder_user_msgs": 1}, "conversations-one"
-        )
-        chat = _FakeChat()
-        sec._ctx.agent_chat = chat
-        sec.respond("hola")
-        sec.respond("hola")
-        self.assertEqual(
-            chat.sent, [f"hola\n\n{TITLE_REMINDER_NOTE}", "hola"]
-        )
 
     def test_agent_history_and_events_tools(self):
         d = self.runner.start("/tmp/plan.md", project="proj")

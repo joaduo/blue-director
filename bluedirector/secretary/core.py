@@ -181,16 +181,6 @@ class ConvContext:
         return self.active == 0 and not self.queue and not self.draining
 
 
-TITLE_REMINDER_NOTE = (
-    "[System note: this conversation still has its default title — "
-    "if the topic is clear, rename it via the "
-    "rename_conversation tool. If it isn't, propose a title to the "
-    "user or ask them for one. When the discussion clearly belongs to "
-    "a project in list_projects, also file it under that project via "
-    "organize_conversation; skip the field when nothing fits.]"
-)
-
-
 def _slugify(title: str) -> str:
     """Plan-dir slug for a title — the shared ``slugify`` core plus
     the ``"plan"`` fallback."""
@@ -369,18 +359,7 @@ class CoreMixin:
         # memory only: they survive until fired or a restart.
         self._waits: "dict[str, list[dict]]" = {}
         self._waits_lock = threading.Lock()
-        # Conversations already reminded to title themselves — the
-        # reminder fires once per conversation, never again.
-        self._title_reminded: set = set()
         self._resume_latest = bool(sessions_cfg.get("resume_latest", True))
-        # ``title_min_user_msgs`` is the pre-reminder name of the same
-        # knob; 0 disables the reminder.
-        self._title_reminder_min = int(
-            sessions_cfg.get(
-                "title_reminder_user_msgs",
-                sessions_cfg.get("title_min_user_msgs", 1),
-            )
-        )
         self.store.on_title_changed = self._on_title_changed
         self.store.on_archived_changed = self._on_archived_changed
         self.store.on_organize_changed = self._on_organize_changed
@@ -2162,35 +2141,6 @@ class CoreMixin:
             info["from_ref"] = origin
         self.bus.emit("conversation_changed", **info)
 
-    def _title_reminder(
-        self, ctx: Optional[ConvContext], source_kind: str
-    ) -> Optional[str]:
-        """The one-shot title reminder appended to a user turn's
-        prompt — the note text, or None when it doesn't apply.
-
-        Fires once per conversation once ``title_reminder_user_msgs``
-        user messages are on record — only while ``title_source ==
-        "auto"`` (explicit/agent-set titles are final) and only on a
-        backend that can act on it (agent chats). The stored user
-        message keeps the user's text; the note rides only in the
-        prompt the backend sees.
-        """
-        ctx = ctx or self._cur()
-        if ctx is None:
-            return None
-        session = ctx.session
-        if (
-            source_kind != "user"
-            or not self._title_reminder_min
-            or ctx.agent_chat is None
-            or session.title_source != "auto"
-            or session.ref in self._title_reminded
-            or ctx.conversation.count("user") < self._title_reminder_min
-        ):
-            return None
-        self._title_reminded.add(session.ref)
-        return TITLE_REMINDER_NOTE
-
     def _turn_prompt(
         self,
         ctx: Optional[ConvContext],
@@ -2198,15 +2148,12 @@ class CoreMixin:
         source_kind: str,
     ) -> str:
         """The prompt the backend actually sees for a turn: the turn's
-        stored text plus append-only prompt add-ons — the one-shot
-        title reminder (user turns) and, in an ``oncall``-tagged
-        conversation, the on-call decision prompt (automated turns
-        only; the stored note text stays clean)."""
-        note = self._title_reminder(ctx, source_kind)
-        prompt = f"{text}\n\n{note}" if note else text
+        stored text plus append-only prompt add-ons — in an
+        ``oncall``-tagged conversation, the on-call decision prompt
+        (automated turns only; the stored note text stays clean)."""
         if source_kind == "automation" and self._is_oncall_ctx(ctx):
-            prompt = f"{prompt}\n\n{self._oncall_prompt()}"
-        return prompt
+            return f"{text}\n\n{self._oncall_prompt()}"
+        return text
 
     def _finalize(
         self,

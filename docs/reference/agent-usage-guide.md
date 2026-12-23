@@ -214,8 +214,6 @@ on success). Restart-only: `agent.port`, `agent.sessions.*`,
 - `agent.config_poll_s` — config watch interval (default 1 s;
   `0` disables).
 - `agent.sessions.*` — `dir`, `resume_latest`,
-  `title_reminder_user_msgs` (default 1 — the reminder rides the first
-  user turn; 0 disables the title reminder),
   `write_delay_s` (append batching), `index_delay_s` (index flush).
 - `agent.runner.*` — `kind: blue`, `url` (sidecar, default
   `http://127.0.0.1:8767`), `agents` allowlist, `default_agent`,

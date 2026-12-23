@@ -94,7 +94,7 @@ const PRIMER_RE =
   /^\[System note: this conversation continues[\s\S]{0,20000}?Reply only to what follows\.\]\n?/
 
 /** Trailing secretary notes appended to the prompt (`\n\n[System
- * note: ...]` — e.g. the default-title reminder): prompt scaffolding,
+ * note: ...]` — e.g. the on-call decision prompt): prompt scaffolding,
  * never user-visible content. */
 const TRAILING_NOTE_RE = /\n\n\[System note:[\s\S]*$/
 
