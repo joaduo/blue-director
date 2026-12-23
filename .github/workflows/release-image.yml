@@ -13,7 +13,12 @@
 # on v* pushes) via `docker buildx imagetools create` — same end
 # state as a single multi-platform buildx build. Every build-time
 # piece is arch-aware (node tarball, tailscale static, devin
-# manifest, uv). Manual fallback (no CI): see
+# manifest, uv). On v* pushes a `release` job also publishes a GitHub
+# Release for the tag with auto-generated notes (commits + merged PRs
+# since the previous release, linked back to the commit) and echoes
+# them to the job summary; OCI labels on the image carry the same
+# source/revision/version so `docker inspect` ties it to the commit.
+# Manual fallback (no CI — image only, no GitHub Release): see
 # docs/operations/release-image.md — `docker/release/stack.sh build`
 # then `docker tag` + `docker push` after `docker login ghcr.io`.
 name: release-image
@@ -28,7 +33,7 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write # `release` job publishes a GitHub Release on v* tags
   packages: write
 
 jobs:
@@ -52,6 +57,7 @@ jobs:
             T="${{ inputs.tag }}"
             echo "tags=$IMG:${T}-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
           fi
+          echo "version=$T" >> "$GITHUB_OUTPUT"
 
       # Only the arm64 leg runs under QEMU; amd64 builds natively.
       - uses: docker/setup-qemu-action@v3
@@ -74,6 +80,10 @@ jobs:
           push: true
           provenance: false
           tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
           build-args: |
             RELEASE_SHA=${{ github.sha }}
             RELEASE_BRANCH=${{ github.ref_name }}
@@ -104,4 +114,44 @@ jobs:
             T="${{ inputs.tag }}"
             docker buildx imagetools create -t "$IMG:$T" \
               "$IMG:$T-amd64" "$IMG:$T-arm64"
+          fi
+
+  # Tag pushes are the real releases: once the multi-arch manifest is
+  # out, publish a GitHub Release for the tag with GitHub-generated
+  # notes (commits + merged PRs since the previous release tag,
+  # auto-linked) headed by the image refs and the commit it was cut
+  # from. workflow_dispatch builds are image-only — no release.
+  release:
+    needs: manifest
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate notes + publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="${GITHUB_REF#refs/tags/}"
+          T="${TAG#v}"
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER}/blue-director"
+
+          # GitHub picks the previous release tag itself (first
+          # release → full history); the notes auto-link commits+PRs.
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f "tag_name=$TAG" -q .body > generated-notes.md
+
+          {
+            echo "**Image:** \`$IMG:$T\` (+ \`:latest\`; per-arch \`:$T-amd64\` / \`:$T-arm64\`)"
+            echo
+            echo "**Commit:** $GITHUB_SHA"
+            echo
+            cat generated-notes.md
+          } > release-notes.md
+
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
           fi

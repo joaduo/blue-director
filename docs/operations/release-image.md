@@ -476,13 +476,34 @@ linux/amd64 …:<tag>` works on the manifest too once it exists).
 `workflow_dispatch` test builds produce just their tag + per-arch
 tags.
 
+A `v*` tag push also ends in a **GitHub Release**: the `release` job
+(runs after `manifest`, needs `contents: write`) publishes
+`…/releases/tag/<vtag>` with GitHub-generated notes — commits and
+merged PRs since the previous release tag, auto-linked — headed by
+the image refs and the commit sha the tag was cut from. The same
+notes go to the workflow's job summary, and every built image carries
+OCI labels (`org.opencontainers.image.source` / `.revision` /
+`.version`) so `docker inspect` ties a pulled image back to its
+commit. Neither `workflow_dispatch` builds nor the fully manual path
+below produce a GitHub Release.
+
 Quick release — `docker/release/push_to_ghcr.sh` cuts a dated tag
 `vYYYYMMDD-HHMM` (UTC) off the current HEAD and pushes it to the
-github.com remote (auto-detected, or pass it as arg 1):
+github.com remote (auto-detected, or pass it as an arg). Before
+tagging it previews the release — commits since the previous `v*`
+tag (the nearest one reachable from HEAD, via `git describe`), their
+count and the GitHub compare URL; after pushing it prints the GHCR
+refs plus the upcoming release/workflow links. `--dry-run` prints
+just the preview:
 
 ```sh
-docker/release/push_to_ghcr.sh    # git tag + push → CI publishes
+docker/release/push_to_ghcr.sh            # preview → git tag + push → CI publishes
+docker/release/push_to_ghcr.sh --dry-run  # preview only
 ```
+
+A repo with no prior `v*` tag is a first release — the preview notes
+it and shows recent history, and the generated release notes cover
+the full log.
 
 Equivalent manual path — any `v*` tag works the same:
 
@@ -490,7 +511,7 @@ Equivalent manual path — any `v*` tag works the same:
 git tag v0.2.0 && git push <github-remote> v0.2.0
 ```
 
-Fully manual (no CI):
+Fully manual (no CI — image only, **no GitHub Release**):
 
 ```sh
 docker/release/stack.sh --image ghcr.io/<owner>/blue-director:<tag> build
