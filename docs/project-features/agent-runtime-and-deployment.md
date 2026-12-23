@@ -150,16 +150,19 @@ summarized in `docs/project-features/docker-runtime.md`.
   (`-s tail`/`-r tail`) and inspects (`-S tail`). Custom and ephemeral
   envs publish only on explicit `--ts-port`; Linux never publishes.
   Every server listens on loopback only.
-- Host allow-lists (one env var per service, comma-separated,
+- Host/Origin allow-lists (one env var per service, comma-separated,
   `.suffix`/`*` wildcards, loopback always allowed):
-  `BLUE_WEB_CLIENT_ALLOW_HOST` → vite `server.allowedHosts` (a
-  `--ts-port` env merges the published tailnet hostname itself — the
-  launcher reads it from `tailscale serve status`, or `status --json`
-  before the mounts apply, when building the client window);
+  `BLUE_WEB_CLIENT_ALLOW_HOST` → vite `server.allowedHosts`;
   `BLUE_DIRECTOR_ALLOW_ORIGIN`/`VOICE_SERVER_ALLOW_ORIGIN` →
   `bluedirector/net_access.py` `OriginGate` (ASGI, HTTP + WS);
   `PKEEPER_SERVER_ALLOW_ORIGIN` → Port Keeper. Requests without `Origin`
-  (phone app, bus clients, curl) pass.
+  (phone app, bus clients, curl) pass. A `--ts-port` env merges the
+  published tailnet hostname into the client Host list AND the
+  director/voice Origin lists — the launcher reads it from
+  `tailscale serve status`, or `status --json` before the mounts
+  apply, when building those windows (so the release container, where
+  bdocker's `allow_env` stays off, accepts the tailnet URL without a
+  manual export).
 - `host_sleep` secretary tool — `bluedirector/host_sleep.py`
   (`POST /tools/host_sleep`): optional `wake_at` registers a
   `wakeorpoweron` pmset alarm via `sudo -n pmset schedule` before

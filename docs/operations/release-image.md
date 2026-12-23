@@ -37,7 +37,7 @@ From then on the same file is the manager:
 ```sh
 blue status     blue logs       blue setup
 blue update     blue restart    blue down   blue up
-blue doctor     blue version
+blue doctor     blue version    blue update installer
 blue space      blue freespace  blue uninstall
 ```
 
@@ -48,6 +48,10 @@ on the same image; running with the same spec: no-op. `update` is the
 only verb that touches the image: registry refs pull, `BLUE_IMAGE_URL`
 streams a tarball into `docker load`, and the container is recreated
 only if the image id moved — state survives on the `/data` mount.
+`update installer` instead refreshes the on-PATH `blue` script itself:
+it re-downloads `BLUE_URL`, marker-verifies it and swaps it in (a
+differing existing `blue` moves to `blue.bak`) — the image update
+never rewrites the manager.
 
 The lifecycle verbs own teardown and disk: `space` is a read-only
 report (managed image size, container writable layer, resolved state
@@ -270,9 +274,14 @@ endpoints and the Credentials UI use — one secrets path:
   `RELEASE_TS_PORT` in the lane file (`release.env`/`docker-single.env`,
   see below), so `docker restart` re-publishes automatically:
   `launch.sh` passes it as `--ts-port` and the launcher re-applies the
-  mounts on every boot. Userspace networking means **no**
-  `/dev/net/tun` device or `NET_ADMIN` cap is needed on `docker run`
-  (only a kernel-tun deployment would need `--device /dev/net/tun`).
+  mounts on every boot. The step finishes by bouncing the client,
+  director and voice windows (`blue-launch -r web,dr,vo`) so the
+  Host/Origin allow-lists — baked at window build — pick up the
+  just-published tailnet name (the launcher derives it live from
+  tailscaled; Caddy does no Host check). Userspace networking means
+  **no** `/dev/net/tun` device or `NET_ADMIN` cap is needed on
+  `docker run` (only a kernel-tun deployment would need
+  `--device /dev/net/tun`).
 - **agent** — switches `agent.secretary.agent` (`echo` → a configured
   agent); hot-reloaded for new conversations.
 - **sudo** *(advanced, default off)* — toggles passwordless sudo for
@@ -367,6 +376,7 @@ Env vars on `docker run -e`:
 | `BLUE_SUDO` | — | `on` grants the `blue` service account passwordless sudo from first boot (overrides the lane-file toggle — see *Account model*) |
 | `BLUE_WEB_CLIENT_BIND` | — | client listener bind — `launch.sh` exports `0.0.0.0` so the publish mapping reaches the Caddy listener |
 | `BLUE_WEB_CLIENT_ALLOW_HOST` | — | extra hostnames vite's Host check accepts (comma-separated) — only on the `--preview` fallback path; the Caddy listener has no Host check. When the stack is published on the tailnet (`--ts-port`), the launcher derives the published hostname from tailscaled itself (`serve status`, falling back to `status --json`'s Self.DNSName) and merges it in — no manual `-e` needed. On images predating that, pass `-e BLUE_WEB_CLIENT_ALLOW_HOST=<machine>.<tailnet>.ts.net` at `docker run` so `vite preview` accepts the published Host |
+| `BLUE_DIRECTOR_ALLOW_ORIGIN`, `VOICE_SERVER_ALLOW_ORIGIN` | — | Origin allow-lists for the director and voice servers (`OriginGate`, comma-separated, `.suffix`/`*` wildcards; loopback + no-`Origin` requests always pass). The launcher merges the same tailscaled-derived tailnet hostname — a `--ts-port` env accepts tailnet origins with no manual `-e`. `blue-setup`'s tailscale step restarts these windows after publishing so the baked allow-list picks the name up |
 
 Per-env config files are seeded once under `/data/config/blue-director/`
 (`<env>.config.yaml`, `<env>.agent_config.yaml`) — edit them freely;
@@ -386,7 +396,10 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 - **Upgrade**: `blue update` — pulls the new tag (or `docker load`s
   `BLUE_IMAGE_URL`), then recreates the container only if the image id
   moved; the data dir carries config, vault, conversations and the git
-  store forward. Fully manual: `docker pull` the new tag,
+  store forward. The installed `blue` script itself is not part of the
+  image — refresh it with `blue update installer` (re-downloads
+  `BLUE_URL`, marker-verifies, swaps it in with a `blue.bak` backup).
+  Fully manual: `docker pull` the new tag,
   `docker rm -f blue-director`, then the same `docker run`. The
   repo side does the same in one step: `stack.sh update` (or
   `blue update --mode release` — that `blue` is the dev shim, see

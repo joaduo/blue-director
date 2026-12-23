@@ -1183,6 +1183,76 @@ https://box.ts.net:8443 (tailnet only)
         self.assertEqual(l.ts_client_host(), "")
 
 
+class TestOriginAllow(unittest.TestCase):
+    """tailnet_allow on the OriginGate vars — build_cmd_agent /
+    build_cmd_voice merge the live tailnet hostname into
+    BLUE_DIRECTOR_ALLOW_ORIGIN / VOICE_SERVER_ALLOW_ORIGIN the same
+    way web_allow_hosts does for the client's Host list (the release
+    container case, where bdocker's allow_env returns {})."""
+
+    SERVE = """https://box.ts.net:443 (tailnet only)
+|-- / proxy http://127.0.0.1:5177
+|-- /agent proxy http://127.0.0.1:8766
+"""
+    STATUS_JSON = '{"Self": {"DNSName": "box.ts.net."}}'
+
+    def ts_launcher(self, serve_out="", status_out="", **kw):
+        l = launcher(**kw)
+        l.ts_cli = lambda: "ts"
+
+        def fake_run(argv, capture=False, env_extra=None, cwd=None):
+            argv = [str(a) for a in argv]
+            if argv[1:] == ["serve", "status"]:
+                return mock.Mock(returncode=0, stdout=serve_out)
+            if argv[1:] == ["status", "--json"]:
+                return mock.Mock(returncode=0, stdout=status_out)
+            return mock.Mock(returncode=1, stdout="")
+
+        l.run = mock.Mock(side_effect=fake_run)
+        l.window_env()
+        return l
+
+    def test_director_origin_merges_ts_host(self):
+        l = self.ts_launcher(serve_out=self.SERVE, ts_port="443")
+        self.assertIn("BLUE_DIRECTOR_ALLOW_ORIGIN='box.ts.net'",
+                      l.build_cmd_agent())
+
+    def test_voice_origin_merges_ts_host(self):
+        l = self.ts_launcher(serve_out=self.SERVE, ts_port="443")
+        self.assertIn("VOICE_SERVER_ALLOW_ORIGIN='box.ts.net'",
+                      l.build_cmd_voice())
+
+    def test_operator_origin_preserved_and_merged(self):
+        l = self.ts_launcher(
+            serve_out=self.SERVE, ts_port="443",
+            environ={"PATH": os.environ["PATH"],
+                     "HOME": tempfile.gettempdir(),
+                     "BLUE_DIRECTOR_ALLOW_ORIGIN": "extra.example.com",
+                     "VOICE_SERVER_ALLOW_ORIGIN": "v.example.com"})
+        self.assertIn(
+            "BLUE_DIRECTOR_ALLOW_ORIGIN='extra.example.com,box.ts.net'",
+            l.build_cmd_agent())
+        self.assertIn(
+            "VOICE_SERVER_ALLOW_ORIGIN='v.example.com,box.ts.net'",
+            l.build_cmd_voice())
+
+    def test_fallback_to_self_dnsname(self):
+        """Mounts not applied yet (first publish) → the machine's own
+        MagicDNS name still lands in the Origin list."""
+        l = self.ts_launcher(status_out=self.STATUS_JSON, ts_port="443")
+        self.assertIn("BLUE_DIRECTOR_ALLOW_ORIGIN='box.ts.net'",
+                      l.build_cmd_agent())
+
+    def test_no_ts_port_keeps_operator_env(self):
+        l = launcher(environ={"PATH": os.environ["PATH"],
+                              "HOME": tempfile.gettempdir(),
+                              "BLUE_DIRECTOR_ALLOW_ORIGIN": "a.example.com"})
+        l.run = mock.Mock(side_effect=AssertionError("no ts probes"))
+        l.ts_cli = mock.Mock(side_effect=AssertionError("no ts probes"))
+        self.assertEqual(l.tailnet_allow("BLUE_DIRECTOR_ALLOW_ORIGIN"),
+                         "a.example.com")
+
+
 class TestDockerPlumbing(unittest.TestCase):
     """docker_detect / docker_bringup / svc_restart mapping — the bsec
     probes the launcher emits and the argv it derives from them."""

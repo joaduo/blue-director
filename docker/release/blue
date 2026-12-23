@@ -42,6 +42,9 @@
 #               container if the image id moved — state survives on
 #               the /data mount. A local ref is only refreshed by
 #               rebuilding it in a checkout (docker/release/stack.sh).
+#               `update installer` instead re-downloads the on-PATH
+#               `blue` script itself from BLUE_URL — the image update
+#               doesn't cover it.
 #   setup       run blue-setup inside the container (args forwarded)
 #   doctor      report docker host health (CLI, daemon, context)
 #   version     which source build the image/container carries
@@ -139,7 +142,7 @@ while [ $# -gt 0 ]; do
     --context=*)    CONTEXT="${1#--context=}" ;;
     --clear-user-data) CLEAR=1 ;;
     -h|--help)      [ ! -f "${BASH_SOURCE[0]:-}" ] \
-                      || sed -n '2,87p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+                      || sed -n '2,90p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
                     exit 0 ;;
     --)             shift; CMDARGS+=("$@"); break ;;
     -*)             case "$CMD" in
@@ -370,6 +373,37 @@ first_writable_path_dir() {
   return 0   # empty output = nothing writable (trailing &&-list = set -e trap)
 }
 
+# install_target SRC DIR — copy SRC over DIR/blue: an identical src
+# no-ops (a re-run of the installed `blue` sees src == target and cp
+# would fail); an existing DIFFERENT 'blue' moves to blue.bak first,
+# never clobbered silently; then cp + chmod and the PATH warning.
+# Prints the by-hand recipe and returns 1 when the copy itself fails.
+install_target() {
+  local src="$1" dir="$2"
+  local target="$dir/blue" backup=""
+  if cmp -s "$src" "$target" 2>/dev/null; then
+    say "'blue' already installed at $target"
+    return 0
+  fi
+  if { [ -e "$target" ] || [ -L "$target" ]; } \
+     && mv "$target" "$target.bak" 2>/dev/null; then
+    backup="$target.bak"
+  fi
+  if cp "$src" "$target" 2>/dev/null && chmod +x "$target"; then
+    say "installed: 'blue' -> $target"
+    [ -z "$backup" ] || say "  previous different 'blue' backed up -> $backup"
+    if ! on_path "$dir"; then
+      say "  warning: $dir is not on PATH — 'blue' won't resolve in"
+      say "  this shell. It usually resolves on next login (shell"
+      say "  profiles add it); for now: export PATH=\"$dir:\$PATH\""
+    fi
+    return 0
+  fi
+  say "couldn't install 'blue' to $target — by hand:"
+  say "  curl -fsSL $BLUE_URL -o $target && chmod +x $target"
+  return 1
+}
+
 # self_install — put THIS file on PATH as `blue`. A run from a real
 # file (PATH copy, blue.sh's temp download) copies itself; a run with
 # no file behind it re-downloads from BLUE_URL. Marker-verified either
@@ -402,32 +436,7 @@ self_install() {
       return 0
     fi
   fi
-
-  # Identical re-install (or the installed `blue` re-run itself, where
-  # src IS the target and cp would fail) — nothing to do.
-  if cmp -s "$src" "$target" 2>/dev/null; then
-    say "'blue' already installed at $target"
-    return 0
-  fi
-  # An existing DIFFERENT 'blue' at the target is backed up, never
-  # clobbered silently; one elsewhere on PATH is only noted.
-  local backup=""
-  if { [ -e "$target" ] || [ -L "$target" ]; } \
-     && mv "$target" "$target.bak" 2>/dev/null; then
-    backup="$target.bak"
-  fi
-  if cp "$src" "$target" 2>/dev/null && chmod +x "$target"; then
-    say "installed: 'blue' -> $target"
-    [ -z "$backup" ] || say "  previous different 'blue' backed up -> $backup"
-    if ! on_path "$dir"; then
-      say "  warning: $dir is not on PATH — 'blue' won't resolve in"
-      say "  this shell. It usually resolves on next login (shell"
-      say "  profiles add it); for now: export PATH=\"$dir:\$PATH\""
-    fi
-  else
-    say "couldn't install 'blue' to $target — by hand:"
-    say "  curl -fsSL $BLUE_URL -o $target && chmod +x $target"
-  fi
+  install_target "$src" "$dir" || true
   return 0
 }
 
@@ -569,7 +578,38 @@ refresh_image() {
   fi
 }
 
+# cmd_update_installer — `blue update installer`: refresh the on-PATH
+# `blue` script itself. Always re-downloads BLUE_URL (self_install's
+# file lane would see src == target and no-op), marker-verifies like
+# blue.sh/self_install, then install_target does .bak + chmod. Unlike
+# self_install this IS the command — failures die, no recipe fallback.
+cmd_update_installer() {
+  mkdir -p "$BLUE_BINDIR" 2>/dev/null || true
+  local dir="$BLUE_BINDIR"
+  { [ -d "$dir" ] && [ -w "$dir" ]; } || dir="$(first_writable_path_dir)"
+  [ -n "$dir" ] \
+    || die "can't write $BLUE_BINDIR and nothing on PATH is writable"
+  local tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/blue-manager.XXXXXX")" \
+    || die "mktemp failed"
+  curl -fsSL --max-time 60 "$BLUE_URL" -o "$tmp" \
+    || { rm -f "$tmp"; die "couldn't fetch $BLUE_URL"; }
+  grep -q 'blue.release.spec' "$tmp" \
+    || { rm -f "$tmp"; die "$BLUE_URL doesn't look like the blue program"; }
+  if install_target "$tmp" "$dir"; then
+    rm -f "$tmp"
+  else
+    rm -f "$tmp"
+    die "couldn't install 'blue' — see above"
+  fi
+}
+
 cmd_update() {
+  case "${1:-}" in
+    "") ;;
+    installer) cmd_update_installer; return ;;
+    *) die "unknown update target '$1' (see --help)" ;;
+  esac
   need_daemon
   [ -n "$(container_state)" ] || die "no container — 'blue up' first"
   refresh_image
@@ -790,7 +830,7 @@ cmd_uninstall() {
 case "$CMD" in
   install) cmd_install ;;
   up)      cmd_up ;;
-  update)  cmd_update ;;
+  update)  cmd_update ${CMDARGS[@]+"${CMDARGS[@]}"} ;;
   down)    cmd_down ;;
   stop)    cmd_stop ;;
   restart) cmd_restart ;;

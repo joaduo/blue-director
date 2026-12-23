@@ -964,5 +964,82 @@ class TestBlueSelfInstall(unittest.TestCase):
         self.assertNotIn("not on PATH", r.stdout)
 
 
+class TestBlueUpdateInstaller(unittest.TestCase):
+    """`blue update installer` — refreshes the on-PATH `blue` itself:
+    always re-downloads BLUE_URL (file:// in tests — never the
+    network), marker-verifies, backs a differing existing target up
+    to .bak, installs + chmods. Unlike self_install, failure IS the
+    command's result — it dies. And it never touches docker."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="update-inst-")
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = FakeDocker(Path(self.tmp.name))
+        self.blue = self.fake.home / ".local" / "bin" / "blue"
+
+    def run_update(self, *args, **overrides):
+        overrides.setdefault("BLUE_URL", f"file://{BLUE}")
+        return subprocess.run(
+            ["bash", str(BLUE), "update", *args],
+            env=self.fake.env(**overrides),
+            stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=30)
+
+    def test_downloads_and_overwrites_installed(self):
+        """The whole point — the installed copy predates the download,
+        so src==target can't no-op: a differing `blue` moves to .bak
+        and the fetched file lands +x."""
+        self.blue.parent.mkdir(parents=True)
+        self.blue.write_text("#!/bin/sh\necho old-blue\n")
+        r = self.run_update("installer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.blue.read_text(), BLUE.read_text())
+        self.assertTrue(os.access(self.blue, os.X_OK))
+        self.assertIn("old-blue",
+                      (self.blue.parent / "blue.bak").read_text())
+        self.assertIn("installed: 'blue'", r.stdout)
+        self.assertIn("backed up", r.stdout)
+
+    def test_identical_download_is_a_noop(self):
+        self.blue.parent.mkdir(parents=True)
+        self.blue.write_text(BLUE.read_text())
+        r = self.run_update("installer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already installed", r.stdout)
+        self.assertFalse((self.blue.parent / "blue.bak").exists())
+
+    def test_marker_reject_dies(self):
+        """A 200 that isn't the program (an error page) fails the
+        marker grep — nonzero exit, target untouched."""
+        self.blue.parent.mkdir(parents=True)
+        self.blue.write_text("#!/bin/sh\necho old-blue\n")
+        bogus = self.fake.home / "bogus"
+        bogus.write_text("<html>not found</html>\n")
+        r = self.run_update("installer", BLUE_URL=f"file://{bogus}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("doesn't look like", r.stderr)
+        self.assertIn("old-blue", self.blue.read_text())
+
+    def test_fetch_failure_dies(self):
+        r = self.run_update("installer",
+                            BLUE_URL="file:///nonexistent/blue")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("couldn't fetch", r.stderr)
+
+    def test_unknown_update_target_dies(self):
+        r = self.run_update("bogus")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unknown update target", r.stderr)
+
+    def test_never_touches_docker(self):
+        """Refreshing the manager script needs no daemon — no docker
+        argv is logged on any installer path."""
+        self.run_update("installer")
+        self.assertFalse(self.fake.log.exists())
+        self.blue.parent.mkdir(parents=True, exist_ok=True)
+        self.run_update("installer")
+        self.assertFalse(self.fake.log.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

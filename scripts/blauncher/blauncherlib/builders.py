@@ -52,7 +52,7 @@ class BuildersMixin:
             f"{self.win_repo_env} BLUEDIRECTOR_ENV='{self.env}' "
             f"BLUEBUTTON_AGENT_URL='http://127.0.0.1:{self.agent_port}' "
             f"{self.win_stt_env} "
-            f"VOICE_SERVER_ALLOW_ORIGIN='{self.environ.get('VOICE_SERVER_ALLOW_ORIGIN', '')}' "
+            f"VOICE_SERVER_ALLOW_ORIGIN='{self.tailnet_allow('VOICE_SERVER_ALLOW_ORIGIN')}' "
             f"BLUE_PARENT_PID=$$ PYTHONPATH='{self.root}' uv run --project '{self.root}' "
             f"python -m bluedirector voice serve --port "
             f"{self.voice_port}{self.win_reload_flag}")
@@ -67,7 +67,7 @@ class BuildersMixin:
             f"BLUEBUTTON_RUNNER_URL='http://127.0.0.1:{self.sidecar_port}' "
             f"BLUEBUTTON_SECAGENT_URL='http://127.0.0.1:{self.secagent_port}' "
             f"{self.win_stt_env} {self.win_docker_sc_env} "
-            f"BLUE_DIRECTOR_ALLOW_ORIGIN='{self.environ.get('BLUE_DIRECTOR_ALLOW_ORIGIN', '')}' "
+            f"BLUE_DIRECTOR_ALLOW_ORIGIN='{self.tailnet_allow('BLUE_DIRECTOR_ALLOW_ORIGIN')}' "
             f"BLUE_PARENT_PID=$$ PYTHONPATH='{self.root}' uv run --project '{self.root}' "
             f"python -m bluedirector serve --port "
             f"{self.agent_port}{self.win_backend_flag}{self.win_reload_flag}")
@@ -95,20 +95,26 @@ class BuildersMixin:
             f"--port {self.secagent_port} "
             f"--config '{self.home_dir}/temp/secagent-config.json'")
 
-    # The client's Host allow-list value: the operator's
-    # BLUE_WEB_CLIENT_ALLOW_HOST plus the tailnet name this env is
+    # A Host/Origin allow-list var plus the tailnet name this env is
     # published under (--ts-port), resolved live from tailscaled —
-    # vite's Host check (dev and preview alike) then accepts the
-    # remote Host with no manual export, on Linux and inside the
-    # release container too where bdocker's allow_env stays off.
-    def web_allow_hosts(self):
+    # vite's Host check (dev and preview alike) and the gated
+    # services' Origin allow-lists then accept the remote Host/Origin
+    # with no manual export, on Linux and inside the release container
+    # too where bdocker's allow_env stays off. ts_client_host() falls
+    # back to `status --json` Self.DNSName before mounts exist and
+    # returns '' without --ts-port/login — non-tailnet builds are
+    # unaffected.
+    def tailnet_allow(self, var):
         hosts = [h.strip()
-                 for h in self.environ.get("BLUE_WEB_CLIENT_ALLOW_HOST",
-                                           "").split(",") if h.strip()]
+                 for h in self.environ.get(var, "").split(",") if h.strip()]
         ts_host = self.ts_client_host()
         if ts_host and ts_host not in hosts:
             hosts.append(ts_host)
         return ",".join(hosts)
+
+    # The client's Host allow-list value — see tailnet_allow.
+    def web_allow_hosts(self):
+        return self.tailnet_allow("BLUE_WEB_CLIENT_ALLOW_HOST")
 
     def web_client_env(self):
         return (

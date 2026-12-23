@@ -498,11 +498,15 @@ step_tailscale() {
   tailscale status >/dev/null 2>&1 || { note "not logged in — skipped"; return 0; }
   lane_set "RELEASE_TS_PORT=$ts_port"
   blue-launch -s tail --ts-port "$ts_port" || true
-  # The client window's Host allow-list bakes at window build — bounce
-  # it so a vite-preview client picks up the just-published tailnet
-  # name now (the launcher derives it from tailscaled; Caddy does no
-  # Host check, so for the default lane this restart is a no-op cost).
-  blue-launch -r web >/dev/null 2>&1 || true
+  # The Host/Origin allow-lists bake at window build — bounce the
+  # client (vite's Host check on the --preview fallback lane; Caddy
+  # does no Host check) plus the OriginGate-gated director + voice so
+  # they pick up the just-published tailnet name now (the launcher
+  # derives it live from tailscaled; lane_set above gives this run
+  # --ts-port). The watchdog's `-s` probe converges on the same rebuilt
+  # command — a no-op for running services — so it doesn't fight the
+  # restarts.
+  blue-launch -r web,dr,vo >/dev/null 2>&1 || true
   note "published — 'blue-launch -S tail' shows the tailnet URL"
 }
 
