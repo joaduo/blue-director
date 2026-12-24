@@ -375,7 +375,11 @@ class LauncherState:
 
     @staticmethod
     def _atomic_write(path, content):
-        fd, tmp = tempfile.mkstemp(prefix="blueports.")
+        # Temp file beside the target: os.replace can't cross
+        # filesystems (hosts where /tmp is tmpfs or another mount).
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix="blueports.", dir=path.parent)
         try:
             with os.fdopen(fd, "w") as fh:
                 fh.write(content)

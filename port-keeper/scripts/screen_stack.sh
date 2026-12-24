@@ -347,32 +347,44 @@ screen_stack_print_logs_hint() {
 # arguments, so the window runs `bash $hist` instead of CMD itself.
 screen_stack_new_window() {
   local session="$1" title="$2" cmd="$3" hist="${4:-}"
-  local pre=() run="$cmd"
-  if [ -n "$hist" ]; then
-    printf '%s\n' "$cmd" > "$hist"
-    pre=(env "HISTFILE=$hist")
-    # screen 4.00.03 caps the -X socket message at ~1KB and silently
-    # drops the tail — env-laden commands lose their last argv (the
-    # command itself) and the window lands on a bare shell. The .hist
-    # already holds the verbatim command: run it instead, keeping the
-    # window argv tiny. The daemon backend has no socket — it keeps
-    # the full command for readable logs.
-    run="bash '$hist'"
-  fi
   local ref
   ref="$(screen_stack_session_ref "$session")"
   screen_stack_resolve_backend || return 1
-  # $1 is CMD, argv-passed so it is never re-quoted. When the server
-  # exits — crash or Ctrl+C — `trap - INT` restores the default and
-  # `exec bash` leaves an interactive shell in the window.
-  local win='trap "" INT; perl -e '"'"'$SIG{INT}="DEFAULT"; exec @ARGV'"'"' bash -c "$1"; trap - INT; exec bash'
-  if [ -n "$ref" ]; then
-    screen -S "$ref" -X screen -t "$title" "${pre[@]+"${pre[@]}"}" bash -c "$win" _ "$run"
-  elif [ "$SCREEN_STACK_BACKEND_RESOLVED" = daemon ] \
-      || screen_stack_daemon_session_exists "$session"; then
+  if [ -z "$ref" ] \
+      && { [ "$SCREEN_STACK_BACKEND_RESOLVED" = daemon ] \
+           || screen_stack_daemon_session_exists "$session"; }; then
+    # Daemon backend: the full command stays inline for readable logs.
     screen_stack_daemon_start "$session" "$title" "$cmd"
+    return 0
+  fi
+  # Screen backend: the window runs a generated wrapper script over
+  # the recorded .hist — the wrapper can NOT ride the command line.
+  # `screen -X screen` re-tokenizes argv with the server's own parser
+  # (no single-quote support on >= 4.09: '$SIG{INT}' loses its quotes,
+  # bash expands $SIG to nothing, perl dies on '{INT}="DEFAULT"'),
+  # while `-dmS` passes argv verbatim — no inline quoting survives
+  # both. Single-token argv elements (script paths) parse identically
+  # on either path, so window shells get `bash <wrap> <hist>`.
+  local run_hist="$hist" wrap pre=()
+  if [ -z "$run_hist" ]; then
+    run_hist="$SCREEN_STACK_RUN_DIR/$session-$(screen_stack_window_stem "$title").hist"
+  fi
+  wrap="$SCREEN_STACK_RUN_DIR/.new-window"
+  mkdir -p "$SCREEN_STACK_RUN_DIR"
+  printf '%s\n' "$cmd" > "$run_hist"
+  printf '%s\n' \
+    'trap "" INT' \
+    'perl -e '"'"'$SIG{INT}="DEFAULT"; exec @ARGV'"'"' bash "$1"' \
+    'trap - INT' \
+    'exec bash' > "$wrap"
+  # $1 is the .hist path — the window execs `bash $hist`. When the
+  # server exits — crash or Ctrl+C — `trap - INT` restores the
+  # default and `exec bash` leaves an interactive shell in the window.
+  if [ -n "$hist" ]; then pre=(env "HISTFILE=$hist"); fi
+  if [ -n "$ref" ]; then
+    screen -S "$ref" -X screen -t "$title" "${pre[@]+"${pre[@]}"}" bash "$wrap" "$run_hist"
   else
-    screen -dmS "$session" -t "$title" "${pre[@]+"${pre[@]}"}" bash -c "$win" _ "$run"
+    screen -dmS "$session" -t "$title" "${pre[@]+"${pre[@]}"}" bash "$wrap" "$run_hist"
     # -dmS returns before the socket is guaranteed up; gate window 2+.
     local i
     for i in $(seq 1 15); do
