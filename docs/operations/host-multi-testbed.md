@@ -94,11 +94,16 @@ bdocker:
   `uv` prefers *managed* interpreters under `~/.local/share/uv`,
   which sits inside the 0700 home: agent users get
   `Permission denied` at the spawned script's shebang exec (rc=126),
-  not at the file itself. Pin the system interpreter:
+  not at the file itself. `UV_PYTHON=/usr/bin/python3 uv sync` fixes
+  it once — but `blue-agent/.python-version` pins a *version* (`3.12`),
+  so every later `uv sync` (env `up` runs it) recreates the venv on a
+  managed interpreter and the breakage returns. The durable pin is an
+  interpreter PATH in that file:
 
   ```sh
-  cd <checkout>/blue-agent && rm -rf .venv
-  UV_PYTHON=/usr/bin/python3 uv sync --extra server
+  cd <checkout>/blue-agent
+  echo /usr/bin/python3 > .python-version   # untracked-local edit
+  uv sync --extra server
   ```
 
   (the root project's own venv can stay uv-managed — only
