@@ -790,10 +790,20 @@ def test_backends_route_shape(env):
             r = await client.get("/backends")
             assert r.status_code == 200, r.text
             out = r.json()
-            assert out["supported"] == ["devin", "claude"]
+            assert out["supported"] == [
+                "devin",
+                "claude",
+                "echo",
+                "opencode",
+            ]
             assert out["agent_users_mode"] is False
             assert out["backends"]["devin"]["spawn"] == "local"
             assert out["backends"]["claude"]["auth"] in ("ok", "missing")
+            assert out["backends"]["opencode"]["auth"] in (
+                "ok",
+                "missing",
+                "unknown",
+            )
 
     run(go())
     run(broker.shutdown())

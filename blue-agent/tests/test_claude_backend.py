@@ -237,15 +237,21 @@ def test_backend_statuses_reports_users(tmp_path, fake_homes, monkeypatch):
     )
     broker = make_claude_broker(tmp_path, fake_homes)
     out = run(broker.backend_statuses())
-    assert out["supported"] == ["devin", "claude"]
+    assert out["supported"] == ["devin", "claude", "echo", "opencode"]
     assert out["agent_users_mode"] is True
-    for agent in ("devin", "claude"):
+    # echo is credential-free tooling — flat readiness, no per-user
+    # probes.
+    assert out["backends"]["echo"]["spawn"] == "local"
+    assert out["backends"]["echo"]["auth"] == "ok"
+    for agent in ("devin", "claude", "opencode"):
         st = out["backends"][agent]
         assert set(st["users"]) == {"myuser", "work"}
         assert st["users"]["work"]["spawn"] == "ok"
         # devin auth probes the broker's own env (may be missing in
-        # tests); claude auth goes through the (stubbed ok) probe.
-        assert st["users"]["work"]["auth"] in ("ok", "missing")
+        # tests); opencode's auth store check degrades to "unknown"
+        # on uninspectable homes; claude auth goes through the
+        # (stubbed ok) probe.
+        assert st["users"]["work"]["auth"] in ("ok", "missing", "unknown")
     assert out["backends"]["claude"]["users"]["work"]["auth"] == "ok"
     run(broker.shutdown())
 

@@ -9,6 +9,7 @@ dependencies = [
     "devin-acp",
     "claude-acp",
     "echo-acp",
+    "opencode-acp",
 ]
 
 [project.optional-dependencies]
@@ -22,6 +23,7 @@ server = [
 devin-acp = { path = "../devin-acp", editable = true }
 claude-acp = { path = "../claude-acp", editable = true }
 echo-acp = { path = "../echo-acp", editable = true }
+opencode-acp = { path = "../opencode-acp", editable = true }
 
 [dependency-groups]
 dev = [

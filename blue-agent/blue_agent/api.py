@@ -27,7 +27,8 @@ don't survive URL path segments cleanly):
     GET    /config                            current agent-user config
     PUT    /config                            replace agent-user config
                                              {agent_users, agent_user_setup_scripts,
-                                             devin_path, claude_path} —
+                                             devin_path, claude_path,
+                                             opencode_path} —
                                              blue-director pushes its
                                              resolved runner config here
     GET    /backends                          per-backend spawn/auth readiness
@@ -100,7 +101,7 @@ log = logging.getLogger("blue_agent.api")
 
 class SessionCreate(BaseModel):
     cwd: str
-    agent: str = Field(pattern="^(devin|claude|echo)$")
+    agent: str = Field(pattern="^(devin|claude|echo|opencode)$")
     prompt: str = ""
     plan_path: str | None = None
     name: str | None = None
@@ -156,6 +157,7 @@ class RunnerConfigIn(BaseModel):
     agent_user_setup_scripts: dict | None = None
     devin_path: str | None = None
     claude_path: str | None = None
+    opencode_path: str | None = None
     loop_guard_enabled: bool | None = None
     loop_guard_max_noops: int | None = None
     loop_guard_window_s: float | None = None
@@ -342,6 +344,7 @@ def create_app(broker: BlueBroker | None = None) -> FastAPI:
             agent_user_scripts=body.agent_user_setup_scripts,
             devin_path=body.devin_path,
             claude_path=body.claude_path,
+            opencode_path=body.opencode_path,
             loop_guard_enabled=body.loop_guard_enabled,
             loop_guard_max_noops=body.loop_guard_max_noops,
             loop_guard_window_s=body.loop_guard_window_s,

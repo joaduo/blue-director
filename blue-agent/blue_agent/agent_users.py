@@ -98,6 +98,9 @@ class AgentUsersConfig:
     # Real claude binary path for wrapped spawns; None → shared
     # libexec install (default_claude_path).
     claude_path: str | None = None
+    # Real opencode binary path for wrapped spawns; None →
+    # default_opencode_path (the agent user's ~/.opencode/bin install).
+    opencode_path: str | None = None
 
     @classmethod
     def from_mapping(
@@ -107,6 +110,7 @@ class AgentUsersConfig:
         *,
         devin_path: str | None = None,
         claude_path: str | None = None,
+        opencode_path: str | None = None,
     ) -> "AgentUsersConfig | None":
         """Parse the raw `agent_config.yaml` subtrees. Returns None when
         no agent users are configured (legacy single-user mode)."""
@@ -140,6 +144,7 @@ class AgentUsersConfig:
             scripts=_scripts_from_map(scripts) or LifecycleScripts(),
             devin_path=devin_path,
             claude_path=claude_path,
+            opencode_path=opencode_path,
         )
 
 
@@ -285,6 +290,35 @@ def default_claude_path(agent_user: str | None = None) -> str:
             if candidate.exists():
                 return str(candidate)
     return "claude"  # PATH lookup fallback
+
+
+# -- opencode binary ---------------------------------------------------------------
+#
+# OpenCode installs per user (`curl -fsSL https://opencode.ai/install | bash`
+# lands at ~/.opencode/bin/opencode, symlinked from ~/.local/bin). There is
+# no bundled SDK binary to share, but `bsec user add` can still stage one
+# shared copy in libexec so every agent user gets a root-owned binary.
+OPENCODE_LIBEXEC_BIN = f"{CLAUDE_LIBEXEC_DIR}/opencode"
+
+
+def default_opencode_path(agent_user: str | None = None) -> str:
+    """Real opencode binary for wrapped spawns.
+
+    The canonical install location is the AGENT's ``~/.opencode/bin``
+    (the official installer target — non-login spawns don't see the
+    user's PATH), then the shared bsec libexec copy, then
+    ``~/.local/bin``. An explicit ``opencode_path`` config wins over
+    all three (applied by the caller)."""
+    if agent_user:
+        home = agent_home(agent_user)
+        if home:
+            for rel in (".opencode/bin/opencode", ".local/bin/opencode"):
+                candidate = Path(home) / rel
+                if candidate.exists():
+                    return str(candidate)
+    if Path(OPENCODE_LIBEXEC_BIN).exists():
+        return OPENCODE_LIBEXEC_BIN
+    return "opencode"  # PATH lookup fallback
 
 
 # -- lifecycle script runner -----------------------------------------------------

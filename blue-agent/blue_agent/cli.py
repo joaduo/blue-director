@@ -62,6 +62,7 @@ def serve(
             "agent_user_scripts": data.get("agent_user_setup_scripts"),
             "devin_path": data.get("devin_path"),
             "claude_path": data.get("claude_path"),
+            "opencode_path": data.get("opencode_path"),
         }
         for key in (
             "loop_guard_enabled",
@@ -142,7 +143,7 @@ def events(
 @app.command()
 def agents():
     """List supported agents."""
-    typer.echo("devin, claude, echo")
+    typer.echo("devin, claude, echo, opencode")
 
 
 def main() -> None:

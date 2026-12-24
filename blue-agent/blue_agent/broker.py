@@ -44,6 +44,12 @@ from devin_acp import (
     devin_api_key,
     flatten_model_options,
 )
+from opencode_acp import (
+    OPENCODE_MODES,
+    OpencodeConnection,
+    OpencodeSession,
+    opencode_auth_state,
+)
 
 from .agent_users import (
     CLAUDE_ACP_WRAPPER,
@@ -60,6 +66,7 @@ from .agent_users import (
     agent_home,
     default_claude_path,
     default_devin_path,
+    default_opencode_path,
     merge_scripts,
     projects_root,
     register_safe_directories,
@@ -394,15 +401,36 @@ _MODE_ALIASES = {
         "auto-accept": "acceptEdits",
         "normal": "default",
     },
+    # OpenCode's mode select has no bypass alias — `build` is the
+    # full-execution mode (tools run per configured permissions);
+    # every "unattended" spelling maps onto it so a shared
+    # `permission.mode: bypass` config keeps working.
+    "opencode": {
+        "bypass": "build",
+        "bypassPermissions": "build",
+        "accept-edits": "build",
+        "acceptEdits": "build",
+        "auto-accept": "build",
+        "default": "build",
+        "normal": "build",
+        "smart": "build",
+        "ask": "build",
+    },
 }
 
 _UNATTENDED_DEFAULTS = {
     "devin": "bypass",
     "claude": "bypassPermissions",
     "echo": "bypass",
+    "opencode": "build",
 }
 # Echo accepts the same shape devin does — set_mode is a no-op there.
-_VALID_MODES = {"devin": DEVIN_MODES, "claude": CLAUDE_MODES, "echo": DEVIN_MODES}
+_VALID_MODES = {
+    "devin": DEVIN_MODES,
+    "claude": CLAUDE_MODES,
+    "echo": DEVIN_MODES,
+    "opencode": OPENCODE_MODES,
+}
 
 
 def _pick(candidates: list[dict], *keys: str) -> Any:
@@ -565,6 +593,7 @@ class BlueBroker:
         agent_user_scripts: dict[str, Any] | None = None,
         devin_path: str | None = None,
         claude_path: str | None = None,
+        opencode_path: str | None = None,
         loop_guard_enabled: bool = True,
         loop_guard_max_noops: int = 5,
         loop_guard_window_s: float = 60.0,
@@ -622,6 +651,10 @@ class BlueBroker:
         # sessions bound to a conversation get their own conn, the
         # ("","") key stays the legacy shared pool.
         self._devin_conns: dict[tuple[str, str], AcpConnection] = {}
+        # OpenCode ACP connections pooled the same way — `opencode acp`
+        # also multiplexes sessions over one proc (auth is per-OS-user
+        # out of band, so the pool key needs no credentials).
+        self._opencode_conns: dict[tuple[str, str], AcpConnection] = {}
         # echo-acp procs keyed by run_as ("" = the shared caller-uid
         # conn) — under agent_users each agent user gets its own.
         self._echo_conns: dict[str, AcpConnection] = {}
@@ -651,6 +684,7 @@ class BlueBroker:
             agent_user_scripts,
             devin_path=devin_path,
             claude_path=claude_path,
+            opencode_path=opencode_path,
         )
 
     @property
@@ -668,6 +702,7 @@ class BlueBroker:
         *,
         devin_path: str | None = None,
         claude_path: str | None = None,
+        opencode_path: str | None = None,
     ) -> bool:
         """Swap the agent-user config block. Returns True when it
         actually changed — identical payloads are a no-op so repeated
@@ -676,11 +711,15 @@ class BlueBroker:
         resolved_claude = claude_path or os.environ.get(
             "BLUE_CLAUDE_PATH"
         )
+        resolved_opencode = opencode_path or os.environ.get(
+            "BLUE_OPENCODE_PATH"
+        )
         key = (
             agent_users or {},
             scripts or {},
             resolved_devin,
             resolved_claude,
+            resolved_opencode,
         )
         if key == self._agent_cfg_key:
             return False
@@ -690,6 +729,7 @@ class BlueBroker:
             scripts,
             devin_path=resolved_devin,
             claude_path=resolved_claude,
+            opencode_path=resolved_opencode,
         )
         self._agent_stack = (
             (cfg, LifecycleRunner(cfg.scripts)) if cfg else None
@@ -727,6 +767,7 @@ class BlueBroker:
             "agent_user_setup_scripts": scripts_out,
             "devin_path": cfg.devin_path if cfg else None,
             "claude_path": cfg.claude_path if cfg else None,
+            "opencode_path": cfg.opencode_path if cfg else None,
             # Session-create contract capabilities — version-skew probe
             # for clients (old sidecars return no "capabilities" key).
             "capabilities": sorted(_CAPABILITIES),
@@ -748,6 +789,7 @@ class BlueBroker:
         agent_user_scripts: dict[str, Any] | None = None,
         devin_path: str | None = None,
         claude_path: str | None = None,
+        opencode_path: str | None = None,
         loop_guard_enabled: bool | None = None,
         loop_guard_max_noops: int | None = None,
         loop_guard_window_s: float | None = None,
@@ -768,6 +810,7 @@ class BlueBroker:
             agent_user_scripts,
             devin_path=devin_path,
             claude_path=claude_path,
+            opencode_path=opencode_path,
         )
         guard_before = (
             self._loop_guard_enabled,
@@ -844,6 +887,10 @@ class BlueBroker:
             if self._agent_users and self._agent_users.claude_path:
                 return self._agent_users.claude_path
             return default_claude_path(agent_user)
+        if agent == "opencode":
+            if self._agent_users and self._agent_users.opencode_path:
+                return self._agent_users.opencode_path
+            return default_opencode_path(agent_user)
         return self._devin_path_for(agent_user)
 
     def _devin_connection(
@@ -877,6 +924,39 @@ class BlueBroker:
                 child_env=lambda: session_env(extra),
             )
             self._devin_conns[key] = conn
+            self._ensure_idle_reaper()
+        return conn
+
+    def _opencode_connection(
+        self,
+        agent_user: str | None = None,
+        conversation: str | None = None,
+    ) -> OpencodeConnection:
+        """Pooled `opencode acp` proc — same (agent_user, conversation)
+        keying as devin's (one proc multiplexes sessions; a
+        conversation-bound session needs its own proc so
+        BLUE_CONVERSATION_ID lands in its env). Auth is out of band —
+        `opencode auth login` in the agent's home — so no credential
+        travels the wire; agent_home only feeds the preflight's
+        auth-state warning."""
+        key = (agent_user or "", conversation or "")
+        conn = self._opencode_conns.get(key)
+        if conn is None:
+            run_as = agent_user if self._agent_users else None
+            extra = (
+                {"BLUE_CONVERSATION_ID": conversation}
+                if conversation
+                else None
+            )
+            conn = OpencodeConnection(
+                self._cli_path_for(
+                    "opencode", agent_user if run_as else None
+                ),
+                agent_home=agent_home(agent_user) if run_as else None,
+                run_as=run_as,
+                child_env=lambda: session_env(extra),
+            )
+            self._opencode_conns[key] = conn
             self._ensure_idle_reaper()
         return conn
 
@@ -973,7 +1053,11 @@ class BlueBroker:
         if timeout <= 0:
             return
         now = time.monotonic()
-        for pool in (self._devin_conns, self._echo_conns):
+        for pool in (
+            self._devin_conns,
+            self._opencode_conns,
+            self._echo_conns,
+        ):
             for key, conn in list(pool.items()):
                 proc = getattr(conn, "proc", None)
                 if proc is None or proc.returncode is not None:
@@ -1038,6 +1122,26 @@ class BlueBroker:
                 )
 
             return echo_factory
+        if agent == "opencode":
+            # Native ACP — the devin-acp machinery drives it through
+            # OpencodeSession (build/plan modes, no revert/fork ext).
+            from devin_acp import SessionConfig as DevinSessionConfig
+
+            def opencode_factory(
+                blue_id, store, *, cwd, permission_timeout, event_adapter
+            ):
+                return OpencodeSession(
+                    blue_id,
+                    store,
+                    self._opencode_connection(agent_user, conversation),
+                    DevinSessionConfig(
+                        default_cwd=cwd,
+                        permission_timeout=permission_timeout,
+                        event_adapter=event_adapter,
+                    ),
+                )
+
+            return opencode_factory
 
         def factory(blue_id, store, *, cwd, permission_timeout, event_adapter):
             from claude_acp import SessionConfig as ClaudeSessionConfig
@@ -1264,7 +1368,11 @@ class BlueBroker:
         mux plumbing itself (or its own forked children — they die
         with the conn or are exactly the leftovers we DO want)."""
         pids = set()
-        for conn in (*self._devin_conns.values(), *self._echo_conns.values()):
+        for conn in (
+            *self._devin_conns.values(),
+            *self._opencode_conns.values(),
+            *self._echo_conns.values(),
+        ):
             proc = getattr(conn, "proc", None)
             if proc is not None and getattr(proc, "returncode", None) is None:
                 pids.add(proc.pid)
@@ -1980,8 +2088,8 @@ class BlueBroker:
         if step == "setup_user":
             # Generic backend contract: the script checks the binary +
             # auth for AGENT_BACKEND via AGENT_CLI_PATH; DEVIN_PATH /
-            # CLAUDE_PATH expose both resolved paths for scripts that
-            # provision per-backend tooling.
+            # CLAUDE_PATH / OPENCODE_PATH expose all resolved paths for
+            # scripts that provision per-backend tooling.
             env["AGENT_BACKEND"] = lc.agent
             env["AGENT_CLI_PATH"] = self._cli_path_for(
                 lc.agent, lc.agent_user.name
@@ -1989,6 +2097,9 @@ class BlueBroker:
             env["DEVIN_PATH"] = self._devin_path_for(lc.agent_user.name)
             env["CLAUDE_PATH"] = self._cli_path_for(
                 "claude", lc.agent_user.name
+            )
+            env["OPENCODE_PATH"] = self._cli_path_for(
+                "opencode", lc.agent_user.name
             )
             env["EXTRA_TOOLS"] = ""
         elif step == "setup_project":
@@ -2489,6 +2600,8 @@ class BlueBroker:
                 return "ok", None
             except Exception as e:
                 return "missing", str(e)
+        if agent == "opencode":
+            return opencode_auth_state(None)
         if os.environ.get("ANTHROPIC_API_KEY"):
             return "ok", "env:ANTHROPIC_API_KEY"
         creds = Path.home() / ".claude" / ".credentials.json"
@@ -2533,6 +2646,16 @@ class BlueBroker:
                 )
         if agent == "devin":
             st["auth"], st["auth_detail"] = self._legacy_auth("devin")
+        elif agent == "opencode":
+            # No dedicated sudoers probe for opencode — the auth store
+            # is a plain file in the agent's home; stat it directly
+            # (unreadable home -> "unknown", still graceful).
+            home = agent_home(user)
+            if home is None:
+                st["auth"] = "unknown"
+                st["auth_detail"] = f"home unresolvable for {user}"
+            else:
+                st["auth"], st["auth_detail"] = opencode_auth_state(home)
         elif os.path.isfile(CLAUDE_AUTH_PROBE):
             rc, out, err = await self._exec_probe(
                 self._runas_argv(user, [CLAUDE_AUTH_PROBE])
@@ -3297,13 +3420,21 @@ class BlueBroker:
                 "source": "static",
                 "accepts_prefix": _CLAUDE_MODEL_ID_PREFIX,
             }
+        # devin + opencode share the live probe: any pooled conn that
+        # already learned options wins, else spawn the conn for the
+        # session's agent user and ask for configOptions.
+        pool, connect = (
+            (self._opencode_conns, self._opencode_connection)
+            if agent == "opencode"
+            else (self._devin_conns, self._devin_connection)
+        )
         conn = next(
-            (c for c in self._devin_conns.values() if c.model_options),
+            (c for c in pool.values() if c.model_options),
             None,
         )
         if conn is None:
             user, probe_cwd = self._model_probe_target(agent_user, cwd)
-            conn = self._devin_connection(user)
+            conn = connect(user)
             await conn.ensure_model_options(probe_cwd)
         models = [
             {
@@ -3413,12 +3544,12 @@ class BlueBroker:
         """Real delete — not a detach. Removes the session's journal,
         its ``SessionIndex`` entry and the CLI-side state:
 
-        - devin -> ``session/delete`` on the shared ``AcpConnection``
-          for the session's agent user. When that ``devin acp`` proc is
-          down the purge brings it up itself (``ensure_started``) —
-          deleting a finished session must not require a message to
-          wake the stack first. A conn started this way stays up for
-          reuse, like every lazily spawned conn.
+        - devin/opencode -> ``session/delete`` on the pooled
+          ``AcpConnection`` for the session's agent user. When that
+          ``acp`` proc is down the purge brings it up itself
+          (``ensure_started``) — deleting a finished session must not
+          require a message to wake the stack first. A conn started
+          this way stays up for reuse, like every lazily spawned conn.
         - claude -> every ``~/.claude/projects/*/<cli_session_id>.jsonl``
           transcript unlinked (resume= has nothing left to bind).
         - no ``cli_session_id`` (never attached) -> remote step skipped.
@@ -3426,8 +3557,8 @@ class BlueBroker:
         Rejects outright — journal and index untouched — when the
         session has a turn in flight (no force flag; a journal deleted
         under a running turn would write orphaned events), when the
-        ``devin acp`` proc cannot be started, or when
-        ``session/delete`` itself fails."""
+        ``acp`` proc cannot be started, or when ``session/delete``
+        itself fails."""
         async with self._lock:
             info = await self._resolve_info(blue_id)
             entry = self._entries.get(blue_id)
@@ -3460,8 +3591,14 @@ class BlueBroker:
             agent_user = info.get("agent_user") or header.get("agent_user")
             conv = info.get("conversation") or header.get("conversation")
             conn: AcpConnection | None = None
-            if cli_sid and agent == "devin":
-                conn = self._devin_conns.get((agent_user or "", conv or ""))
+            pool: dict[tuple[str, str], AcpConnection] | None = None
+            if cli_sid and agent in ("devin", "opencode"):
+                pool = (
+                    self._devin_conns
+                    if agent == "devin"
+                    else self._opencode_conns
+                )
+                conn = pool.get((agent_user or "", conv or ""))
                 if (
                     conn is None
                     or conn.proc is None
@@ -3473,13 +3610,18 @@ class BlueBroker:
                     # refusal. A real spawn failure (no creds, missing
                     # binary, sudo denied) stays purge_unavailable.
                     try:
-                        conn = self._devin_connection(agent_user, conv)
+                        connect = (
+                            self._devin_connection
+                            if agent == "devin"
+                            else self._opencode_connection
+                        )
+                        conn = connect(agent_user, conv)
                         await conn.ensure_started()
                     except Exception as e:
                         raise PurgeUnavailableError(
                             f"cannot purge session {blue_id}: the "
-                            f"devin acp process could not be started: "
-                            f"{e}"
+                            f"{agent} acp process could not be "
+                            f"started: {e}"
                         ) from e
             # Remote cleanup BEFORE local state: a session/delete RPC
             # failure aborts the purge with journal + index intact, so
@@ -3497,7 +3639,7 @@ class BlueBroker:
                         f"session/delete failed: {e} — journal and "
                         "index kept for a retry"
                     ) from e
-                remote["devin"] = "deleted"
+                remote[agent] = "deleted"
                 conn.loaded_sessions.discard(cli_sid)
                 conn.unregister_session(cli_sid)
                 # The purge is the natural end of a conn's usefulness:
@@ -3507,8 +3649,8 @@ class BlueBroker:
                 # re-attach via session/load on the lazy respawn.
                 if not self._conn_has_live_session(conn, exclude=blue_id):
                     conn_key = (agent_user or "", conv or "")
-                    if self._devin_conns.get(conn_key) is conn:
-                        self._devin_conns.pop(conn_key, None)
+                    if pool is not None and pool.get(conn_key) is conn:
+                        pool.pop(conn_key, None)
                     try:
                         await conn.shutdown()
                     except Exception:
@@ -5681,6 +5823,12 @@ class BlueBroker:
             except Exception:
                 log.exception("error shutting down devin acp connection %s", key)
         self._devin_conns.clear()
+        for key, conn in list(self._opencode_conns.items()):
+            try:
+                await conn.shutdown()
+            except Exception:
+                log.exception("error shutting down opencode acp connection %s", key)
+        self._opencode_conns.clear()
         for key, conn in list(self._echo_conns.items()):
             try:
                 await conn.shutdown()

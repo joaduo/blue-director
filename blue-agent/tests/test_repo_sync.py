@@ -873,13 +873,13 @@ def test_provision_project_runs_lifecycle(tmp_path, homes, repos):
     out = run(broker.provision_project("alpha"))
     assert out["project"] == "alpha"
     assert out["steps"] == ["setup_user", "setup_project"]
-    # setup_user runs once per backend (devin + claude env contract)
-    # — provisioning preps the user for either backend.
-    assert [r["rc"] for r in out["results"]] == [0, 0, 0]
+    # setup_user runs once per backend (the AGENT_BACKEND env
+    # contract) — provisioning preps the user for every backend.
+    assert [r["rc"] for r in out["results"]] == [0, 0, 0, 0, 0]
     lines = capture.read_text().splitlines()
-    assert lines[0] == "user:work"
-    assert lines[1] == "user:work"
-    assert lines[2].startswith("proj:alpha:")
+    for i in range(4):
+        assert lines[i] == "user:work"
+    assert lines[4].startswith("proj:alpha:")
     # One step only.
     out = run(broker.provision_project("alpha", steps=["setup_user"]))
     assert out["steps"] == ["setup_user"]

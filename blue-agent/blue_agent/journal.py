@@ -36,7 +36,7 @@ from typing import Any, Iterator
 log = logging.getLogger("blue_agent.journal")
 
 HEADER_VERSION = 1
-AGENTS = ("devin", "claude", "echo")
+AGENTS = ("devin", "claude", "echo", "opencode")
 
 # In-RAM tail of persisted frames per JournalStore — seeded by the
 # open-time scan, appended by add_event. Answers "last n" window

@@ -15,9 +15,10 @@ The allowlist has three layers:
 - session base — HOME/USER/LOGNAME/SHELL/PATH/LANG/LC_*/TMPDIR/TERM/TZ,
   display+agent plumbing (DISPLAY, XAUTHORITY, XDG_RUNTIME_DIR,
   SSH_AUTH_SOCK) and HTTP(S) proxies.
-- backend auth — ``ANTHROPIC_*`` / ``CLAUDE_*`` for the claude CLI.
-  devin's auth never travels by env: the ACP ``authenticate``
-  handshake carries the API key over stdin JSON-RPC.
+- backend auth — ``ANTHROPIC_*`` / ``CLAUDE_*`` for the claude CLI,
+  ``OPENCODE_*`` for opencode's own env override. devin's auth never
+  travels by env: the ACP ``authenticate`` handshake carries the API
+  key over stdin JSON-RPC.
 - broker-deliberate — vars the broker itself exports for the spawn
   chain (``BLUE_AGENT_RUN_AS`` / ``BLUE_AGENT_CLAUDE_PATH``), kept
   explicit so config knobs (BLUE_AGENT_STATE_DIR, BLUE_DEVIN_PATH,
@@ -73,10 +74,15 @@ SESSION_ENV_NAMES = (
 #   ANTHROPIC_*  claude auth (ANTHROPIC_API_KEY/AUTH_TOKEN/BASE_URL)
 #   CLAUDE_*     claude CLI + SDK (CLAUDE_CONFIG_DIR, CLAUDE_CODE_*,
 #                CLAUDE_AGENT_*)
+#   OPENCODE_*   opencode's own env namespace (OPENCODE_API_KEY override,
+#                OPENCODE_CONFIG_*) — third-party provider keys
+#                (OPENROUTER_API_KEY, OPENAI_API_KEY, ...) stay out:
+#                `opencode auth login` is the credential path for those.
 SESSION_ENV_PREFIXES = (
     "LC_",
     "ANTHROPIC_",
     "CLAUDE_",
+    "OPENCODE_",
 )
 
 # Vars the broker exports deliberately for the spawn chain — the
