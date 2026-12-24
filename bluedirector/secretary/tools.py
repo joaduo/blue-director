@@ -965,6 +965,20 @@ class ToolsMixin:
         except Exception as e:
             return self._map_dispatch_error(e)
 
+    def _tool_agent_notify(self, session_id: str, notify: str) -> dict:
+        """Mute/unmute secretary notifications for one agent session.
+        While muted the turn-end note (and its ``notice`` bus event)
+        is still recorded but no automated secretary turn runs.
+        Per-session and in-memory — a restarted/adopted session
+        reverts to notifying."""
+        try:
+            d = self.runner._resolve(session_id)
+            flag = _truthy(notify)
+            self.runner.set_notify(d.blue_id, flag)
+            return {"ok": True, "blue_id": d.blue_id, "notify": flag}
+        except Exception as e:
+            return {"error": str(e)}
+
     def _tool_interrupt_agent(self, session_id: str) -> dict:
         try:
             return self.runner.interrupt(session_id)

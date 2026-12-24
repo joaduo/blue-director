@@ -632,6 +632,23 @@ class SecretarySessionsTest(unittest.TestCase):
         self.sec.notify_dispatch(d)
         self.assertEqual(self.conversation.count("agent"), base + 1)
 
+    def test_tool_agent_notify_toggles_flag(self):
+        # The secretary tool flips the same per-session flag the
+        # client bell drives — string args in, structured result out.
+        d = self.runner.start("/tmp/plan.md", project="proj")
+        out = self.sec._tool_agent_notify(d.id, "false")
+        self.assertEqual(
+            out, {"ok": True, "blue_id": d.blue_id, "notify": False}
+        )
+        self.assertFalse(d.notify_secretary)
+        out = self.sec._tool_agent_notify(d.blue_id, "true")
+        self.assertEqual(
+            out, {"ok": True, "blue_id": d.blue_id, "notify": True}
+        )
+        self.assertTrue(d.notify_secretary)
+        bad = self.sec._tool_agent_notify("no-such-session", "false")
+        self.assertIn("error", bad)
+
     def _finished_dispatch(self, finish=None, **kw):
         """A done turn_result dispatch carrying the parsed
         ``__FINISH_PLAN__`` marker (dispatcher finalize parses it —

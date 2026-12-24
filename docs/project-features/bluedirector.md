@@ -198,7 +198,8 @@ API walkthrough in `docs/reference/agent-usage-guide.md`.
 
 - `Secretary._tool_*` surface includes `dispatch_plan`, `plan_queue`,
   `agent_message`, `interrupt_agent`, `agent_delete`, `agent_events`,
-  `agent_history`, `agent_sessions`, `list_projects`, `project_status`,
+  `agent_history`, `agent_notify` (per-session secretary-notification
+  mute), `agent_sessions`, `list_projects`, `project_status`,
   `repo_status`/`repo_sync`/`repo_branch`, `worker_exec`,
   `new_conversation` (`projects` files it at create),
   `resume_conversation`, `rename_conversation`,

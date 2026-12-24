@@ -52,7 +52,9 @@ at `<home>/.service-token`.
   question (the agent's own search).
 - Manage sessions by voice: "send this to the agent" →
   `agent_message`; "stop it" → `interrupt_agent`; "what is it
-  doing?" → `agent_events` (journal digest).
+  doing?" → `agent_events` (journal digest); "mute/unmute its
+  notifications" → `agent_notify` (per-session — the turn-end note
+  is still recorded, only the automated secretary turn is skipped).
 - Session finishes → it tells you in one sentence.
 - Memory: the secretary keeps per-conversation sections (`projects`,
   `goals`, …) via `memory_write` / `memory_read`, persisted as `kind:"memory"` records in the JSONL.
