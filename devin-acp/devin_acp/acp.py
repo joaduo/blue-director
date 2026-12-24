@@ -93,8 +93,8 @@ def devin_api_key() -> str | None:
 
 
 class AcpError(RuntimeError):
-    def __init__(self, code: int, message: str):
-        super().__init__(f"devin acp error {code}: {message}")
+    def __init__(self, code: int, message: str, agent: str = "devin acp"):
+        super().__init__(f"{agent} error {code}: {message}")
         self.code = code
         self.message = message
 
@@ -128,13 +128,13 @@ def flatten_model_options(options: Any) -> list[dict]:
 
 
 class AcpConnection:
-    """One `devin acp` child process serving many sessions.
+    """One `<cli> acp` child process serving many sessions.
 
     `run_as` selects the OS user the server runs as:
 
-    - ``None`` — direct `devin acp` as the caller (legacy/standalone).
-    - same as caller — `<wrapper> <devin> acp` (HOME/umask normalized).
-    - different user — `sudo -n -u <user> <wrapper> <devin> acp`; the
+    - ``None`` — direct `<cli> acp` as the caller (legacy/standalone).
+    - same as caller — `<wrapper> <cli> acp` (HOME/umask normalized).
+    - different user — `sudo -n -u <user> <wrapper> <cli> acp`; the
       sudoers rule must allow exactly that argv (plus `--version` for
       the preflight).
 
@@ -142,7 +142,13 @@ class AcpConnection:
     spawned chain sees. The broker passes its allowlist filter so a
     same-user spawn can't inherit sidecar credentials; unset means the
     caller env is inherited (standalone use).
+
+    ``AGENT_LABEL`` names the backend in errors/logs ("devin acp") —
+    subclasses for other ACP servers (e.g. `opencode acp`) override
+    it plus the ``_preflight``/``_authenticate`` hooks.
     """
+
+    AGENT_LABEL = "devin acp"
 
     def __init__(
         self,
@@ -193,6 +199,10 @@ class AcpConnection:
         # diagnosable from the client side.
         self._stderr_tail: deque[str] = deque(maxlen=30)
 
+    def _err(self, code: int, message: str) -> AcpError:
+        """AcpError tagged with this backend's label."""
+        return AcpError(code, message, self.AGENT_LABEL)
+
     # -- spawn argv ---------------------------------------------------------------
 
     def _spawn_argv(self) -> list[str]:
@@ -239,11 +249,11 @@ class AcpConnection:
 
     async def _spawn_check(self) -> None:
         """Fail fast with a clear error when the spawn chain is broken
-        (missing sudoers entry, missing wrapper, bad devin path)."""
+        (missing sudoers entry, missing wrapper, bad binary path)."""
         if not self.run_as:
             return
         if not (os.path.isfile(self.acp_wrapper) and os.access(self.acp_wrapper, os.X_OK)):
-            raise AcpError(
+            raise self._err(
                 -32004,
                 f"ACP wrapper not installed/executable: {self.acp_wrapper} "
                 "(run `bsec user add` once)",
@@ -259,40 +269,58 @@ class AcpConnection:
             )
             _, err = await asyncio.wait_for(proc.communicate(), timeout=15)
         except (asyncio.TimeoutError, OSError) as e:
-            raise AcpError(-32004, f"spawn check failed for {self.run_as!r}: {e}") from e
+            raise self._err(-32004, f"spawn check failed for {self.run_as!r}: {e}") from e
         if proc.returncode != 0:
             detail = err.decode(errors="replace").strip()[:300]
-            raise AcpError(
+            raise self._err(
                 -32004,
-                f"cannot run devin as {self.run_as!r} (rc={proc.returncode}): "
+                f"cannot run {self.AGENT_LABEL} as {self.run_as!r} (rc={proc.returncode}): "
                 f"{detail or 'no stderr'} — check sudoers/wrapper setup",
             )
 
     # -- lifecycle -----------------------------------------------------------
 
+    def _preflight(self) -> None:
+        """Pre-spawn checks — devin resolves its API key (the
+        `authenticate` RPC after initialize carries it); subclasses
+        override for their own credential model."""
+        if self.api_key is None:
+            self.api_key = devin_api_key()
+        if not self.api_key:
+            raise self._err(
+                -32001,
+                "no Devin API key — run `devin auth login` or set "
+                "DEVIN_ACP_API_KEY / DEVIN_API_KEY",
+            )
+        if shutil.which(self.bin_path) is None:
+            raise self._err(
+                -32002, f"devin binary not found: {self.bin_path}"
+            )
+
+    async def _authenticate(self) -> None:
+        """Post-initialize handshake — devin's ACP server requires an
+        explicit `authenticate`; backends that authenticate out of
+        band (e.g. `opencode auth login`) override with a no-op."""
+        await self.request(
+            "authenticate",
+            {
+                "methodId": "devin-browser",
+                "_meta": {"api_key": self.api_key},
+            },
+        )
+
     async def ensure_started(self) -> None:
         async with self._start_lock:
             if self.proc and self.proc.returncode is None:
                 return
-            if self.api_key is None:
-                self.api_key = devin_api_key()
-            if not self.api_key:
-                raise AcpError(
-                    -32001,
-                    "no Devin API key — run `devin auth login` or set "
-                    "DEVIN_ACP_API_KEY / DEVIN_API_KEY",
-                )
-            if shutil.which(self.bin_path) is None:
-                raise AcpError(
-                    -32002, f"devin binary not found: {self.bin_path}"
-                )
+            self._preflight()
             await self._spawn_check()
             run_cwd = self._runas_cwd()
             if run_cwd:
                 log.info(
-                    "devin acp: running as %s from %s (caller's cwd "
+                    "%s: running as %s from %s (caller's cwd "
                     "may be unreadable by that user)",
-                    self.run_as, run_cwd,
+                    self.AGENT_LABEL, self.run_as, run_cwd,
                 )
             self.proc = await asyncio.create_subprocess_exec(
                 *self._spawn_argv(),
@@ -308,13 +336,7 @@ class AcpConnection:
             asyncio.create_task(self._drain_stderr(self.proc))
             try:
                 await self._initialize()
-                await self.request(
-                    "authenticate",
-                    {
-                        "methodId": "devin-browser",
-                        "_meta": {"api_key": self.api_key},
-                    },
-                )
+                await self._authenticate()
             except Exception:
                 await self._kill()
                 raise
@@ -355,7 +377,8 @@ class AcpConnection:
             (agent_caps.get("_meta") or {}).get("cognition.ai/revert")
         )
         log.info(
-            "devin acp: negotiated protocol v%s (revert=%s)",
+            "%s: negotiated protocol v%s (revert=%s)",
+            self.AGENT_LABEL,
             self.protocol_version,
             self.revert_supported,
         )
@@ -389,13 +412,13 @@ class AcpConnection:
     async def _write(self, frame: dict) -> None:
         proc = self.proc
         if not proc or proc.returncode is not None or not proc.stdin:
-            raise AcpError(-32003, "devin acp process is not running")
+            raise self._err(-32003, f"{self.AGENT_LABEL} process is not running")
         async with self._write_lock:
             try:
                 proc.stdin.write((json.dumps(frame) + "\n").encode())
                 await proc.stdin.drain()
             except (BrokenPipeError, ConnectionError) as e:
-                raise AcpError(-32003, f"devin acp write failed: {e}")
+                raise self._err(-32003, f"{self.AGENT_LABEL} write failed: {e}")
             self.last_activity = time.monotonic()
 
     async def request(self, method: str, params: dict | None = None) -> dict:
@@ -427,7 +450,7 @@ class AcpConnection:
             line = raw.decode(errors="replace").rstrip()
             if line:
                 self._stderr_tail.append(line[:400])
-                log.info("devin acp: %s", line[:400])
+                log.info("%s: %s", self.AGENT_LABEL, line[:400])
 
     async def _read_loop(self, proc: asyncio.subprocess.Process) -> None:
         assert proc.stdout
@@ -440,7 +463,10 @@ class AcpConnection:
                 try:
                     msg = json.loads(line)
                 except json.JSONDecodeError:
-                    log.warning("non-JSON line from devin acp: %s", line[:200])
+                    log.warning(
+                        "non-JSON line from %s: %s",
+                        self.AGENT_LABEL, line[:200],
+                    )
                     continue
                 if "method" in msg and "id" in msg:
                     asyncio.create_task(self._handle_agent_request(msg))
@@ -453,12 +479,12 @@ class AcpConnection:
         finally:
             rc = await proc.wait()
             tail = " | ".join(self._stderr_tail)
-            err = f"devin acp exited (rc {rc})"
+            err = f"{self.AGENT_LABEL} exited (rc {rc})"
             if tail:
                 err += f" — stderr tail: {tail[-400:]}"
             for fut in self._pending.values():
                 if not fut.done():
-                    fut.set_exception(AcpError(-32003, err))
+                    fut.set_exception(self._err(-32003, err))
             self._pending.clear()
             self.loaded_sessions.clear()
             if self.proc is proc:

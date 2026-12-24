@@ -353,6 +353,14 @@ def _tool_result_text(update: dict, terminal: dict | None = None) -> str:
 
 
 class DevinSession:
+    """One CLI session on a shared ACP connection.
+
+    ``VALID_MODES`` names the backend's `session/set_mode` vocabulary —
+    subclasses for other ACP servers (e.g. `opencode acp`) override it
+    with that backend's mode ids."""
+
+    VALID_MODES = DEVIN_MODES
+
     def __init__(
         self,
         sid: str,
@@ -468,7 +476,7 @@ class DevinSession:
         """Spawn-time options: ACP mode via session/set_mode, model via
         session/set_config_option (the "model" config select)."""
         mode = session.get("permission_mode")
-        if mode in DEVIN_MODES:
+        if mode in self.VALID_MODES:
             try:
                 await self.conn.request(
                     "session/set_mode",
@@ -548,7 +556,8 @@ class DevinSession:
         if getattr(self.conn, "revert_supported", None) is False:
             raise AcpError(
                 -32601,
-                "devin acp does not support the revert/fork extension "
+                f"{getattr(self.conn, 'AGENT_LABEL', 'devin acp')} does "
+                "not support the revert/fork extension "
                 "(no cognition.ai/revert capability)",
             )
 
@@ -787,7 +796,7 @@ class DevinSession:
             if self._cancelled or self._interrupted_emitted:
                 self._emit_interrupted()
             elif self.status == "running":
-                log.exception("devin prompt failed")
+                log.exception("%s prompt failed", getattr(self.conn, "AGENT_LABEL", "devin acp"))
                 self._flush_buffers()
                 self._emit("error", {"message": str(e)})
                 self._set_status("error")
@@ -861,7 +870,8 @@ class DevinSession:
         self._cli_sid = None
         self._deny_all_pending()
         if self.status == "running":
-            self._emit("error", {"message": "devin acp process exited"})
+            label = getattr(self.conn, "AGENT_LABEL", "devin acp")
+            self._emit("error", {"message": f"{label} process exited"})
             self._set_status("error")
 
     # -- interactive permissions -----------------------------------------------------
