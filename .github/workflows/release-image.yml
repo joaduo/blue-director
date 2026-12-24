@@ -1,5 +1,8 @@
 # release-image — publish the distributable Blue Director image
 # (docker/release/) to GHCR as ghcr.io/<owner>/blue-director.
+# The Dockerfile builds FROM ghcr.io/<owner>/blue-director-base:latest
+# (docker/release/Dockerfile.base, published by release-base-image.yml
+# on `base-*` tags) — a base must exist before the first `v*` release.
 #
 # Triggers:
 #   push tag v*      → ghcr.io/<owner>/blue-director:<tag w/o v> + :latest
@@ -85,6 +88,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
           build-args: |
+            BASE_IMAGE=ghcr.io/${{ github.repository_owner }}/blue-director-base:latest
             RELEASE_SHA=${{ github.sha }}
             RELEASE_BRANCH=${{ github.ref_name }}
           cache-from: type=gha,scope=${{ matrix.arch }}

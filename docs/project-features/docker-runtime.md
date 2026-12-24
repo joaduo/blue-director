@@ -64,8 +64,12 @@ boundary only through a shared gitserver. All of this is opt-in via
   (`ghcr.io/<owner>/blue-director`): the checkout baked at `/opt/blue`,
   real keeper auth, host bind mounts for all durable state (`/data`
   only keeps disposables), in-container gitserver +
-  tailscale, `blue-setup` first-run CLI, GHCR workflow in
-  `.github/workflows/release-image.yml` —
+  tailscale, `blue-setup` first-run CLI. The build is two-staged:
+  `Dockerfile.base` bakes toolchain + all dependencies as
+  `ghcr.io/<owner>/blue-director-base` (workflow
+  `.github/workflows/release-base-image.yml`, `base-*` tags), and the
+  thin `Dockerfile` builds FROM it — only drifting lockfiles re-sync
+  (`.github/workflows/release-image.yml`, `v*` tags) —
   `docs/operations/release-image.md`.
 
 ## Secretary-side integration

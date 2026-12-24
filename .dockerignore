@@ -1,13 +1,17 @@
 # Build context filter for the distributable image
-# (docker/release/Dockerfile — context is the repo root). Keeps the
-# context small and, more importantly, keeps host-side state out of
-# the image: venvs, node_modules, caches, plans and any local data.
+# (docker/release/Dockerfile{,.base} — context is the repo root).
+# Keeps the context small and, more importantly, keeps host-side state
+# out of the image: venvs, node_modules, caches, plans and any local
+# data. The dep dirs are **/-anchored on purpose: the release image
+# COPYs source over the base image's baked .venv/node_modules and
+# skips re-syncing when the lockfiles didn't drift — a host-built dep
+# dir leaking into the context would silently shadow the baked one.
 .git/
-.venv/
-.venv*/
+**/.venv/
+**/.venv*/
 **/__pycache__/
 **/.pytest_cache/
-blueclient/node_modules/
+**/node_modules/
 blueclient/dist/
 blueclient/tsconfig.tsbuildinfo
 .plans/

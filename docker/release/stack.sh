@@ -7,6 +7,9 @@
 #
 #   --name NAME       container name            (default blue-director)
 #   --image IMG       image ref                 (default blue-director:local)
+#   --base-image REF  base image 'build' passes as the Dockerfile's
+#                     BASE_IMAGE build-arg (env BASE_IMAGE; default:
+#                     the Dockerfile's own ghcr.io …-base:latest)
 #   --context NAME    docker context            (default: active)
 #   --env NAME        inner env name            (default prod → BLUE_ENV)
 #   --publish H:P     publish the web client    (default 127.0.0.1:8080:5177)
@@ -69,6 +72,7 @@ DS_DIR="$ROOT/docker/release"
 
 NAME="blue-director"
 IMAGE="blue-director:local"
+BASE_IMAGE="${BASE_IMAGE:-}"
 CONTEXT=""
 ENV_NAME="prod"
 PUBLISH="127.0.0.1:8080:5177"
@@ -94,6 +98,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --name)        NAME="${2:?}"; shift ;;
     --image)       IMAGE="${2:?}"; shift ;;
+    --base-image)  BASE_IMAGE="${2:?--base-image needs an image ref}"; shift ;;
     --context)     CONTEXT="${2:?}"; shift ;;
     -e|--env)      ENV_NAME="${2:?}"; shift ;;
     --publish)     PUBLISH="${2:?}"; shift ;;
@@ -111,7 +116,7 @@ while [ $# -gt 0 ]; do
     --config-dir)  CONFIG_DIR="${2:?--config-dir needs a dir}"; CONFIG_SET=1
                    MOUNT_FLAG_GIVEN=1; shift ;;
     --no-mounts)   NO_MOUNTS=1; MOUNT_FLAG_GIVEN=1 ;;
-    -h|--help)     sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)     sed -n '2,67p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --)            shift; CMDARGS+=("$@"); break ;;
     -*)            case "$CMD" in
                      # arg-taking commands pass unknown dashes through
@@ -128,7 +133,7 @@ done
 # not to have).
 [ "$DIR_MODE" = 0 ] || [ "$MOUNT_FLAG_GIVEN" = 0 ] \
   || die "--dir can't combine with --volume/--no-volume/--state-dir/--config-dir/--no-mounts"
-[ -n "$CMD" ] || { sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
+[ -n "$CMD" ] || { sed -n '2,67p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1; }
 
 docker_cmd=(docker)
 [ -z "$CONTEXT" ] || docker_cmd=(docker --context "$CONTEXT")
@@ -182,6 +187,7 @@ cmd_build() {
   date="$(git -C "$ROOT" show -s --format=%cI HEAD 2>/dev/null || true)"
   dirty="0"; [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ] && dirty=1
   "${docker_cmd[@]}" build -t "$IMAGE" -f "$DS_DIR/Dockerfile" \
+    ${BASE_IMAGE:+--build-arg "BASE_IMAGE=$BASE_IMAGE"} \
     ${sha:+--build-arg "RELEASE_SHA=$sha"} \
     ${branch:+--build-arg "RELEASE_BRANCH=$branch"} \
     ${date:+--build-arg "RELEASE_DATE=$date"} \

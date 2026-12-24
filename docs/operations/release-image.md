@@ -154,6 +154,7 @@ restarts need no flags (`docs/operations/deployment-modes.md`):
 
 ```sh
 docker/release/stack.sh build                 # docker build (context = repo root)
+docker/release/stack.sh --base-image REF build  # build FROM another base (env BASE_IMAGE)
 docker/release/stack.sh up                    # converge to the spec + wait /health
 docker/release/stack.sh update                # pull/build the image, recreate
 docker/release/stack.sh dev                   # dev-mode container (see Dev mode)
@@ -462,8 +463,75 @@ provision-owned keys (`RELEASE_ENV`/`MODE`/`HOME`/`GIT`/`GIT_PORT`/
 
 ## Building and publishing
 
+### Two images: base + release
+
+The image builds in two stages so dependency installation stops being
+part of every release:
+
+- **Base** `ghcr.io/<owner>/blue-director-base`
+  (`docker/release/Dockerfile.base`, published by
+  `.github/workflows/release-base-image.yml` on `base-*` tags) — OS
+  packages, toolchain pins (Node/uv/pnpm/tailscale/devin/claude/caddy),
+  the service accounts, the `/data` symlink layout and **all baked
+  dependencies** (`/opt/blue/.venv`, `port-keeper/.venv`, the
+  port-keeper uv tool, `blueclient/node_modules`), produced by the
+  real `./scripts/install` on the checkout the base was cut from. It
+  also fingerprints the lockfiles under `/opt/base-locks/`.
+- **Release** `ghcr.io/<owner>/blue-director`
+  (`docker/release/Dockerfile`) — `FROM` the base (`ARG BASE_IMAGE`,
+  recorded on the image as the
+  `org.opencontainers.image.base.name` label), COPYs the current
+  source over `/opt/blue` (the `.dockerignore`'d dep dirs — `.venv*`,
+  `node_modules`, `dist` — are absent from the context, so the baked
+  ones survive), re-syncs **only the ecosystems whose lockfile
+  drifted** from the `/opt/base-locks` digests (`uv sync` /
+  `npm ci`; a missing digest counts as drift), always re-runs
+  `uv tool install --force ./port-keeper` (a non-editable wheel —
+  the only dep copy that wouldn't track source), rebuilds the web
+  bundle and re-installs the `docker/release/*.sh` orchestration
+  scripts. A source-only release therefore never touches a package
+  manager beyond that one cheap tool reinstall.
+
+Cut a base release when toolchain/dependency pins move — the
+`Dockerfile.base` ARG pins (`NODE_VERSION`, `UV_VERSION`,
+`PNPM_VERSION`, `DEVIN_VERSION`, `CADDY_*`, `TAILSCALE_VERSION`,
+`CLAUDE_CODE_PKG`), the apt package set, or a deliberate refresh of
+stale lockfile state — not for ordinary source changes. The release
+workflow always builds `FROM …:latest`, so a base stays usable until
+its lockfiles drift enough that the release-side resync costs more
+than a new base.
+
+`docker/release/push-release.sh --base` tags `base-YYYYMMDD-HHMM`
+(UTC) off HEAD and pushes it — `base-*` deliberately misses the
+`v*` trigger, so only the base workflow runs (image only, no GitHub
+Release). It previews commits since the previous `base-*` tag exactly
+like the release flow:
+
+```sh
+docker/release/push-release.sh --base            # tag + push → base workflow publishes
+docker/release/push-release.sh --base --dry-run  # preview only
+```
+
+Local iteration doesn't need GHCR at all:
+
+```sh
+docker build -f docker/release/Dockerfile.base -t blue-director-base:local .
+BASE_IMAGE=blue-director-base:local docker/release/stack.sh build
+# equivalently: stack.sh --base-image blue-director-base:local build
+```
+
+A build `FROM ghcr.io/…` needs `docker login ghcr.io` when the
+package isn't public (a private repo's `blue-director-base`); a local
+or public base pulls anonymously. **Bootstrap**: the first `v*`
+release of a repo needs the base published once — run
+`push-release.sh --base` (or build+push by hand) before the first
+`v*` tag, or the release build fails at `FROM`.
+
+### Release CI
+
 CI publishes on `v*` tags (`.github/workflows/release-image.yml`,
-GHCR via `GITHUB_TOKEN`). The two arches build in **parallel jobs** —
+GHCR via `GITHUB_TOKEN`, `FROM
+ghcr.io/<owner>/blue-director-base:latest`). The two arches build in **parallel jobs** —
 `build (amd64)` natively, `build (arm64)` under QEMU — each pushing a
 per-arch tag (`ghcr.io/joaduo/blue-director:<tag>-amd64` /
 `:<tag>-arm64`). The amd64 image is therefore pullable as soon as its
@@ -487,18 +555,19 @@ OCI labels (`org.opencontainers.image.source` / `.revision` /
 commit. Neither `workflow_dispatch` builds nor the fully manual path
 below produce a GitHub Release.
 
-Quick release — `docker/release/push_to_ghcr.sh` cuts a dated tag
+Quick release — `docker/release/push-release.sh` cuts a dated tag
 `vYYYYMMDD-HHMM` (UTC) off the current HEAD and pushes it to the
 github.com remote (auto-detected, or pass it as an arg). Before
 tagging it previews the release — commits since the previous `v*`
 tag (the nearest one reachable from HEAD, via `git describe`), their
 count and the GitHub compare URL; after pushing it prints the GHCR
 refs plus the upcoming release/workflow links. `--dry-run` prints
-just the preview:
+just the preview; `--base` cuts a `base-*` tag for the base-image
+workflow instead (see *Two images* above):
 
 ```sh
-docker/release/push_to_ghcr.sh            # preview → git tag + push → CI publishes
-docker/release/push_to_ghcr.sh --dry-run  # preview only
+docker/release/push-release.sh            # preview → git tag + push → CI publishes
+docker/release/push-release.sh --dry-run  # preview only
 ```
 
 A repo with no prior `v*` tag is a first release — the preview notes
