@@ -135,6 +135,16 @@ bdocker:
   choice when a service "relaunched but :port not answering" — dead
   window shells keep their last output on the window's hardcopy
   (`screen -S <ref> -p <n> -X hardcopy <file>`).
+- **Tailscale Serve publication is on by default** — a Linux host env
+  resolves `--ts-port` to :443 (`envs.resolve_ts_port`), so `up`
+  mounts `/`→client and `/agent`→director on the machine's tailnet
+  name; the client/director windows get the tailnet Host/Origin
+  allow-lists baked at launch (the launcher resolves the DNSName
+  live from tailscaled). One-time host requirement: the env owner
+  must be a tailscaled *operator* — `sudo tailscale set
+  --operator=blue-director` — or every `serve` call is denied.
+  `--ts-port N` overrides the port, `--no-tailscale` (or
+  `bdocker.tailscale: false` in the env config) opts out.
 
 ## Smoke checklist
 
