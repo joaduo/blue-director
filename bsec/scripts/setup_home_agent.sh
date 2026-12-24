@@ -43,9 +43,9 @@ install -d -o "$AGENT_USER" -g "$AGENT_GROUP" -m 755 \
 for rc in .zshenv .bashrc; do
     if [ ! -f "$AGENT_HOME/$rc" ]; then
         cat > "$AGENT_HOME/$rc" <<'EOF'
-# Seeded by bsec setup_home_agent — Homebrew toolchain on PATH
-# (non-login shells never see /etc/paths.d).
-for d in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin; do
+# Seeded by bsec setup_home_agent — ~/.local/bin + Homebrew toolchain
+# on PATH (non-login shells never see /etc/paths.d).
+for d in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin "$HOME/.local/bin"; do
     [ -d "$d" ] && case ":$PATH:" in *":$d:"*) ;; *) PATH="$d:$PATH" ;; esac
 done
 export PATH

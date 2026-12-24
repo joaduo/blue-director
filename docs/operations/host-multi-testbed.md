@@ -122,6 +122,15 @@ bdocker:
   across mount points raises `EXDEV` (`Invalid cross-device link`);
   atomic writes must `mkstemp(dir=<target dir>)`
   (`blauncherlib/state.py:_atomic_write`).
+- **`~/.local/bin` is on PATH through four channels, none optional**
+  — login shells (`~/.profile`, stock), interactive non-login
+  (`~/.bashrc` / `~/.zshenv` seeded by `setup_home_agent.sh`),
+  spawned agent sessions (the `_BREW_PATH` block in
+  `bsec/users.py`, shared by `devin-acp`/`claude-acp`/
+  `agent-env-check`), and non-login `sudo -u` shells
+  (`Defaults>blue-director secure_path="…"` in the hand-written
+  `/etc/sudoers.d/blue-director` — the only mechanism that reaches
+  `sudo -u <user> bash -c`, which reads no rc file).
 - **Windows listed by `screen -Q windows`** are the debug view of
   choice when a service "relaunched but :port not answering" — dead
   window shells keep their last output on the window's hardcopy

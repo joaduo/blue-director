@@ -387,16 +387,18 @@ def create_user(name: str, fullname: str, home: str) -> None:
 
 # -- wrapper + sudoers ------------------------------------------------------------
 
-# Homebrew bin dirs prepended to PATH — sudo's secure_path drops
-# /opt/homebrew, so brew toolchains (node, pnpm) would be invisible to
-# spawned agent sessions and to the non-login shells they spawn.
-# Shared verbatim by the ACP wrappers and the agent-env-check probe so
-# the probe reports exactly what a spawned session sees.
+# ~/.local/bin + Homebrew bin dirs prepended to PATH — sudo's
+# secure_path drops all of them, so per-user tooling (devin, pkeeper,
+# the git-* helpers) and brew toolchains (node, pnpm) would be
+# invisible to spawned agent sessions and to the non-login shells
+# they spawn. Shared verbatim by the ACP wrappers and the
+# agent-env-check probe so the probe reports exactly what a spawned
+# session sees.
 _BREW_PATH = """\
-# Homebrew bin dirs on PATH — sudo drops them (secure_path).
-# Reverse-declared: each existing dir is prepended, so the last one
-# listed lands first (…/opt/homebrew/bin:/opt/homebrew/sbin:…).
-for _d in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin; do
+# ~/.local/bin + Homebrew bin dirs on PATH — sudo drops them
+# (secure_path). Reverse-declared: each existing dir is prepended, so
+# the last one listed lands first ($HOME/.local/bin:…/opt/homebrew/…).
+for _d in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin "$HOME/.local/bin"; do
     if [ -d "$_d" ]; then
         case ":$PATH:" in *":$_d:"*) ;; *) PATH="$_d:$PATH" ;; esac
     fi
