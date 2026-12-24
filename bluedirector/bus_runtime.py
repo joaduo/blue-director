@@ -42,6 +42,7 @@ from collections import OrderedDict
 from typing import Optional
 
 from . import directives
+from . import mentions as mentions_mod
 from .app_state import state
 from .events import now_ms
 
@@ -476,6 +477,7 @@ def _drain_turn(
     turn_id: str,
     source_kind: str = USER,
     conversation: Optional[str] = None,
+    mentions: Optional[list] = None,
 ) -> None:
     """Drain respond_stream to completion — the turn lives on the
     bus, not on the submitter's connection."""
@@ -483,7 +485,12 @@ def _drain_turn(
     kwargs = {"conversation": conversation} if conversation else {}
     try:
         for _ in state.secretary.respond_stream(
-            text, source, turn_id=turn_id, source_kind=source_kind, **kwargs
+            text,
+            source,
+            turn_id=turn_id,
+            source_kind=source_kind,
+            mentions=mentions,
+            **kwargs,
         ):
             pass
         interrupted = _turn_interrupted(turn_id)
@@ -506,7 +513,14 @@ def _run_turn(
         turn_id, source, submitter, source_kind, conversation,
         stt=(extra or {}).get("stt"),
     )
-    _drain_turn(text, source, turn_id, source_kind, conversation)
+    _drain_turn(
+        text,
+        source,
+        turn_id,
+        source_kind,
+        conversation,
+        mentions=(extra or {}).get("mentions"),
+    )
 
 
 def run_queued_turn(
@@ -539,7 +553,14 @@ def run_queued_turn(
             ref=ref,
             **({"stt": merged_stt[folded]} if merged_stt.get(folded) else {}),
         )
-    _drain_turn(text, source, turn_id, source_kind, ref)
+    _drain_turn(
+        text,
+        source,
+        turn_id,
+        source_kind,
+        ref,
+        mentions=extra.get("mentions"),
+    )
 
 
 def _submit_prompt(
@@ -550,6 +571,7 @@ def _submit_prompt(
     conversation: Optional[str] = None,
     stt: Optional[dict] = None,
     source_kind: str = USER,
+    mentions: Optional[list] = None,
 ) -> dict:
     """Route a prompt through the conversation's queue: it runs
     now when the conversation is free, else after the turns ahead of
@@ -563,6 +585,9 @@ def _submit_prompt(
     extra = {"stt": stt} if stt else {}
     if submitter:
         extra["submitter"] = submitter
+    mentions = mentions_mod.normalize_mentions(mentions)
+    if mentions:
+        extra["mentions"] = mentions
     submit = getattr(sec, "submit", None)
     if submit is None:  # minimal secretaries (tests): run at once
         threading.Thread(
@@ -723,7 +748,14 @@ def _handle_client_msg(q, meta: dict, msg: dict) -> None:
             # /transcribe upload naming its bus client_id).
             source = submitter = str(msg["on_behalf_of"])
         conversation = str(msg.get("conversation") or "") or None
-        _submit_prompt(text, source, turn_id, submitter, conversation)
+        _submit_prompt(
+            text,
+            source,
+            turn_id,
+            submitter,
+            conversation,
+            mentions=msg.get("mentions"),
+        )
     elif t == "system_note":
         # Producer-only intake: an infrastructure event (e.g. an SMS
         # delivery failure) that must not be stored as a user prompt —

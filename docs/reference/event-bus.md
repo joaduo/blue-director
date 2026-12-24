@@ -163,18 +163,18 @@ the conversation they belong to.
 
 | Kind | Stored | Fields |
 |---|---|---|
-| `user_message` | yes | `turn_id`, `source`, `source_kind`, `text` |
+| `user_message` | yes | `turn_id`, `source`, `source_kind`, `text`, `mentions?` — the prompt's structured file mentions when it carried any (see "File mentions" below) |
 | `event_message` | yes | same; the trigger of an automated turn |
 | `agent_message` | yes | `turn_id`, `source`, `source_kind`, `text`, `interrupted`, `n`, `quiet?`, `lang?` — one complete reply message; a turn can have several. `n` is the message's index within the turn's reply sequence (0-based): it pairs the stored echo with the live `message_end` boundary of the same message. `quiet: true` marks a text-only message (§2 "Message directives"): render it, never speak it. `lang` — the reply's ISO 639-1 language, detected once server-side (lingua-py, `tts.language_detection`; `und` when uncertain, absent while disabled) — the TTS voice/locale for whoever speaks it |
 | `turn_end` | yes | `turn_id`, `interrupted`, `error?`, `unqueued?`, `merged?`, `merged_into?`, `stt?` — stored in the turn's own conversation; `unqueued: true` closes a queued prompt that was dropped before running (no `user_message` precedes it, and the turn it waited behind is still running); `merged: true` + `merged_into: <turn_id>` closes a queued prompt that folded into another prompt's batch turn (§10) — it never starts a turn of its own; trackers treat it like `unqueued` for removal, then attach to `merged_into`. `stt` — `{engine, fallback_from?, primary_error?}` — is present only on turns born of a forwarded `/transcribe` take: which STT engine transcribed it (`stt-service`/`groq`), plus the fallback marks when the cloud engine served it |
 | `tool_call`, `tool_result` | yes | tools the secretary's agent ran over REST `/tools/*` |
-| `journal` | yes | `frame` — a frame of the secretary agent's journal (`{seq, ts, kind, data}`: user message, thoughts, tool calls/results, messages, the turn's terminal frame) for the detailed view; `frame.seq` is the sidecar's journal sequence, not a bus id |
+| `journal` | yes | `frame` — a frame of the secretary agent's journal (`{seq, ts, kind, data}`: user message, thoughts, tool calls/results, messages, the turn's terminal frame) for the detailed view; `frame.seq` is the sidecar's journal sequence, not a bus id. A `user_message` frame's `data` carries `mentions` when its turn had them — the same shape as `user_message`'s |
 | `notice` | yes | `text`, `turn_id?`, `reason?`, `stt?` — e.g. a phone take with no speech (`reason: "no_transcript"`, or `"no_speech"` when the voice server's silence gate rejected it before STT); `stt` — same shape as `turn_end`'s — names the engine that judged/served a dropped take, when known |
 | `merge_offer` | yes | `ref`, `blue_id`, `dispatch_id`, `agent`, `project`, `plan_path`, `checkout`, `checkout_name?` — a successful dispatch finish's inline merge-to-main offer, emitted by the secretary into the dispatch's own conversation (it is a record, not a turn: it lands regardless of the session's notify flag). Clients render a persistent chat bubble; the event `id` supplies the offer's age and `GET /agents/sessions/{ref}/merge-status` derives its live status (`pending`/`merged`/`gone`/`error`/`expired`) — never stored. `checkout` is a path; `checkout_name` is the `<project>-N`/`main` name when resolvable |
 | `agent_chunk` | no | `turn_id`, `text`, `lang?` — streaming piece of the message being written; `lang` is the same server-detected ISO 639-1 reply language `agent_message` carries (emitted once per turn, on whichever chunk the detection landed) |
 | `message_end` | no | `turn_id`, `n`, `text`, `source`, `source_kind`, `ref`, `lang?` — a complete agent message just ended (only backends that stream several messages per turn emit it). `lang` is the same server-detected ISO 639-1 reply language `agent_message` carries. Live-only boundary: emitted the moment the message finishes, while its stored `agent_message` echo — same `turn_id` and `n` — may lag until the next message or the turn's end. Clients may close the streaming bubble and speak `text` at once, then reconcile the later echo instead of re-rendering or re-speaking it |
 | `speech_assign` | no | see §2; also `ref` — the conversation the turn is bound to — and `conversation_version` — the *active* conversation's version: for a coupled client a foreign `ref` at a newer version means a missed switch, at the client's version a background turn (§10); for a decoupled client a foreign `ref` is always just another conversation's turn (§11). `stt?` — same shape as `turn_end`'s — marks a forwarded-take turn's transcription engine |
-| `turn_queued` | no | `ref`, `turn_id`, `text`, `source`, `source_kind`, `position` — a prompt waits in `ref`'s queue behind a running turn (§10); it leaves the queue when its turn starts (`speech_assign` / `user_message` with that `turn_id`) — or when it folds into a batch (`turn_end` `merged`) |
+| `turn_queued` | no | `ref`, `turn_id`, `text`, `source`, `source_kind`, `position`, `mentions?` — a prompt waits in `ref`'s queue behind a running turn (§10); it leaves the queue when its turn starts (`speech_assign` / `user_message` with that `turn_id`) — or when it folds into a batch (`turn_end` `merged`). The hello_ack `queued` snapshot carries the same fields |
 | `turn_unqueued` | no | `ref`, `turn_id`, `source`, `source_kind` — a waiting prompt was taken out of `ref`'s queue (`unqueue`, §10); a `turn_end {unqueued: true}` for the same `turn_id` follows |
 | `wait_registered` | no | `id`, `ref`, `condition`, plus the condition's `project`/`checkout`/`blue_id`/`description`: a `__WAIT_ON__` wake condition was registered (§2 "Message directives"). Clients may show a "waiting" indicator |
 | `wait_fired` | no | `id`, `ref`, `condition`: the wait fired — either named in the always-on dispatch note or with its own system note queued in `ref` |
@@ -256,7 +256,7 @@ Client → server messages:
 
 | Message | Meaning |
 |---|---|
-| `{type:"prompt", text, turn_id?, conversation?}` | Start a user turn (fire and forget) in `conversation` (default: the active one) — queued when a turn runs there (§10). Its source is the client's identity. An unknown `conversation` ends the turn at once with `turn_end {error}` |
+| `{type:"prompt", text, turn_id?, conversation?, mentions?}` | Start a user turn (fire and forget) in `conversation` (default: the active one) — queued when a turn runs there (§10). Its source is the client's identity. An unknown `conversation` ends the turn at once with `turn_end {error}`. `mentions` are structured file references (see "File mentions" below) |
 | `{type:"system_note", text, turn_id?, conversation?}` | Producer kinds only (`sms-client`, `voice`, … — never `web`/`mobile`, never an unhello'd peer): an infrastructure event, not a user prompt. Starts a normal automated turn (`source_kind:"automation"`, `source` = the stamped producer — never claimable) in `conversation` (default: the active one), riding the same per-conversation queue as `prompt` (§10). Stored as `event_message`; an unknown `conversation` ends it with `turn_end {error}`; empty notes are ignored |
 | `{type:"interrupt", conversation?}` | Stop the running turn (of the active conversation, or of `conversation`) |
 | `{type:"unqueue", turn_id, conversation?}` | Drop a prompt still waiting in the queue of `conversation` (default: the active one) — `turn_unqueued` + `turn_end {interrupted, unqueued}` go out. A prompt that already started (or an unknown `turn_id`) is a silent no-op: interrupt it instead |
@@ -408,11 +408,31 @@ through the same pipeline: stored, broadcast, same ids. Both accept
 `conversation` to bind the turn to another conversation; they wait for
 that conversation's running turn instead of joining its queue.
 
-`POST /conversations/{ref}/prompt {text, source?, turn_id?}` is the
+`POST /conversations/{ref}/prompt {text, source?, turn_id?, mentions?}` is the
 REST twin of the bus `prompt` with `conversation`: it runs now or
 queues, and answers `{ref, turn_id, queued, position}`.
 `DELETE /conversations/{ref}/queued/{turn_id}` is the REST twin of the
 bus `unqueue` (404 when the prompt is no longer waiting there).
+`POST /chat`/`/chat/stream` accept the same `mentions` field.
+
+### File mentions
+
+A prompt may carry `mentions`: a list of structured file references
+`{kind, project, path, line_start?, line_end?, label?}` — `kind:
+"file"` is a checkout-relative path under a `runner.projects_paths`
+project; `kind: "plan"` is a plans_dir-relative draft under the
+`#plans` pseudo-project (`project` may be `"#plans"` or omitted for
+plans). The secretary expands them into the turn's prompt as a
+trailing `[System note: file mentions …]` block (resolved content,
+bounded) — the stored user text stays clean. The echo keeps them on
+`user_message`, `turn_queued`, the hello_ack `queued` snapshot and
+the journal `user_message` frame's `data`; queued prompts merged
+into a batch turn union their mentions. Two REST endpoints feed the
+pickers: `GET /projects/{project}/files` (checkout-relative listing,
+git-aware, capped → `{files, truncated}`) and `GET
+/projects/{project}/file?path=&start=&end=` (bounded content →
+`{path, lines, total_lines, truncated, start?, end?}`; `agent_users`
+projects answer through their sidecar's worker exec).
 
 ## 9. Storage
 

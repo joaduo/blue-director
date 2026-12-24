@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import {
+  AtSign,
   Bookmark,
   Brain,
   ChevronRight,
@@ -28,11 +29,12 @@ import type { AgentItem } from './agentItems'
 import MergeOfferBubble from './MergeOfferBubble.vue'
 import { useSpeech } from '../../composables/useSpeech'
 import { useTextSearch } from '../../composables/useTextSearch'
-import type {
-  AgentFrame,
-  BusEvent,
-  MergeOfferEntry,
-  QueuedPrompt,
+import {
+  mentionLabel,
+  type AgentFrame,
+  type BusEvent,
+  type MergeOfferEntry,
+  type QueuedPrompt,
 } from '../../types'
 
 /** Presentational journal-frame list — shared by the agent chat view
@@ -479,6 +481,20 @@ watch(
               <component :is="sourceIcon(item.source)" class="h-3 w-3" />
               {{ item.source }}
             </div>
+            <div
+              v-if="item.mentions?.length"
+              class="mb-1 flex flex-wrap gap-1"
+            >
+              <span
+                v-for="(m, mi) in item.mentions"
+                :key="mi"
+                class="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
+                :title="`Mentioned file — ${mentionLabel(m)}`"
+              >
+                <AtSign class="h-3 w-3 shrink-0" />
+                {{ mentionLabel(m) }}
+              </span>
+            </div>
             <div class="whitespace-pre-wrap wrap-anywhere">
               <HighlightText
                 :text="item.text"
@@ -724,6 +740,20 @@ watch(
           >
             <component :is="sourceIcon(q.source)" class="h-3 w-3" />
             {{ q.source }}
+          </div>
+          <div
+            v-if="q.mentions?.length"
+            class="mb-1 flex flex-wrap gap-1"
+          >
+            <span
+              v-for="(m, mi) in q.mentions"
+              :key="mi"
+              class="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
+              :title="`Mentioned file — ${mentionLabel(m)}`"
+            >
+              <AtSign class="h-3 w-3 shrink-0" />
+              {{ mentionLabel(m) }}
+            </span>
           </div>
           <div class="whitespace-pre-wrap wrap-anywhere">
             {{ q.text }}

@@ -5,7 +5,7 @@ import { EchoLedger, normText } from '../services/echoMatch'
 import { busClientId, busSend, idMs } from '../services/ws'
 import { useUiStore } from './ui'
 import { useSpeech } from '../composables/useSpeech'
-import type { BusEvent, ChatMsg } from '../types'
+import type { BusEvent, ChatMsg, FileMention } from '../types'
 
 /** Mirrors `bluedirector/directives.py` QUIET — the server strips it
  * and flags the echo `quiet: true`; the literal is dropped here only
@@ -228,7 +228,12 @@ export const useChatStore = defineStore('chat', () => {
           if (bubble.text !== text) bubble.text = text
           return
         }
-        push('user', text, String(ev.source ?? ''), { ts })
+        push('user', text, String(ev.source ?? ''), {
+          ts,
+          ...(Array.isArray(ev.mentions) && ev.mentions.length
+            ? { mentions: ev.mentions as FileMention[] }
+            : {}),
+        })
         if (live && ev.source !== busClientId) markThinking(turnId)
         return
       case 'event_message':
@@ -321,13 +326,21 @@ export const useChatStore = defineStore('chat', () => {
    * marks the turn so it is spoken once assigned to us. The prompt is
    * pinned to `opts.conversation` (default: the conversation on
    * screen); while a turn runs there the server queues it
-   * (`turn_queued`) and sends it when that turn finishes. */
+   * (`turn_queued`) and sends it when that turn finishes.
+   * `opts.mentions` are the composer's structured file references —
+   * they ride the prompt's `mentions` field and expand server-side
+   * into the turn's prompt add-on; a dropped send puts them back on
+   * the draft. */
   async function send(
     text: string,
     source = 'web',
-    opts: { speak?: boolean; conversation?: string | null } = {}
+    opts: {
+      speak?: boolean
+      conversation?: string | null
+      mentions?: FileMention[]
+    } = {}
   ) {
-    if (!text.trim()) return
+    if (!text.trim() && !opts.mentions?.length) return
     if (modeConflict.value) {
       useUiStore().toast(
         'Store era conflict — fix the conversations directory manually',
@@ -347,7 +360,10 @@ export const useChatStore = defineStore('chat', () => {
     // forwarded take). Its stored user_message renders on that view.
     const onScreen = ref === conversationRef.value
     const bubble = onScreen
-      ? push('user', text, source, { turnId })
+      ? push('user', text, source, {
+          turnId,
+          ...(opts.mentions?.length ? { mentions: opts.mentions } : {}),
+        })
       : undefined
     ownTurnIds.add(turnId)
     if (onScreen) unacked.add(turnId)
@@ -356,6 +372,7 @@ export const useChatStore = defineStore('chat', () => {
     sending.value = true
     const msg: Record<string, unknown> = { type: 'prompt', text, turn_id: turnId }
     if (ref) msg.conversation = ref
+    if (opts.mentions?.length) msg.mentions = opts.mentions
     if (!busSend(msg)) {
       push('system', 'Not connected to the secretary — message not sent', 'task')
       ownTurnIds.delete(turnId)
@@ -363,6 +380,14 @@ export const useChatStore = defineStore('chat', () => {
       ownBubbles.delete(turnId)
       speakTurnIds.delete(turnId)
       sending.value = ownTurnIds.size > 0
+      // The chips were drained for the send — put them back. Lazy
+      // import: stores/mentions → plans → conversations → live
+      // circles back to this module; a static edge puts CHAT_KINDS
+      // in the TDZ for live's module body.
+      if (opts.mentions?.length) {
+        const { useMentionsStore } = await import('./mentions')
+        useMentionsStore().restoreChips(ref, opts.mentions)
+      }
     }
   }
 

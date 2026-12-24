@@ -1,5 +1,10 @@
 import { idMs } from '../../services/ws'
-import type { AgentFrame, BusEvent, MergeOfferEntry } from '../../types'
+import type {
+  AgentFrame,
+  BusEvent,
+  FileMention,
+  MergeOfferEntry,
+} from '../../types'
 
 /** Render-ready items produced from a contiguous window of journal
  * frames. `tool` pairs a tool_call with its tool_result (matched by
@@ -12,6 +17,9 @@ export type AgentItem =
       ts: number
       text: string
       source?: string
+      /** Structured file mentions of the prompt — chip row on the
+       * bubble. */
+      mentions?: FileMention[]
       /** The stored bus event the frame rode on — the bookmark
        * anchor. Absent on sidecar-journal reads (agent chats). */
       eventId?: number
@@ -125,17 +133,20 @@ type FrameMapper = (f: AgentFrame, ctx: MapperCtx) => AgentItem[]
 const mapUserMessage: FrameMapper = (f) => {
   const seq = f.seq
   const text = str(f.data?.text).replace(TRAILING_NOTE_RE, '')
+  const mentions = Array.isArray(f.data?.mentions)
+    ? (f.data.mentions as FileMention[])
+    : undefined
   const primer = text.match(PRIMER_RE)
   if (primer) {
     const rest = text.slice(primer[0].length)
     return [
       { t: 'system', key: itemKey('s', f), seq, ts: f.ts, text: 'context transcript primed', tone: 'muted' },
       ...(rest.trim()
-        ? [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text: rest, source: f.source, eventId: f.eventId } as AgentItem]
+        ? [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text: rest, source: f.source, eventId: f.eventId, mentions } as AgentItem]
         : []),
     ]
   }
-  return [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text, source: f.source, eventId: f.eventId }]
+  return [{ t: 'user', key: itemKey('u', f), seq, ts: f.ts, text, source: f.source, eventId: f.eventId, mentions }]
 }
 
 /** message — journal frames carry the raw agent text; directives are

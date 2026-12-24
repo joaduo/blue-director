@@ -60,3 +60,32 @@ export const checkoutArchiveDirty = (project: string, name: string) =>
     AGENT,
     `/projects/${encodeURIComponent(project)}/checkouts/${encodeURIComponent(name)}/archive-dirty`
   )
+
+/** Checkout-relative file paths of a project — the mention picker's
+ * listing (git-aware, capped; `truncated` past the cap). */
+export const projectFiles = (project: string) =>
+  get<{ files: string[]; truncated: boolean }>(
+    AGENT,
+    `/projects/${encodeURIComponent(project)}/files`
+  )
+
+/** Bounded content of one checkout file — all of it (capped) or a
+ * 1-based inclusive `start`/`end` line range. */
+export const projectFile = (
+  project: string,
+  path: string,
+  range?: { start?: number; end?: number }
+) =>
+  get<{
+    path: string
+    lines: string[]
+    total_lines: number
+    truncated: boolean
+    start?: number
+    end?: number
+  }>(
+    AGENT,
+    `/projects/${encodeURIComponent(project)}/file?path=${encodeURIComponent(path)}` +
+      (range?.start != null ? `&start=${range.start}` : '') +
+      (range?.end != null ? `&end=${range.end}` : '')
+  )

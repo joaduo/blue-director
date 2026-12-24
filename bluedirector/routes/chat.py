@@ -51,6 +51,10 @@ class ChatRequest(BaseModel):
     # Bind the turn to this conversation (default: the current one)
     # without switching to it.
     conversation: Optional[str] = None
+    # Structured file references — the web composer's mention chips
+    # ({kind, project, path, line_start?, line_end?}); the turn expands
+    # them into a [System note: file mentions] prompt add-on.
+    mentions: Optional[list] = None
 
 
 @router.post("/chat")
@@ -69,6 +73,7 @@ async def chat(req: ChatRequest):
         threading.Thread(
             target=_drain_turn,
             args=(req.text, req.source, turn_id, USER, conversation),
+            kwargs={"mentions": req.mentions},
             daemon=True,
         ).start()
         return {"turn_id": turn_id, "speech_assign": target}
@@ -76,7 +81,12 @@ async def chat(req: ChatRequest):
     error = None
     try:
         reply = await asyncio.to_thread(
-            secretary.respond, req.text, req.source, turn_id, **kwargs
+            secretary.respond,
+            req.text,
+            req.source,
+            turn_id,
+            mentions=req.mentions,
+            **kwargs,
         )
     except Exception as e:
         error = str(e)
@@ -112,7 +122,11 @@ async def chat_stream(req: ChatRequest):
         yield _sse({"speech_assign": target, "turn_id": turn_id})
         try:
             for delta in secretary.respond_stream(
-                req.text, req.source, turn_id=turn_id, **kwargs
+                req.text,
+                req.source,
+                turn_id=turn_id,
+                mentions=req.mentions,
+                **kwargs,
             ):
                 if isinstance(delta, dict):
                     # Control event — e.g. the boundary between

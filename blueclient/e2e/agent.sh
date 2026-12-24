@@ -20,7 +20,16 @@ mkdir -p "$E2E_HOME"
 # (proj1/proj2 as empty dirs) so organize/set-plan-project validation
 # has something to check names against.
 mkdir -p "$E2E_HOME/.config/blue-director" \
-  "$E2E_HOME/projects/proj1" "$E2E_HOME/projects/proj2"
+  "$E2E_HOME/projects/proj1" "$E2E_HOME/projects/proj2" \
+  "$E2E_HOME/docs/plans"
+# Mention-picker fixtures: real files under the seeded projects +
+# one unscoped plan draft so the `#plans` pseudo-project lists.
+printf 'def main():\n    print("hello")\n' > "$E2E_HOME/projects/proj1/src_main.py"
+mkdir -p "$E2E_HOME/projects/proj1/src"
+printf 'def helper():\n    return 42\n' > "$E2E_HOME/projects/proj1/src/util.py"
+printf '# proj1\n' > "$E2E_HOME/projects/proj1/README.md"
+printf '# notes\n' > "$E2E_HOME/projects/proj2/notes.md"
+printf '# seed plan\n\n- [ ] a task\n' > "$E2E_HOME/docs/plans/seed-plan.md"
 cat > "$E2E_HOME/.config/blue-director/agent_config.yaml" <<YAML
 agent:
   secretary:

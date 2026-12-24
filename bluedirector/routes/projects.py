@@ -1,11 +1,13 @@
 """Project + checkout routes — ``/projects*`` (the projects
-drawer's data surface)."""
+drawer's data surface) plus the mention picker's file browsing."""
 
 import json
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
+from .. import project_files
 from ..app_state import state
 
 router = APIRouter()
@@ -117,4 +119,48 @@ def checkout_archive_dirty(project: str, name: str):
     dirty gate, no claim required."""
     return _checkout_result(
         state.secretary.checkout_archive_dirty(project, name)
+    )
+
+
+# -- mention picker: file browsing ------------------------------------
+# The composer/drawer cannot read a checkout directly — these serve
+# listings (git-aware, capped) and bounded content snippets. Plans are
+# not here: they live in the secretary store under ``/plans*``.
+
+
+def _file_result(result: dict):
+    """Map a project_files result onto HTTP semantics."""
+    if "error" not in result:
+        return result
+    err = result["error"]
+    if err in ("unknown_project", "not_found"):
+        raise HTTPException(404, result["message"])
+    if err in ("capability_old_sidecar", "sidecar_error", "unreadable"):
+        raise HTTPException(502, result["message"])
+    raise HTTPException(400, result["message"])
+
+
+@router.get("/projects/{project}/files")
+def list_project_files(project: str):
+    """Checkout-relative file paths of the project's main checkout —
+    tracked + untracked-non-ignored in a git work tree, a pruned walk
+    otherwise; ``truncated`` past the cap. ``agent_users`` projects
+    answer through their own sidecar's worker exec."""
+    return _file_result(project_files.list_files(state.runner, project))
+
+
+@router.get("/projects/{project}/file")
+def read_project_file(
+    project: str,
+    path: str,
+    start: Optional[int] = None,
+    end: Optional[int] = None,
+):
+    """Bounded content of one checkout file — all of it (capped) or a
+    1-based inclusive ``start``/``end`` line range, as ``lines`` +
+    ``total_lines``. The mention drawer's range picker drives this."""
+    return _file_result(
+        project_files.read_file(
+            state.runner, project, path, start=start, end=end
+        )
     )

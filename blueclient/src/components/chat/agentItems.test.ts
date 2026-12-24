@@ -20,6 +20,28 @@ describe('groupAgentFrames', () => {
     expect(items[0]).toMatchObject({ t: 'user', text: 'do it' })
   })
 
+  it('lifts mention data onto the user item', () => {
+    const mentions = [
+      { kind: 'file', project: 'demo', path: 'src/a.py' },
+      { kind: 'file', project: 'demo', path: 'src/b.py', line_start: 3, line_end: 9 },
+      { kind: 'plan', project: '#plans', path: 'todo.md' },
+    ]
+    const items = groupAgentFrames([
+      fr(1, 'user_message', {
+        text: 'see these\n\n[System note: file mentions\n@src/a.py\n@src/b.py:3-9\n@#todo.md]',
+        mentions,
+      }),
+    ])
+    expect(items[0]).toMatchObject({ t: 'user', text: 'see these', mentions })
+  })
+
+  it('mention-less frames get no mentions value', () => {
+    const items = groupAgentFrames([
+      fr(1, 'user_message', { text: 'plain' }),
+    ])
+    expect(items[0].t === 'user' && items[0].mentions).toBeUndefined()
+  })
+
   it('collapses the resume primer to a marker and keeps the real text', () => {
     const text =
       '[System note: this conversation continues after a reset. ' +

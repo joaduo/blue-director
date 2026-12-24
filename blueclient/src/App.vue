@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  AtSign,
   Bell,
   Bookmark,
   Bot,
@@ -27,6 +28,7 @@ import ConversationsDrawer from './components/drawers/ConversationsDrawer.vue'
 import ProjectsDrawer from './components/drawers/ProjectsDrawer.vue'
 import AgentsDrawer from './components/drawers/AgentsDrawer.vue'
 import PlansDrawer from './components/drawers/PlansDrawer.vue'
+import MentionsDrawer from './components/drawers/MentionsDrawer.vue'
 import NotificationsDrawer from './components/drawers/NotificationsDrawer.vue'
 import GlobalSearchDrawer from './components/drawers/GlobalSearchDrawer.vue'
 import BookmarksDrawer from './components/drawers/BookmarksDrawer.vue'
@@ -231,6 +233,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <FileText class="h-4 w-4" />
       </IconButton>
       <IconButton
+        tip="Mentions — browse project files and plans, insert @file chips into the composer"
+        :active="ui.drawer === 'mentions'"
+        @click="ui.toggleDrawer('mentions')"
+      >
+        <AtSign class="h-4 w-4" />
+      </IconButton>
+      <IconButton
         tip="Bookmarks — saved messages across conversations; click one to jump to it"
         :active="ui.drawer === 'bookmarks' || ui.bookmarksFloatOpen"
         @click="toggleBookmarks"
@@ -311,6 +320,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       />
       <PlansDrawer
         v-else-if="ui.drawer === 'plans'"
+        @close="ui.drawer = null"
+      />
+      <MentionsDrawer
+        v-else-if="ui.drawer === 'mentions'"
         @close="ui.drawer = null"
       />
       <AgentsDrawer

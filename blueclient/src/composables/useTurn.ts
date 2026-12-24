@@ -1,5 +1,6 @@
 import { useChatStore } from '../stores/chat'
 import { useSettingsStore } from '../stores/settings'
+import type { FileMention } from '../types'
 
 /** Shared turn helper: send a prompt over the bus + mark it for
  * speech when wanted (unmuted client / button takes force it —
@@ -15,10 +16,15 @@ export function useTurn() {
     text: string,
     source = 'web',
     forceSpeak = false,
-    conversation?: string | null
+    conversation?: string | null,
+    mentions?: FileMention[]
   ): Promise<void> {
     const wantSpeak = forceSpeak || settings.autoSpeak
-    await chat.send(text, source, { speak: wantSpeak, conversation })
+    await chat.send(text, source, {
+      speak: wantSpeak,
+      conversation,
+      mentions,
+    })
   }
 
   return { sendAndMaybeSpeak }

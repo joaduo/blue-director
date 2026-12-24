@@ -32,6 +32,41 @@ export interface MergeOfferEntry {
   offer: MergeOffer
 }
 
+/** A structured file reference attached to a prompt — the composer's
+ * mention chips. `kind: 'file'` is a checkout-relative path under
+ * `project`; `kind: 'plan'` is a plans_dir-relative draft of the
+ * `#plans` pseudo-project. The server expands them into the turn's
+ * `[System note: file mentions]` prompt add-on (the stored user text
+ * stays clean) and echoes them on `user_message`/`turn_queued`. */
+export interface FileMention {
+  kind: 'file' | 'plan'
+  project: string
+  path: string
+  /** 1-based inclusive line range — absent = whole file. */
+  line_start?: number
+  line_end?: number
+  /** Custom chip text — absent = the server's `path[:a-b]`/`#path`. */
+  label?: string
+}
+
+/** Chip text of a mention — mirrors `bluedirector/mentions.py`
+ * `mention_label` (`#`-sigiled path for plans, `path[:a-b]` files). */
+export function mentionLabel(m: FileMention): string {
+  if (m.label) return m.label
+  let path = m.path
+  if (m.line_start != null) {
+    path +=
+      m.line_end != null && m.line_end !== m.line_start
+        ? `:${m.line_start}-${m.line_end}`
+        : `:${m.line_start}`
+  }
+  return m.kind === 'plan' ? `#${path}` : path
+}
+
+/** `@`-sigiled chip text — the label form the prompt block's head
+ * carries and journal bubbles re-parse. */
+export const mentionAtLabel = (m: FileMention) => `@${mentionLabel(m)}`
+
 export interface ChatMsg {
   id: number
   role: 'user' | 'agent' | 'system' | 'tool' | 'merge'
@@ -68,6 +103,9 @@ export interface ChatMsg {
   /** Stored `merge_offer` records (role 'merge') — the inline
    * merge-to-main bubble; status resolves in the background. */
   mergeOffer?: MergeOffer
+  /** Structured file mentions of a `user_message` — echoed by the
+   * server so the bubble can render the chips. */
+  mentions?: FileMention[]
 }
 
 /** A prompt waiting in a conversation's server-side queue
@@ -78,6 +116,9 @@ export interface QueuedPrompt {
   source?: string
   source_kind?: string
   queued_at?: number
+  /** Structured file mentions riding the prompt — chip labels on the
+   * queued row. */
+  mentions?: FileMention[]
 }
 
 export interface ConvEntry {

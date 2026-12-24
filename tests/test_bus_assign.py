@@ -41,7 +41,9 @@ class _FakeSecretary:
         self.calls = []
         self.stored = stored or []
 
-    def respond_stream(self, text, source, turn_id=None, source_kind="user"):
+    def respond_stream(
+        self, text, source, turn_id=None, source_kind="user", mentions=None
+    ):
         self.calls.append((text, source, turn_id, source_kind))
         return iter(())
 

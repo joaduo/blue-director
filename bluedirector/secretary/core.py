@@ -24,6 +24,7 @@ from .. import (
     directives,
     keeper,
 )
+from .. import mentions as mentions_mod
 from ..agent_chat import (
     AgentChat,
     AgentTurn,
@@ -668,12 +669,16 @@ class CoreMixin:
         source: str,
         turn_id: Optional[str],
         source_kind: str,
+        mentions: Optional[list] = None,
     ) -> None:
         """Record and announce what started the turn: a user's
         ``user_message``, or an automated turn's trigger as an
-        ``event_message`` (kept as a system record in the history)."""
+        ``event_message`` (kept as a system record in the history).
+        ``mentions`` are the prompt's structured file references —
+        echoed on the event so clients can render the chips."""
         automated = source_kind == "automation"
         ctx.conversation.add("system" if automated else "user", source, text)
+        mentions = mentions_mod.normalize_mentions(mentions)
         self._emit(
             ctx,
             "event_message" if automated else "user_message",
@@ -681,6 +686,7 @@ class CoreMixin:
             source_kind=source_kind,
             text=text,
             **({"turn_id": turn_id} if turn_id else {}),
+            **({"mentions": mentions} if mentions else {}),
         )
 
     def respond(
@@ -690,6 +696,7 @@ class CoreMixin:
         turn_id: Optional[str] = None,
         source_kind: str = "user",
         conversation: Optional[str] = None,
+        mentions: Optional[list] = None,
     ) -> str:
         """Handle one turn; returns the secretary's reply.
 
@@ -699,12 +706,21 @@ class CoreMixin:
         ctx = self._turn_ctx(conversation)
         try:
             with ctx.turn_lock:
-                self._open_turn(ctx, text, source, turn_id, source_kind)
-                prompt = self._turn_prompt(ctx, text, source_kind)
+                self._open_turn(
+                    ctx, text, source, turn_id, source_kind, mentions
+                )
+                prompt = self._turn_prompt(
+                    ctx, text, source_kind, mentions
+                )
                 ctx.turn_meta = {
                     "source": source,
                     "source_kind": source_kind,
                     **({"turn_id": turn_id} if turn_id else {}),
+                    **(
+                        {"mentions": mentions_mod.normalize_mentions(mentions)}
+                        if mentions
+                        else {}
+                    ),
                 }
                 try:
                     turn = self._turn(ctx, prompt)
@@ -748,6 +764,7 @@ class CoreMixin:
         turn_id: Optional[str] = None,
         source_kind: str = "user",
         conversation: Optional[str] = None,
+        mentions: Optional[list] = None,
     ):
         """Handle one user turn; yields reply text deltas as they arrive.
 
@@ -765,7 +782,7 @@ class CoreMixin:
         try:
             with ctx.turn_lock:
                 yield from self._turn_stream(
-                    ctx, text, source, turn_id, source_kind
+                    ctx, text, source, turn_id, source_kind, mentions
                 )
         finally:
             self._unpin(ctx)
@@ -777,18 +794,28 @@ class CoreMixin:
         source: str,
         turn_id: Optional[str],
         source_kind: str,
+        mentions: Optional[list] = None,
     ) -> "tuple[str, dict]":
         """Turn bookkeeping for a streamed turn — open + prompt +
         ``ctx.turn_meta``; returns ``(prompt, extra)`` where ``extra``
         is the shared event stamp."""
-        self._open_turn(ctx, text, source, turn_id, source_kind)
-        prompt = self._turn_prompt(ctx, text, source_kind)
+        self._open_turn(ctx, text, source, turn_id, source_kind, mentions)
+        prompt = self._turn_prompt(ctx, text, source_kind, mentions)
         ctx.turn_meta = {
             "source": source,
             "source_kind": source_kind,
             **({"turn_id": turn_id} if turn_id else {}),
+            **(
+                {"mentions": mentions_mod.normalize_mentions(mentions)}
+                if mentions
+                else {}
+            ),
         }
-        return prompt, dict(ctx.turn_meta)
+        # ``extra`` stamps every turn event — the mentions live on
+        # turn_meta for the user_message journal frame only.
+        extra = dict(ctx.turn_meta)
+        extra.pop("mentions", None)
+        return prompt, extra
 
     def _emit_pending_message(
         self,
@@ -875,9 +902,10 @@ class CoreMixin:
         source: str,
         turn_id: Optional[str],
         source_kind: str,
+        mentions: Optional[list] = None,
     ):
         prompt, extra = self._open_streamed_turn(
-            ctx, text, source, turn_id, source_kind
+            ctx, text, source, turn_id, source_kind, mentions
         )
         open_msg: "list[str]" = []
         messages: "list[str]" = []
@@ -1088,6 +1116,7 @@ class CoreMixin:
             self._persist_queue(ctx)
             position = len(ctx.queue)
             if queued:
+                queued_mentions = (extra or {}).get("mentions")
                 self.bus.emit(
                     "turn_queued",
                     ref=ctx.ref,
@@ -1096,6 +1125,11 @@ class CoreMixin:
                     source=source,
                     source_kind=source_kind,
                     position=position,
+                    **(
+                        {"mentions": queued_mentions}
+                        if queued_mentions
+                        else {}
+                    ),
                 )
             start = not ctx.draining
             if start:
@@ -1219,6 +1253,16 @@ class CoreMixin:
             }
             if merged_stt:
                 extra["merged_stt"] = merged_stt
+            # File mentions ride ``extra`` too — the batch's union is
+            # what the merged turn expands (first item's extra alone
+            # would drop the folded prompts' references).
+            merged_mentions = [
+                m
+                for i in items
+                for m in ((i.get("extra") or {}).get("mentions") or [])
+            ]
+            if merged_mentions:
+                extra["mentions"] = merged_mentions
         args = (
             text,
             item.get("source") or "cli",
@@ -1235,6 +1279,7 @@ class CoreMixin:
                 turn_id=args[2],
                 source_kind=args[3],
                 conversation=ctx.ref,
+                mentions=extra.get("mentions"),
             )
 
     def restore_queues(self) -> int:
@@ -1269,13 +1314,19 @@ class CoreMixin:
     def queued_snapshot(self) -> "dict[str, list[dict]]":
         """Prompts waiting per conversation ``{ref: [item, ...]}``
         (``turn_id``, ``text``, ``source``, ``source_kind``,
-        ``queued_at``) — the hello_ack/listing view of the queues."""
+        ``queued_at``, ``mentions``) — the hello_ack/listing view of
+        the queues; ``mentions`` is lifted out of ``extra`` so clients
+        render the chips on the waiting rows."""
+        def view(i: dict) -> dict:
+            out = {k: v for k, v in i.items() if k != "extra"}
+            mentions = (i.get("extra") or {}).get("mentions")
+            if mentions:
+                out["mentions"] = mentions
+            return out
+
         with self._lock:
             return {
-                ref: [
-                    {k: v for k, v in i.items() if k != "extra"}
-                    for i in ctx.queue
-                ]
+                ref: [view(i) for i in ctx.queue]
                 for ref, ctx in self._contexts.items()
                 if ctx.queue
             }
@@ -2124,9 +2175,20 @@ class CoreMixin:
     def _journal_frame(self, frame: dict, ctx: Optional[ConvContext] = None) -> None:
         """A journal frame of the agent session (user message, thought,
         tool call/result, message, turn end) — stored for the detailed
-        view, in the conversation the agent session belongs to."""
+        view, in the conversation the agent session belongs to.
+
+        A ``user_message`` frame of a turn that carried file mentions
+        gets them stamped into its data (the chips the bubble renders);
+        the field is popped off ``turn_meta`` so it never rides the
+        journal event's top level."""
         ctx = ctx or self._cur()
-        turn = (ctx.turn_meta if ctx is not None else None) or {}
+        turn = dict((ctx.turn_meta if ctx is not None else None) or {})
+        mentions = turn.pop("mentions", None)
+        if frame.get("kind") == "user_message" and mentions:
+            frame = {
+                **frame,
+                "data": {**(frame.get("data") or {}), "mentions": mentions},
+            }
         self._emit(ctx, "journal", frame=frame, **turn)
 
     def _announce_conversation(self, origin: Optional[str] = None) -> None:
@@ -2146,14 +2208,21 @@ class CoreMixin:
         ctx: Optional[ConvContext],
         text: str,
         source_kind: str,
+        mentions: Optional[list] = None,
     ) -> str:
         """The prompt the backend actually sees for a turn: the turn's
         stored text plus append-only prompt add-ons — in an
         ``oncall``-tagged conversation, the on-call decision prompt
-        (automated turns only; the stored note text stays clean)."""
+        (automated turns only; the stored note text stays clean); the
+        file-mention expansion whenever the prompt carries structured
+        ``mentions``."""
+        prompt = text
         if source_kind == "automation" and self._is_oncall_ctx(ctx):
-            return f"{text}\n\n{self._oncall_prompt()}"
-        return text
+            prompt = f"{text}\n\n{self._oncall_prompt()}"
+        block = mentions_mod.expand_mentions(self, mentions)
+        if block:
+            prompt = f"{prompt}\n\n{block}"
+        return prompt
 
     def _finalize(
         self,

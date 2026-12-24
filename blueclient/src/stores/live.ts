@@ -22,7 +22,7 @@ import {
   useNotificationsStore,
   type LeftoverProcess,
 } from './notifications'
-import type { ActivityItem, BusEvent } from '../types'
+import type { ActivityItem, BusEvent, FileMention } from '../types'
 
 let activityId = 1
 const MAX_ACTIVITY = 100
@@ -646,6 +646,9 @@ export const useLiveStore = defineStore('live', () => {
           text: String(ev.text ?? ''),
           source: ev.source as string | undefined,
           source_kind: ev.source_kind,
+          mentions: Array.isArray(ev.mentions)
+            ? (ev.mentions as FileMention[])
+            : undefined,
         })
       }
       return

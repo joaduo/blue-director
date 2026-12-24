@@ -7,6 +7,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from .. import mentions as mentions_mod
 from ..app_state import state
 from ..bus_runtime import _unqueue_prompt
 from ..events import now_ms
@@ -293,6 +294,9 @@ class PromptRequest(BaseModel):
     text: str
     source: str = "cli"
     turn_id: Optional[str] = None
+    # Structured file references (the web composer's mention chips) —
+    # same contract as the bus prompt's `mentions`.
+    mentions: Optional[list] = None
 
 
 @router.post("/conversations/{ref:path}/prompt")
@@ -305,9 +309,14 @@ def prompt_conversation(ref: str, req: PromptRequest):
         raise HTTPException(400, "empty text")
     secretary = state.secretary
     turn_id = req.turn_id or uuid.uuid4().hex[:8]
+    mentions = mentions_mod.normalize_mentions(req.mentions)
     try:
         return secretary.submit(
-            req.text, req.source, turn_id=turn_id, conversation=ref
+            req.text,
+            req.source,
+            turn_id=turn_id,
+            conversation=ref,
+            extra={"mentions": mentions} if mentions else None,
         )
     except KeyError:
         raise HTTPException(404, f"unknown conversation {ref!r}")

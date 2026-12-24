@@ -268,6 +268,28 @@ dispatched agents and projects, and renders assigned speech with
   bubble markers in sync.
 - `ui/ChatSearchBar.vue` + `composables/useTextSearch.ts` —
   in-conversation find (highlights, doesn't filter).
+- File mentions (`stores/mentions.ts` + `drawers/MentionsDrawer.vue` +
+  `chat/MentionPopup.vue`): structured `@file` references attached to a
+  prompt — the server expands them into a `[System note: file mentions
+  …]` add-on with the resolved content (see `docs/reference/event-bus.md`
+  §File mentions). Two surfaces edit the same per-conversation scope
+  (project + dir/file + pin toggles, persisted in
+  `localStorage['blueclient.mentions.scopes']`): the mentions drawer
+  (rail `@` button — three stacked fields: project, dir/file scope,
+  filter; a file scope swaps the body to its content with a
+  click-line range picker) and the composer's `@` flow (type `@` →
+  floating panel above the textarea; the query filters the active
+  field, Tab/arrows+Enter drive it, a space or caret hop leaves a
+  literal `@` for emails). A pick inserts a chip above the textarea
+  (removable ×, `localStorage['blueclient.mentions.chips']`); sends
+  ride the bus `prompt`'s `mentions` field and come back on
+  `user_message`/`turn_queued`/journal frames — bubbles and the
+  queued-row render the same chip labels (`mentionLabel` in
+  `types.ts`). Plans are mentionable under the `#plans`
+  pseudo-project (drafts of `plans_dir`, not a checkout). The file
+  listings/content come from `GET /projects/{p}/files` and
+  `/projects/{p}/file` (`services/api/projects.ts`); a dropped send
+  restores the chips to the draft.
 
 ## Behavior details worth knowing
 
