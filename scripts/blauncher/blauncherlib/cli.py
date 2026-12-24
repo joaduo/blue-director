@@ -258,11 +258,92 @@ class CliMixin:
                 needs_pkeeper = True
         if needs_sidecar and not os.path.isdir(self.sidecar_dir):
             die(f"sidecar repo not found: {self.sidecar_dir}")
+        if needs_sidecar and self.single_user == 0:
+            self._pin_sidecar_python()
         # Only needed when we may have to start the keeper ourselves.
         if (needs_pkeeper and not os.path.isdir(self.pkeeper_dir)
                 and not self.shared_service_healthy(
                     f"http://127.0.0.1:{self.pkeeper_port}/healthz")):
             die(f"port-keeper repo not found: {self.pkeeper_dir}")
+
+    # Multi-user envs spawn `<sidecar>/.venv/bin/*-acp` AS the agent OS
+    # users — the venv's interpreter must be world-executable. uv
+    # prefers managed pythons under ~/.local/share/uv, which sits in
+    # the launcher's private home (0700): agent users die at the
+    # shebang exec with rc=126 EACCES. `.python-version` normally pins
+    # a VERSION, so every `uv run`/`uv sync` re-picks a managed one —
+    # pinning an interpreter PATH there is the durable fix. Only
+    # applies when the interpreter uv would choose is actually
+    # unreachable (macOS homes are world-traversable → no-op there).
+    def _pin_sidecar_python(self):
+        resolved = self._uv_find([], self.sidecar_dir)
+        if not resolved or self._world_exec(resolved):
+            return
+        spec = self._requires_python()
+        found = self._uv_find(
+            [spec], self.sidecar_dir,
+            env_extra={"UV_PYTHON_PREFERENCE": "only-system"})
+        # uv may answer with the venv's own interpreter (a "system"
+        # pick) — canonicalize to the real binary so a venv recreate
+        # can't loop the pin back into managed territory.
+        found = os.path.realpath(found) if found else ""
+        if not found or not self._world_exec(found):
+            print(f"WARNING: multi-user env but no system python "
+                  f"satisfying '{spec}' — spawned agents will get "
+                  f"EACCES on {self.sidecar_dir}/.venv (install a "
+                  f"system python or pin .python-version to one)")
+            return
+        pin = os.path.join(self.sidecar_dir, ".python-version")
+        try:
+            if open(pin).read().strip() == found:
+                return
+        except OSError:
+            pass
+        with open(pin, "w") as f:
+            f.write(found + "\n")
+        print(f"sidecar: pinned .python-version → {found} "
+              f"(multi-user: agent users can't exec a python under "
+              f"the launcher's private home)")
+
+    def _uv_find(self, args, cwd, env_extra=None) -> str:
+        proc = self.run(["uv", "python", "find", *args],
+                        capture=True, cwd=cwd, env_extra=env_extra)
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+
+    @staticmethod
+    def _world_exec(path: str) -> bool:
+        """Every component of `path` traversable + the file executable
+        by 'other' — what spawned agent OS users need (they're not in
+        the launcher's group)."""
+        try:
+            parts = [os.path.realpath(path)]
+        except OSError:
+            return False
+        p = parts[0]
+        while True:
+            parts.append(p)
+            parent = os.path.dirname(p)
+            if parent == p:
+                break
+            p = parent
+        for comp in parts:
+            try:
+                if not os.stat(comp).st_mode & 0o001:
+                    return False
+            except OSError:
+                return False
+        return True
+
+    def _requires_python(self) -> str:
+        """The sidecar project's requires-python (fallback '>=3') —
+        the request uv resolves when picking a system interpreter."""
+        try:
+            import tomllib
+            data = tomllib.loads(open(
+                os.path.join(self.sidecar_dir, "pyproject.toml")).read())
+            return data["project"]["requires-python"]
+        except Exception:
+            return ">=3"
 
     def print_version(self):
         v = self.repo_version_env(self.root)
