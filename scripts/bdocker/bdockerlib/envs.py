@@ -75,20 +75,36 @@ def compose_project(name: str) -> str:
     return validate_name(name)
 
 
-def resolve_ts_port(name: str, kind: str, cli_value: str, enabled: bool) -> str:
+def resolve_ts_port(name: str, kind: str, cli_value: str, enabled: bool,
+                    config_value=None, host_env: bool = False) -> str:
     """Effective Tailscale Serve https port for an env.
 
-    ``--no-tailscale`` (``enabled=False``) and Linux opt out entirely —
-    tailscale is disabled on Linux, same as bdirector. An explicit
-    ``--ts-port`` always wins; fixed envs take their default port;
-    custom and ephemeral envs stay unpublished — they need a manual
-    port decision.
+    ``--no-tailscale`` (``enabled=False``) opts out entirely. An
+    explicit ``--ts-port`` always wins — on Linux too (the historical
+    "no tailscale on Linux" stance assumed host envs were loopback
+    test beds; a real Linux host on the tailnet IS a server). Then
+    the env's ``bdocker.tailscale`` config (``false`` → unpublished,
+    ``true``/``auto`` → the default port, a number → that port);
+    fixed envs take their ``TS_PORTS`` default; Linux host envs
+    default to :443 — a headless host env lives to be published.
+    Custom/ephemeral envs on other platforms stay unpublished — they
+    need a manual port decision.
     """
-    if platform.system() == "Linux" or not enabled:
+    if not enabled:
         return ""
     if cli_value:
         return cli_value
-    return TS_PORTS.get(name, "") if kind == "fixed" else ""
+    if config_value is not None:
+        if config_value in (False, "false", "off", "no"):
+            return ""
+        if config_value in (True, "true", "auto", "yes"):
+            return TS_PORTS.get(name, "443")
+        return str(config_value)
+    if kind == "fixed":
+        return TS_PORTS.get(name, "")
+    if host_env and platform.system() == "Linux":
+        return "443"
+    return ""
 
 
 @dataclass

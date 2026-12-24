@@ -265,9 +265,12 @@ never carry secrets. Full reference:
   Publication on the tailnet is part of bring-up, not an extra step:
   `beta` publishes its host services through Tailscale Serve on :443,
   `dev` on :8443. `--no-tailscale` opts out; `--ts-port PORT` chooses a
-  different https port. Custom and ephemeral envs stay unpublished
-  unless `--ts-port` is passed explicitly, and nothing is ever
-  published on Linux. The `tail` service is the control surface —
+  different https port. A host env's `bdocker.tailscale` config can
+  pin a port (`tailscale: <n>`), pick the default (`true`) or opt out
+  (`false`). Linux host envs publish on :443 by default — a headless
+  host env is a tailnet server; custom and ephemeral envs elsewhere
+  stay unpublished unless `--ts-port` is passed explicitly. The
+  `tail` service is the control surface —
   `-s tail` publishes, `-r tail` republishes, `-k tail` unpublishes,
   `-S tail` shows the mounts; the mounts live in tailscaled, so `down`
   removes them (on the port recorded at the last up) even when there is

@@ -1134,8 +1134,34 @@ class TestTailscale(TmpHome):
         self.assertEqual(envs.resolve_ts_port("dev_e2e", "custom", "9443", True), "9443")
         self.assertEqual(envs.resolve_ts_port("dev", "fixed", "9443", True), "9443")
         self.assertEqual(envs.resolve_ts_port("dev", "fixed", "", False), "")
+        # --ts-port wins on Linux too; custom host envs default to :443
+        # there; the bdocker.tailscale config key overrides the platform
+        # default but never the CLI flag.
         with mock.patch.object(envs.platform, "system", return_value="Linux"):
-            self.assertEqual(envs.resolve_ts_port("dev", "fixed", "9443", True), "")
+            self.assertEqual(envs.resolve_ts_port("dev", "fixed", "9443", True),
+                             "9443")
+            self.assertEqual(
+                envs.resolve_ts_port("dev_e2e", "custom", "", True,
+                                     host_env=True), "443")
+            self.assertEqual(
+                envs.resolve_ts_port("dev_e2e", "custom", "", True), "")
+
+    def test_resolve_ts_port_config_value(self):
+        self.assertEqual(
+            envs.resolve_ts_port("x", "custom", "", True, config_value=9443),
+            "9443")
+        self.assertEqual(
+            envs.resolve_ts_port("x", "custom", "", True, config_value=True),
+            "443")
+        self.assertEqual(
+            envs.resolve_ts_port("x", "custom", "", True, config_value=False),
+            "")
+        self.assertEqual(
+            envs.resolve_ts_port("x", "custom", "8443", True,
+                                 config_value=False), "8443")
+        self.assertEqual(
+            envs.resolve_ts_port("beta", "fixed", "", True,
+                                 config_value=True), "443")
 
     def test_mounts_parses_both_block_forms(self):
         m = tailscale.mounts(SERVE_STATUS, "443")

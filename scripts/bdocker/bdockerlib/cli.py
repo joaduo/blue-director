@@ -263,10 +263,15 @@ def run(o: dict, status_lists: list[str], status_bare: bool) -> int:
     for flag in ("multi", "context"):
         if o.get(flag):
             warn(f"--{flag} only applies to docker-single envs — ignored")
-    # Tailscale is part of bring-up: fixed envs take their default
-    # https port, custom/ephemeral only publish on explicit --ts-port.
-    opts.ts_port = envs.resolve_ts_port(spec.name, spec.kind, o["ts_port"],
-                                        o["tailscale"])
+    # Tailscale is part of bring-up: --ts-port wins, then the env's
+    # `bdocker.tailscale` config, then fixed envs' default https port;
+    # Linux host envs publish on :443 by default (a headless host env
+    # is a tailnet server). Custom/ephemeral elsewhere stay unpublished.
+    bopts = config.bdocker_options(cfg)
+    opts.ts_port = envs.resolve_ts_port(
+        spec.name, spec.kind, o["ts_port"], o["tailscale"],
+        config_value=bopts.get("tailscale"),
+        host_env=mode in ("host-single", "host-multi"))
     if spec.kind == "ephemeral":
         opts.stt_reuse_only = True
         opts.keeper_start_allowed = False

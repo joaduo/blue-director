@@ -40,6 +40,9 @@ bdocker:
   web: true                    # host vite client
   sms: false                   # the env's Blue SMS Client container
   telegram: false              # the env's Blue Telegram Client container
+# tailscale: 443               # Tailscale Serve https port — true = the
+                               # default, false = unpublished;
+                               # --ts-port/--no-tailscale override
 # env_services: [sec, dr, dk, vo, web]   # optional: replaces the `env`
 #                                        # service group — keys or aliases
 #                                        # (incl. shared: stt, git, and)
@@ -79,7 +82,8 @@ recordings_dir: .storage/recordings  # home-relative, or absolute
 """
 
 BDOCKER_DEFAULTS = {"voice": "auto", "web": True,
-                    "sms": False, "telegram": False}
+                    "sms": False, "telegram": False,
+                    "tailscale": None}
 
 DS_DEFAULTS = {"inner_users": "single", "git": "gitserver",
                "publish": "", "ssh_identity": "", "git_port": 0,
