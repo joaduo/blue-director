@@ -18,6 +18,8 @@
 #
 # `remote` is optional — auto-detected as the first remote whose URL
 # contains github.com (checkout-dependent: origin, gh, github, ...).
+# With several github.com remotes (e.g. official + a scratch test
+# account) detection picks the first — pass the target explicitly.
 # Runs in your own checkout with plain git — no secretary-tools.
 # --dry-run prints the release preview (tag, commit range, compare
 # URL) and stops before tagging/pushing.

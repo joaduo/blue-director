@@ -448,10 +448,30 @@ def harden_repo(repo) -> None:
 # `$GITHUB_TOKEN` (the blue-director Port Keeper named secret); with
 # neither, the `gh` CLI — authed as the dedicated account — creates
 # remotes instead.
+#
+# Every key is overridable per-environment via BLUE_GITHUB_* env vars —
+# point the block at a scratch account (e.g. release-lane testing)
+# without editing agent_config.yaml. A set-but-empty var does NOT
+# clear the config value.
+
+
+# env var -> `agent.projects.github` key it overrides.
+GITHUB_ENV_OVERRIDES = {
+    "BLUE_GITHUB_USER": "user",
+    "BLUE_GITHUB_OWNER": "owner",
+    "BLUE_GITHUB_SSH_KEY": "ssh_key",
+    "BLUE_GITHUB_TOKEN_FILE": "token_file",
+    "BLUE_GITHUB_HOST": "host",
+}
 
 
 def _github_cfg(cfg: dict) -> dict:
-    return _projects_cfg(cfg).get("github") or {}
+    gh = dict(_projects_cfg(cfg).get("github") or {})
+    for env, key in GITHUB_ENV_OVERRIDES.items():
+        value = os.environ.get(env, "").strip()
+        if value:
+            gh[key] = value
+    return gh
 
 
 def _github_host(gh: dict) -> str:
@@ -564,7 +584,8 @@ def _github_probe(gh: dict) -> None:
         raise BsecError(
             "github requested but no identity is configured — set "
             "agent.projects.github.user (+ token_file, $GITHUB_TOKEN "
-            "or an authed `gh` CLI) in agent_config.yaml, or pass github=false "
+            "or an authed `gh` CLI) in agent_config.yaml (or "
+            "$BLUE_GITHUB_USER in the environment), or pass github=false "
             "for a local-only repo"
         )
     if _github_token(gh):  # token_file readability is preflighted too

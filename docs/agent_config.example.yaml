@@ -202,6 +202,11 @@ agent:
       # entry point GH_TOKEN_SECRETARY → GH_TOKEN on
       # blue-agent-secretary (secagent only; workers never get it):
       #   port-keeper secret set blue-director/<env>/blue-agent-secretary GH_TOKEN
+      # Every key below is overridable per-environment via
+      # BLUE_GITHUB_USER / BLUE_GITHUB_OWNER / BLUE_GITHUB_SSH_KEY /
+      # BLUE_GITHUB_TOKEN_FILE / BLUE_GITHUB_HOST env vars (non-empty
+      # wins) — the switch for pointing the whole GitHub lane at a
+      # scratch account without editing this file.
       user: "blue-director-bot"  # the dedicated account's login
       # owner: "my-org"           # org/owner new remotes land under
                                   # (default: user)

@@ -34,7 +34,9 @@ Fetches and runs the `blue` installer/manager: it lands on PATH as
 You need Docker already installed and running.
 
 `blue status` verifies the container is up; `blue setup` re-runs the
-checklist any time. Details: `docs/operations/release-image.md`.
+checklist any time. Details: `docs/operations/release-image.md`
+(incl. testing the whole release lane against a scratch GitHub
+account via `BLUE_REPO_SLUG`).
 
 ### What `blue-setup` asks for
 

@@ -10,11 +10,14 @@
 # to `blue`.
 #
 # Env overrides:
+#   BLUE_REPO_SLUG  <owner>/<repo> feeding the BLUE_BASE_URL default
+#                   (default joaduo/blue-director)
 #   BLUE_BASE_URL   fetch root where `blue` is served
 #   BLUE_URL        exact program URL (overrides BLUE_BASE_URL)
 set -e
 
-BLUE_BASE_URL="${BLUE_BASE_URL:-https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release}"
+BLUE_REPO_SLUG="${BLUE_REPO_SLUG:-joaduo/blue-director}"
+BLUE_BASE_URL="${BLUE_BASE_URL:-https://raw.githubusercontent.com/${BLUE_REPO_SLUG}/main/docker/release}"
 BLUE_URL="${BLUE_URL:-$BLUE_BASE_URL/blue}"
 
 tmp="$(mktemp "${TMPDIR:-/tmp}/blue-install.XXXXXX")"
@@ -27,5 +30,5 @@ curl -fsSL --max-time 60 "$BLUE_URL" -o "$tmp" \
 grep -q 'blue.release.spec' "$tmp" \
   || { echo "blue: $BLUE_URL doesn't look like the blue program" >&2; exit 1; }
 
-export BLUE_BASE_URL
+export BLUE_BASE_URL BLUE_REPO_SLUG
 bash "$tmp" "$@"

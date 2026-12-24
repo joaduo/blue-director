@@ -1319,6 +1319,65 @@ class GithubTokenResolutionTest(unittest.TestCase):
         sh.assert_not_called()
 
 
+class GithubEnvOverridesTest(unittest.TestCase):
+    """BLUE_GITHUB_* env vars overlay `agent.projects.github` — the
+    per-env switch that repoints the secretary's GitHub identity at a
+    scratch account without editing agent_config.yaml."""
+
+    BASE_CFG = {"agent": {"projects": {"github": {
+        "user": "sec-bot", "owner": "sec-org",
+        "ssh_key": "~/.ssh/k", "token_file": "/t", "host": "ghe.example",
+    }}}}
+
+    def _env(self, **vars):
+        env = {k: v for k, v in os.environ.items()
+               if k not in projects.GITHUB_ENV_OVERRIDES}
+        env.update(vars)
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def test_no_env_returns_config_block(self):
+        with self._env():
+            self.assertEqual(
+                projects._github_cfg(self.BASE_CFG),
+                self.BASE_CFG["agent"]["projects"]["github"],
+            )
+
+    def test_env_overrides_each_key(self):
+        with self._env(
+            BLUE_GITHUB_USER="ci-bot",
+            BLUE_GITHUB_OWNER="ci-org",
+            BLUE_GITHUB_SSH_KEY="/ci/key",
+            BLUE_GITHUB_TOKEN_FILE="/ci/token",
+            BLUE_GITHUB_HOST="github.example",
+        ):
+            self.assertEqual(
+                projects._github_cfg(self.BASE_CFG),
+                {"user": "ci-bot", "owner": "ci-org",
+                 "ssh_key": "/ci/key", "token_file": "/ci/token",
+                 "host": "github.example"},
+            )
+
+    def test_empty_and_unset_vars_keep_config(self):
+        """A set-but-empty var does NOT clear the config value."""
+        with self._env(BLUE_GITHUB_OWNER="", BLUE_GITHUB_USER="  "):
+            gh = projects._github_cfg(self.BASE_CFG)
+        self.assertEqual(gh["user"], "sec-bot")
+        self.assertEqual(gh["owner"], "sec-org")
+
+    def test_env_overrides_apply_on_empty_config(self):
+        with self._env(BLUE_GITHUB_USER="ci-bot"):
+            gh = projects._github_cfg({})
+        self.assertEqual(projects._github_owner(gh), "ci-bot")
+
+    def test_owner_falls_back_to_overridden_user(self):
+        """`owner` defaults to `user` — overriding only the user
+        moves the owner too."""
+        cfg = {"agent": {"projects": {"github": {"user": "sec-bot"}}}}
+        with self._env(BLUE_GITHUB_USER="ci-bot"):
+            gh = projects._github_cfg(cfg)
+        self.assertEqual(projects._github_owner(gh), "ci-bot")
+
+
 class ProjectCreateToolTest(unittest.TestCase):
     """The secretary's ``project_create`` tool delegates to
     bsec.projects.create_project against the resolved

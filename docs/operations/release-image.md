@@ -108,7 +108,9 @@ when the pinned default has since moved.
 
 Flags beat env, env beats the `blue.conf` config file:
 `--image`/`BLUE_IMAGE|IMAGE` (default
-`ghcr.io/joaduo/blue-director:latest`), `--name`/`BLUE_NAME|NAME`
+`ghcr.io/joaduo/blue-director:latest` — retarget with
+`BLUE_REPO_SLUG=<owner>/<repo>`, see *Testing against a scratch GitHub
+account*), `--name`/`BLUE_NAME|NAME`
 (default `blue-director`), `--publish`/`BLUE_PUBLISH|PUBLISH` (default
 `8080:5177`), `--env`/`BLUE_ENV` (inner env, default `prod`),
 `--git-publish`/`BLUE_GIT_PUBLISH|GIT_PUBLISH` (a full `docker -p`
@@ -592,6 +594,62 @@ Verifying a run: after `workflow_dispatch` or a tag push, the
 `:<tag>-amd64` ref is pullable as soon as the `build (amd64)` job goes
 green — the `manifest` job (and the combined `:<tag>`/`:latest` refs)
 completes only when both legs are done.
+
+## Testing against a scratch GitHub account
+
+The whole release lane (tag push → GHCR publish → image pull) can be
+exercised against a dedicated test account — e.g. a machine user like
+`blue-director-ci` — without touching the official repo or its GHCR
+packages. Both workflows derive the image owner from
+`GITHUB_REPOSITORY_OWNER`, so a repo living under the test account
+publishes to `ghcr.io/<test-account>/blue-director[-base]` with no
+workflow changes and no collision.
+
+**One-time setup.** Create a private repo under the test account and
+push `main` into it — the workflows travel with the code. Provision
+credentials on the host (and on each agent OS user that drives the
+lane): a registered SSH key, `gh auth login`, and
+`docker login ghcr.io`. Use a **classic PAT** with `repo` +
+`workflow` (pushes carry workflow files) + `write:packages` +
+`read:packages` — GHCR rejects fine-grained PATs. The same scopes
+cover `project_create`'s repo-creation REST calls; without them that
+path stays official-only. Revocation is GitHub-side: delete the PAT
+and the SSH key on the test account — no secret ever enters the repo.
+
+**The checkout.** Add the test repo as a second remote
+(`git remote add ci git@github.com:<test-account>/blue-director.git`).
+`push-release.sh` auto-detects the FIRST github.com remote — with
+both `origin` (official) and the test remote present, pass it
+explicitly: `docker/release/push-release.sh [--base] ci`. Bootstrap
+order still applies: a `base-*` tag first so the base image exists,
+then `v*` — `docker pull ghcr.io/<test-account>/blue-director:<tag>`
+verifies the lane end to end.
+
+**The installer/manager.** `BLUE_REPO_SLUG=<owner>/<repo>` retargets
+`docker/release/blue.sh`'s fetch root and `blue`'s image default in
+one move — `BLUE_BASE_URL` falls out as
+`raw.githubusercontent.com/<slug>/main/docker/release` and `IMAGE` as
+`ghcr.io/<slug>:latest`. The image repo name follows the git repo
+name; set `BLUE_IMAGE`/`BLUE_BASE_URL` explicitly when they diverge
+(explicit values always win). The install pins the slug into
+`blue.conf`, so a scratch-account install keeps updating from the
+same account.
+
+**The secretary.** `agent.projects.github` (see
+`docs/agent_config.example.yaml`) is the identity behind
+`project_create` remotes and `gitserver mirror` upstream pushes.
+Every key is overridable per env via `BLUE_GITHUB_USER` /
+`BLUE_GITHUB_OWNER` / `BLUE_GITHUB_SSH_KEY` /
+`BLUE_GITHUB_TOKEN_FILE` / `BLUE_GITHUB_HOST` — export them into the
+director/secagent environment (`BLUE_EXTRA_ENV` on the container, a
+keeper secret, or the service env) and the whole GitHub lane repoints
+without editing `agent_config.yaml`. PAT resolution is unchanged:
+`token_file` > the `GITHUB_TOKEN` keeper slot (director) / `GH_TOKEN`
+(blue-agent-secretary, secagent only) > authed `gh`. Workers never
+need GitHub creds — they push to the gitserver and `mirror` publishes
+under the secretary identity, so repointing the block redirects
+worker-driven releases automatically. Inside the test repo's own
+workflows `GITHUB_TOKEN` is automatic — no secret copying needed.
 
 ## Smoke gate (`stack.sh smoke`)
 

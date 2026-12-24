@@ -296,6 +296,44 @@ class TestBlueManager(unittest.TestCase):
         self.assertTrue(self.run_call().rstrip().endswith(
             "test-image:tag"))
 
+    def test_repo_slug_rewrites_image_default(self):
+        """BLUE_REPO_SLUG=<owner>/<repo> retargets the default image
+        ref at the other account's GHCR package — and is pinned in the
+        config so `update installer` resolves the same base URL."""
+        r = self.run_blue(BLUE_REPO_SLUG="acme/blue-fork")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.run_call().rstrip().endswith(
+            "ghcr.io/acme/blue-fork:latest"))
+        conf = self.conf.read_text()
+        self.assertIn("BLUE_IMAGE=ghcr.io/acme/blue-fork:latest\n", conf)
+        self.assertIn("BLUE_REPO_SLUG=acme/blue-fork\n", conf)
+
+    def test_repo_slug_yields_to_explicit_image(self):
+        """An explicit BLUE_IMAGE beats the slug — the slug only feeds
+        built-in defaults (the image repo name may differ from the
+        git repo name)."""
+        r = self.run_blue(BLUE_REPO_SLUG="acme/blue-fork",
+                          BLUE_IMAGE="ghcr.io/acme/other-img:tag")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.run_call().rstrip().endswith(
+            "ghcr.io/acme/other-img:tag"))
+
+    def test_config_repo_slug_rewrites_image_default(self):
+        """A config-pinned slug drives later flag-less runs too —
+        that's how an install on a scratch account keeps `up`/`update`
+        converging on the same image."""
+        self.conf.parent.mkdir(parents=True)
+        self.conf.write_text("BLUE_REPO_SLUG=acme/blue-fork\n")
+        r = self.run_blue(state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.run_call().rstrip().endswith(
+            "ghcr.io/acme/blue-fork:latest"))
+        # … and explicit env still beats the config tier.
+        r = self.run_blue(BLUE_IMAGE="custom:1", state=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        runs = self.fake.calls("run ")
+        self.assertTrue(runs[-1].rstrip().endswith("custom:1"))
+
     def test_dir_flag(self):
         """--dir DIR picks the one host dir at /data — and pins it in
         the config so a flag-less run converges on the same dir."""
@@ -584,6 +622,32 @@ echo "HANDOFF:base:$BLUE_BASE_URL"
         self.assertIn("HANDOFF:base:https://raw.githubusercontent.com/"
                       "joaduo/blue-director/main/docker/release",
                       r.stdout)
+
+    def test_repo_slug_rewrites_base_default(self):
+        """BLUE_REPO_SLUG retargets the fetch root at another account's
+        repo — and is exported so the child's own re-downloads and its
+        image default follow it."""
+        env = {**os.environ, "HOME": str(self.home),
+               "PATH": f"{self.bin}:/usr/bin:/bin",
+               "CURL_FIXTURE": str(self.fixture),
+               "BLUE_REPO_SLUG": "acme/blue-fork"}
+        r = subprocess.run(["bash", str(BLUE_SH)], env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("HANDOFF:base:https://raw.githubusercontent.com/"
+                      "acme/blue-fork/main/docker/release", r.stdout)
+
+    def test_base_url_beats_repo_slug(self):
+        """An explicit BLUE_BASE_URL still wins over the slug."""
+        env = {**os.environ, "HOME": str(self.home),
+               "PATH": f"{self.bin}:/usr/bin:/bin",
+               "CURL_FIXTURE": str(self.fixture),
+               "BLUE_REPO_SLUG": "acme/blue-fork",
+               "BLUE_BASE_URL": "http://local/blue"}
+        r = subprocess.run(["bash", str(BLUE_SH)], env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("HANDOFF:base:http://local/blue", r.stdout)
 
     def test_marker_reject(self):
         """A 200 that isn't the program (an error page) fails the

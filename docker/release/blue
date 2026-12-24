@@ -10,8 +10,8 @@
 #                   flag: fresh dir = clean install, existing dir =
 #                   full state reuse. Remounting a different dir
 #                   recreates the container; the image is untouched.
-#   --image IMG     image ref
-#                   (default ghcr.io/joaduo/blue-director:latest)
+#   --image IMG     image ref (default ghcr.io/<BLUE_REPO_SLUG>:latest —
+#                   ghcr.io/joaduo/blue-director:latest upstream)
 #   --name NAME     container name        (default blue-director)
 #   --publish H:P   web client publish    (default 8080:5177)
 #   --env NAME      inner env name        (default prod → BLUE_ENV)
@@ -69,7 +69,8 @@
 # Env overrides (BLUE_* names; the bare names are install aliases):
 #   BLUE_DIR | DATA_DIR        host state dir mounted at /data
 #                              (default ~/blue-director-data)
-#   BLUE_IMAGE | IMAGE         image ref (ghcr.io/joaduo/blue-director:latest)
+#   BLUE_IMAGE | IMAGE         image ref
+#                              (default ghcr.io/<BLUE_REPO_SLUG>:latest)
 #   BLUE_NAME | NAME           container name            (blue-director)
 #   BLUE_PUBLISH | PUBLISH     web client publish          (8080:5177)
 #   BLUE_ENV                   inner env name                    (prod)
@@ -77,9 +78,15 @@
 #   BLUE_EXTRA_ENV | EXTRA_ENV extra `docker run -e` tokens, space-
 #                              separated (KEY=VAL, or a bare KEY to
 #                              forward this shell's own value)
+#   BLUE_REPO_SLUG     <owner>/<repo> feeding the BLUE_BASE_URL and
+#                      IMAGE defaults (default joaduo/blue-director).
+#                      The image repo name follows the git repo name —
+#                      set BLUE_IMAGE when they diverge.
 #   BLUE_BASE_URL      fetch root — used if self-install must
 #                      re-download `blue` (non-file invocation)
-#                      (default: the raw GitHub URL of this script)
+#                      (default: the raw GitHub URL of this script —
+#                      raw.githubusercontent.com/<BLUE_REPO_SLUG>/main/
+#                      docker/release)
 #   BLUE_IMAGE_URL     optional prebuilt image tarball URL — streamed
 #                      into `docker load` INSTEAD of a registry pull
 #   BLUE_NO_SETUP=1    skip the in-container first-run setup
@@ -95,8 +102,6 @@
 # `blue` to blue.bak rather than clobber it silently.
 set -euo pipefail
 
-BLUE_BASE_URL="${BLUE_BASE_URL:-https://raw.githubusercontent.com/joaduo/blue-director/main/docker/release}"
-BLUE_URL="${BLUE_URL:-$BLUE_BASE_URL/blue}"
 CONFIG="${BLUE_CONFIG:-$HOME/.config/blue-director/blue.conf}"
 
 # Precedence: flags > env > config file > built-in defaults. Env values
@@ -107,11 +112,21 @@ E_PUBLISH="${BLUE_PUBLISH:-${PUBLISH:-}}"; E_DIR="${BLUE_DIR:-${DATA_DIR:-}}"
 E_ENV="${BLUE_ENV:-}"
 E_GITPUB="${BLUE_GIT_PUBLISH:-${GIT_PUBLISH:-}}"
 E_EXTRA="${BLUE_EXTRA_ENV:-${EXTRA_ENV:-}}"
+E_SLUG="${BLUE_REPO_SLUG:-}"
+E_BASEURL="${BLUE_BASE_URL:-}"
+E_URL="${BLUE_URL:-}"
 # shellcheck disable=SC1090
 [ -f "$CONFIG" ] && . "$CONFIG"
 
+# BLUE_REPO_SLUG (<owner>/<repo>) only feeds the built-in defaults —
+# explicit BLUE_BASE_URL/BLUE_IMAGE still win, in either tier. The
+# image repo name follows the git repo name.
+BLUE_REPO_SLUG="${E_SLUG:-${BLUE_REPO_SLUG:-joaduo/blue-director}}"
+BLUE_BASE_URL="${E_BASEURL:-${BLUE_BASE_URL:-https://raw.githubusercontent.com/${BLUE_REPO_SLUG}/main/docker/release}}"
+BLUE_URL="${E_URL:-${BLUE_URL:-$BLUE_BASE_URL/blue}}"
+
 NAME="${E_NAME:-${BLUE_NAME:-blue-director}}"
-IMAGE="${E_IMAGE:-${BLUE_IMAGE:-ghcr.io/joaduo/blue-director:latest}}"
+IMAGE="${E_IMAGE:-${BLUE_IMAGE:-ghcr.io/${BLUE_REPO_SLUG}:latest}}"
 PUBLISH="${E_PUBLISH:-${BLUE_PUBLISH:-8080:5177}}"
 DATA_DIR="${E_DIR:-${BLUE_DIR:-$HOME/blue-director-data}}"
 ENV_NAME="${E_ENV:-${BLUE_ENV:-prod}}"
@@ -460,6 +475,7 @@ BLUE_DIR=$DATA_DIR
 BLUE_ENV=$ENV_NAME
 BLUE_GIT_PUBLISH=$GIT_PUBLISH
 BLUE_EXTRA_ENV=$EXTRA_ENV
+BLUE_REPO_SLUG=$BLUE_REPO_SLUG
 EOF
   indent "config: $CONFIG"
 }
