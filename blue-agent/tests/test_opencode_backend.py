@@ -125,8 +125,12 @@ def test_opencode_conn_pool_per_conversation(tmp_path, fake_homes):
     run(broker.shutdown())
 
 
-def test_opencode_conn_host_single(tmp_path):
+def test_opencode_conn_host_single(tmp_path, monkeypatch):
     """No agent_users -> legacy mode: no run_as, shared conn."""
+    # Empty caller home -> no per-user install -> PATH lookup fallback.
+    monkeypatch.setattr(
+        "blue_agent.agent_users.Path.home", lambda: tmp_path
+    )
     broker = BlueBroker(
         index=SessionIndex(tmp_path / "i.json"), session_factories={}
     )
@@ -223,6 +227,10 @@ def test_legacy_statuses_opencode(tmp_path, monkeypatch):
     """No agent_users -> opencode readiness is a local-env check:
     spawn='local' + the auth-store/env probe."""
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    # Empty caller home -> no per-user install -> PATH lookup fallback.
+    monkeypatch.setattr(
+        "blue_agent.agent_users.Path.home", lambda: tmp_path
+    )
     broker = BlueBroker(
         index=SessionIndex(tmp_path / "i.json"), session_factories={}
     )

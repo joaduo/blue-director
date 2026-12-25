@@ -109,6 +109,46 @@ def test_script_path_resolution(tmp_path, monkeypatch):
     assert bare.is_absolute() and "blue-agent" in str(bare)
 
 
+def test_default_opencode_path_same_user(monkeypatch, tmp_path):
+    """Same-user spawns (agent_user=None) resolve the CALLER's own
+    ~/.opencode/bin install — it never lands on PATH, so the fallback
+    alone can't reach it."""
+    import blue_agent.agent_users as au
+
+    monkeypatch.setattr(au.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(
+        au, "OPENCODE_LIBEXEC_BIN", str(tmp_path / "libexec-opencode")
+    )
+    assert au.default_opencode_path(None) == "opencode"
+    exe = tmp_path / ".opencode" / "bin" / "opencode"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    assert au.default_opencode_path(None) == str(exe)
+    # ~/.local/bin works too when ~/.opencode is absent.
+    exe.unlink()
+    exe.parent.rmdir()
+    exe2 = tmp_path / ".local" / "bin" / "opencode"
+    exe2.parent.mkdir(parents=True)
+    exe2.write_text("#!/bin/sh\n")
+    assert au.default_opencode_path(None) == str(exe2)
+
+
+def test_default_opencode_path_agent_user(monkeypatch, tmp_path, fake_homes):
+    """Dedicated agent users resolve THEIR home, not the caller's."""
+    import blue_agent.agent_users as au
+
+    monkeypatch.setattr(au.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(
+        au, "OPENCODE_LIBEXEC_BIN", str(tmp_path / "libexec-opencode")
+    )
+    exe = tmp_path / "worker" / ".opencode" / "bin" / "opencode"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    assert au.default_opencode_path("worker") == str(exe)
+    # Unknown user -> no home -> PATH fallback.
+    assert au.default_opencode_path("nobody-here") == "opencode"
+
+
 def test_routing_and_header(tmp_path, fake_homes):
     broker = make_agent_broker(tmp_path, fake_homes)
     cwd = project_dir(fake_homes)

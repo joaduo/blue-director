@@ -245,12 +245,13 @@ def default_devin_path(agent_user: str | None = None) -> str:
     config/env overrides are applied by the caller."""
     if sys.platform == "darwin" and os.path.exists(DARWIN_DEVIN_PATH):
         return DARWIN_DEVIN_PATH
-    if agent_user:
-        home = agent_home(agent_user)
-        if home:
-            candidate = Path(home) / ".local" / "bin" / "devin"
-            if candidate.exists():
-                return str(candidate)
+    # Same-user spawns (no agent_user) run as the caller — "the agent's
+    # home" is this process' own home.
+    home = agent_home(agent_user) if agent_user else str(Path.home())
+    if home:
+        candidate = Path(home) / ".local" / "bin" / "devin"
+        if candidate.exists():
+            return str(candidate)
     return "devin"  # PATH lookup fallback
 
 
@@ -283,12 +284,11 @@ def default_claude_path(agent_user: str | None = None) -> str:
     wins over both (applied by the caller)."""
     if Path(CLAUDE_LIBEXEC_BIN).exists():
         return CLAUDE_LIBEXEC_BIN
-    if agent_user:
-        home = agent_home(agent_user)
-        if home:
-            candidate = Path(home) / ".local" / "bin" / "claude"
-            if candidate.exists():
-                return str(candidate)
+    home = agent_home(agent_user) if agent_user else str(Path.home())
+    if home:
+        candidate = Path(home) / ".local" / "bin" / "claude"
+        if candidate.exists():
+            return str(candidate)
     return "claude"  # PATH lookup fallback
 
 
@@ -309,13 +309,15 @@ def default_opencode_path(agent_user: str | None = None) -> str:
     user's PATH), then the shared bsec libexec copy, then
     ``~/.local/bin``. An explicit ``opencode_path`` config wins over
     all three (applied by the caller)."""
-    if agent_user:
-        home = agent_home(agent_user)
-        if home:
-            for rel in (".opencode/bin/opencode", ".local/bin/opencode"):
-                candidate = Path(home) / rel
-                if candidate.exists():
-                    return str(candidate)
+    # Same-user spawns (no agent_user) run as the caller — "the agent's
+    # home" is this process' own home. ``~/.opencode/bin`` never lands
+    # on PATH, so the lookup can't rely on the fallback alone.
+    home = agent_home(agent_user) if agent_user else str(Path.home())
+    if home:
+        for rel in (".opencode/bin/opencode", ".local/bin/opencode"):
+            candidate = Path(home) / rel
+            if candidate.exists():
+                return str(candidate)
     if Path(OPENCODE_LIBEXEC_BIN).exists():
         return OPENCODE_LIBEXEC_BIN
     return "opencode"  # PATH lookup fallback
