@@ -13,7 +13,6 @@ that pair back into the rendered row's anchor.
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from .search import text_hit
 from .sessions import SessionStore, _meta_of

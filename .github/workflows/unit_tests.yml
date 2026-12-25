@@ -1,0 +1,181 @@
+# unit_tests — lightweight unit-test lanes for every subproject.
+#
+# Deliberately small: unit tests only, one job per lane, each gated by
+# the paths the change touched (dorny/paths-filter) so a PR only pays
+# for what it touched. `workflow_dispatch` runs every lane.
+#
+# Out of scope (needs heavier infra): Playwright e2e, Android
+# instrumented tests, tests/docker/ (needs a Docker daemon), live envs.
+#
+# Local equivalents are documented in AGENTS.md §10–§13 and
+# docs/project-features/testing-and-development.md.
+name: unit_tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      python-root: ${{ steps.filter.outputs.python-root }}
+      python-subprojects: ${{ steps.filter.outputs.python-subprojects }}
+      python-clients: ${{ steps.filter.outputs.python-clients }}
+      web: ${{ steps.filter.outputs.web }}
+      android: ${{ steps.filter.outputs.android }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            python-root:
+              - 'bluedirector/**'
+              - 'bsec/**'
+              - 'tests/**'
+              - '!tests/docker/**'
+              - 'scripts/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.python-version'
+            python-subprojects:
+              - 'blue-agent/**'
+              - 'port-keeper/**'
+              - 'devin-acp/**'
+              - 'claude-acp/**'
+              - 'echo-acp/**'
+              - 'opencode-acp/**'
+            python-clients:
+              - 'blue-sms/client/**'
+              - 'blue-telegram/client/**'
+            web:
+              - 'blueclient/**'
+            android:
+              - 'blue-smart/**'
+
+  python-root:
+    needs: changes
+    if: needs.changes.outputs.python-root == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      # sounddevice/opuslib are imported at module level by the voice
+      # tests; their wheels don't bundle the native libs.
+      - name: Install native audio libs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 libopus0
+      # requires-python >=3.15 — uv resolves and downloads the
+      # interpreter itself when the runner image lacks it.
+      - name: Sync env
+        run: uv sync --locked
+      - name: Root unittest suite
+        run: .venv/bin/python -m unittest discover -s tests
+
+  python-subprojects:
+    needs: changes
+    if: needs.changes.outputs.python-subprojects == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # blue-agent's api/models/netaccess tests import fastapi —
+          # it lives behind the optional `server` extra.
+          - pkg: blue-agent
+            sync_args: --extra server
+          - pkg: port-keeper
+            sync_args: ""
+          - pkg: devin-acp
+            sync_args: ""
+          - pkg: claude-acp
+            sync_args: ""
+          - pkg: echo-acp
+            sync_args: ""
+          - pkg: opencode-acp
+            sync_args: ""
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Sync env
+        run: uv sync --locked ${{ matrix.sync_args }}
+        working-directory: ${{ matrix.pkg }}
+      - name: pytest
+        run: uv run pytest -q
+        working-directory: ${{ matrix.pkg }}
+
+  python-clients:
+    needs: changes
+    if: needs.changes.outputs.python-clients == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      # The clients are plain stdlib + PyYAML scripts, not uv projects.
+      - name: Install PyYAML
+        run: python -m pip install pyyaml==6.0.3
+      - name: blue-sms client tests
+        run: python -m unittest discover -s tests
+        working-directory: blue-sms/client
+      - name: blue-telegram client tests
+        run: python -m unittest discover -s tests
+        working-directory: blue-telegram/client
+
+  web-unit:
+    needs: changes
+    if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: blueclient
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: blueclient/package-lock.json
+      - run: npm ci
+      - run: npm run test:unit
+      # vue-tsc -b && vite build — doubles as the typecheck gate.
+      - run: npm run build
+
+  android-unit:
+    needs: changes
+    if: needs.changes.outputs.android == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: blue-smart
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew testDevDebugUnitTest
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.python-root == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      # ruff lives in the dev group; skip the project + default deps so
+      # the gate stays fast. Rule set is F401-only ([tool.ruff]).
+      - name: Sync dev group only
+        run: uv sync --locked --only-group dev --no-install-project
+      - run: .venv/bin/ruff check

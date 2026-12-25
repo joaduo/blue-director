@@ -4,6 +4,37 @@ Test architecture and environment conventions. The mandatory commands
 live only in `AGENTS.md` §10–§13 — this document explains what the
 layers are and how they fit together.
 
+## CI: `unit_tests` workflow
+
+`.github/workflows/unit_tests.yml` runs the unit-test lanes on GitHub
+Actions for every `pull_request` and `push` to `main` (plus
+`workflow_dispatch` for a manual full run). A `dorny/paths-filter`
+`changes` job maps touched paths to lanes so a PR only pays for what it
+touched:
+
+- `python-root` — `uv sync --locked` + `.venv/bin/python -m unittest
+  discover -s tests` on `ubuntu-latest` (`tests/docker/` excluded — it
+  needs a Docker daemon); installs `libportaudio2`/`libopus0` for the
+  voice modules' `sounddevice`/`opuslib` imports.
+- `python-subprojects` — matrix over `blue-agent`, `port-keeper`,
+  `devin-acp`, `claude-acp`, `echo-acp`, `opencode-acp`: per-package
+  `uv sync --locked` + `uv run pytest` (blue-agent adds
+  `--extra server` for the fastapi-dependent API tests).
+- `python-clients` — `blue-sms/client` + `blue-telegram/client`: plain
+  `python -m unittest discover -s tests` (stdlib + PyYAML, no uv
+  project).
+- `web-unit` — `blueclient`: `npm ci`, `npm run test:unit` (vitest),
+  `npm run build` (`vue-tsc -b && vite build`, doubles as the
+  typecheck gate).
+- `android-unit` — `blue-smart`: temurin 21 + Gradle, `./gradlew
+  testDevDebugUnitTest`.
+- `lint` — `ruff check` over `bluedirector/`, `bsec/`, `tests/`
+  (dev group only, no project install).
+
+Not covered on CI (heavier infra): Playwright e2e, Android instrumented
+tests, `tests/docker/`, live envs — run those locally per `AGENTS.md`
+§10–§13.
+
 ## Python unit tests
 
 - `tests/` — `unittest` suite run with `.venv/bin/python` after

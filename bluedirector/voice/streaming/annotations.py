@@ -11,7 +11,6 @@ on the transcription worker, never on the VAD path.
 
 import logging
 import time
-from typing import Optional
 
 import numpy as np
 
