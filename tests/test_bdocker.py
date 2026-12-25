@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -356,7 +357,10 @@ class TestCli(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(cli.main(["-h"]), 0)
-        self.assertIn("--stt-reuse-only", out.getvalue())
+        # rich emits a separate style span per hyphenated option
+        # segment under color-capable terminals — compare plain text.
+        help_text = re.sub(r"\x1b\[[0-9;]*m", "", out.getvalue())
+        self.assertIn("--stt-reuse-only", help_text)
 
 
 # -- env model ---------------------------------------------------------------------------

@@ -135,15 +135,23 @@ class TailscaleMixin:
             return 0
         ts = self.ts_cli()
         if not ts:
-            self.ts_warn = ("tailscale CLI not found — install tailscale "
-                            "or open Tailscale.app, then republish: -s tail")
+            cli_hint = (
+                "install tailscale or open Tailscale.app"
+                if sys.platform == "darwin" else "install tailscale"
+            )
+            self.ts_warn = (f"tailscale CLI not found — {cli_hint}, "
+                            "then republish: -s tail")
             print(f"tailscale → {self.ts_warn}", file=sys.stderr)
             return 1
         self._ts_mktemp()
         if self.ts_run(ts, "status") != 0:
             first = (self._ts_log_lines() or [""])[0]
-            self.ts_warn = (f"tailscaled unreachable ({first}) — open "
-                            f"Tailscale.app, then republish: -s tail")
+            up_hint = (
+                "open Tailscale.app"
+                if sys.platform == "darwin" else "start tailscaled"
+            )
+            self.ts_warn = (f"tailscaled unreachable ({first}) — {up_hint}"
+                            f", then republish: -s tail")
             print(f"tailscale → {self.ts_warn}", file=sys.stderr)
             os.unlink(self.ts_log)
             self.ts_log = "/dev/null"
@@ -240,9 +248,12 @@ class TailscaleMixin:
             return 0
         ts = self.ts_cli()
         if not ts:
+            hint = (
+                "install tailscale or open Tailscale.app"
+                if sys.platform == "darwin" else "install tailscale"
+            )
             print(f"  {'tailnet':<10} :{self.ts_port:<5} FAIL — tailscale "
-                  f"CLI not found (install tailscale or open "
-                  f"Tailscale.app)")
+                  f"CLI not found ({hint})")
             return 1
         mounts = self.ts_serve_mounts(ts)
         if not mounts:

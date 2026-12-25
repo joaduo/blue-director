@@ -2242,8 +2242,13 @@ class BlueBroker:
             return None
         rc, _, _ = await self._git(project_dir, "rev-parse", "--verify", "--quiet", "HEAD")
         base = "HEAD" if rc == 0 else _GIT_EMPTY_TREE
+        # Optional locks off — a status probe must stay read-only:
+        # git's opportunistic index refresh would rewrite .git/index
+        # under the caller's umask, and a group-umask-less index is
+        # itself the drift the shared-perm model reports/repairs.
         rc, out, _ = await self._git(
-            project_dir, "status", "--porcelain", "-uall"
+            project_dir, "status", "--porcelain", "-uall",
+            _env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         )
         if rc != 0:
             return None
