@@ -176,9 +176,10 @@ in `docs/reference/devin-acp-second-user.md`; dockerized workers are in
   (agent_user, conversation) through the same shared sudoers-pinned
   wrapper; modes are `build`/`plan` (every bypass-ish alias maps onto
   `build`); no fork/revert. Auth is out of band — `opencode auth
-  login` as the agent user writes its own
-  `~/.local/share/opencode/auth.json`; provider-free models work
-  without it, so readiness reports auth as a diagnostic, never a
+  login` / `/connect` as the agent user writes its own credential
+  store (`~/.local/share/opencode/` — `auth.json` pre-2.6,
+  `opencode.db` `credential` rows on 2.6.x); provider-free models
+  work without it, so readiness reports auth as a diagnostic, never a
   spawn gate.
 
 ## Session env isolation

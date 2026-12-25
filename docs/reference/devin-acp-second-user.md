@@ -192,8 +192,10 @@ broker: sudo -n -u <agent_user> /usr/local/libexec/blue-agent/devin-acp <opencod
   `~/.local/bin/opencode`), then the shared libexec copy
   `/usr/local/libexec/blue-agent/opencode` (`bsec user add`/doctor
   `--fix` seeds it from the caller's install when found), then PATH.
-- **Auth is out of band**: `opencode auth login` as the agent user
-  writes `~/.local/share/opencode/auth.json`. No credential travels
+- **Auth is out of band**: `opencode auth login` (or the TUI's
+  `/connect`) as the agent user writes its credential store under
+  `~/.local/share/opencode/` — `auth.json` pre-2.6, `opencode.db`
+  `credential` rows on 2.6.x. No credential travels
   the wire or the env (only `OPENCODE_*` is on the session-env
   allowlist). OpenCode ships provider-free models, so the readiness
   report treats auth as a diagnostic — `ok`/`missing`/`unknown` —

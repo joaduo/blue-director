@@ -9,9 +9,10 @@ unchanged. The differences:
 
 - **No `authenticate` RPC.** OpenCode advertises an ``opencode-login``
   auth method but sessions work without calling it — authentication is
-  out of band: `opencode auth login` writes the calling OS user's
-  ``~/.local/share/opencode/auth.json`` (provider credentials stay in
-  the binary's own store; none travel the wire).
+  out of band: `opencode auth login` / the TUI's ``/connect`` store the
+  calling OS user's provider credentials in its own data dir
+  (``~/.local/share/opencode/auth.json`` pre-2.6; the ``credential``
+  table of ``opencode.db`` on 2.6.x — none travel the wire).
 - **Auth is a diagnostic, not a spawn gate.** OpenCode ships
   provider-free models that answer prompts unauthenticated, so a
   missing auth store only logs a warning here — a provider-bound model
@@ -21,6 +22,7 @@ unchanged. The differences:
 import logging
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 
 from devin_acp.acp import AcpConnection
@@ -50,6 +52,28 @@ def opencode_auth_path(home: str | None = None) -> Path:
     return Path(home or os.path.expanduser("~")) / OPENCODE_AUTH_REL / "auth.json"
 
 
+def _db_credential_state(db_path: Path) -> "tuple[str, str | None] | None":
+    """Active provider credentials in ``opencode.db`` — the store
+    ``/connect`` / `auth login` write on opencode 2.6.x. ``None`` when
+    no db exists at all."""
+    if not db_path.is_file():
+        return None
+    try:
+        db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            rows = db.execute(
+                "select integration_id from credential where active=1"
+            ).fetchall()
+        finally:
+            db.close()
+    except (OSError, sqlite3.Error) as e:
+        return "unknown", f"cannot inspect {db_path}: {e}"
+    if rows:
+        providers = sorted({str(r[0]) for r in rows if r[0]})
+        return "ok", f"{db_path} credentials: {', '.join(providers)}"
+    return "missing", f"no active credentials in {db_path}"
+
+
 def opencode_auth_state(home: str | None = None) -> "tuple[str, str | None]":
     """Resolved auth source for an `opencode acp` spawn.
 
@@ -57,26 +81,30 @@ def opencode_auth_state(home: str | None = None) -> "tuple[str, str | None]":
     user under run_as; None → this process' home).
 
     Returns ``("ok", source)`` when a credential source resolves —
-    the OPENCODE_API_KEY env override or a non-empty auth store —
-    ``("missing", detail)`` when the store location is positively
-    inspectable and empty/absent, or ``("unknown", detail)`` when the
-    location can't be inspected at all (e.g. the agent user's home
-    denies traversal — the spawned proc can still read it)."""
+    the OPENCODE_API_KEY env override, a non-empty auth.json store, or
+    active credentials in opencode.db — ``("missing", detail)`` when
+    the store locations are positively inspectable and empty/absent, or
+    ``("unknown", detail)`` when they can't be inspected at all (e.g.
+    the agent user's home denies traversal — the spawned proc can still
+    read them)."""
     if os.environ.get(OPENCODE_AUTH_ENV):
         return "ok", f"env:{OPENCODE_AUTH_ENV}"
     if home is None:
         home = os.path.expanduser("~")
     store = opencode_auth_path(home)
     try:
-        if store.is_file():
-            if store.stat().st_size > 0:
-                return "ok", str(store)
-            return "missing", f"empty auth store: {store}"
-        return "missing", (
-            f"no {store} — run `opencode auth login` as that user"
-        )
+        if store.is_file() and store.stat().st_size > 0:
+            return "ok", str(store)
     except OSError as e:
         return "unknown", f"cannot inspect {store}: {e}"
+    db_state = _db_credential_state(store.parent / "opencode.db")
+    if db_state is not None:
+        return db_state
+    if store.is_file():
+        return "missing", f"empty auth store: {store}"
+    return "missing", (
+        f"no {store} — run `opencode auth login` as that user"
+    )
 
 
 class OpencodeConnection(AcpConnection):

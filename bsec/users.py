@@ -32,6 +32,7 @@ import os
 import pwd
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -193,22 +194,39 @@ def opencode_path_for(name: str, cfg: dict | None = None) -> str:
 
 
 def opencode_auth_state_for(name: str) -> tuple[bool, str]:
-    """Auth store check for an agent user's opencode — the file
-    `opencode auth login` writes, statted directly (unreadable home
-    degrades to a soft unknown, never a hard failure: opencode ships
-    provider-free models and auth stays optional)."""
-    store = (
-        Path(user_home(name) or "")
-        / ".local/share/opencode/auth.json"
-    )
+    """Auth store check for an agent user's opencode — `auth.json`
+    (pre-2.6) or active `credential` rows in `opencode.db` (2.6.x —
+    where `/connect`/`auth login` write), statted/read directly
+    (unreadable home degrades to a soft unknown, never a hard failure:
+    opencode ships provider-free models and auth stays optional)."""
+    data_dir = Path(user_home(name) or "") / ".local/share/opencode"
+    store = data_dir / "auth.json"
     try:
         if store.is_file() and store.stat().st_size > 0:
             return True, str(store)
-        if store.is_file():
-            return False, f"empty auth store: {store}"
-        return False, f"no {store}"
     except OSError as e:
         return False, f"cannot inspect {store}: {e}"
+    db_path = data_dir / "opencode.db"
+    try:
+        if db_path.is_file():
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                rows = db.execute(
+                    "select integration_id from credential where active=1"
+                ).fetchall()
+            finally:
+                db.close()
+            if rows:
+                providers = sorted({str(r[0]) for r in rows if r[0]})
+                return True, (
+                    f"{db_path} credentials: {', '.join(providers)}"
+                )
+            return False, f"no active credentials in {db_path}"
+    except (OSError, sqlite3.Error) as e:
+        return False, f"cannot inspect {db_path}: {e}"
+    if store.is_file():
+        return False, f"empty auth store: {store}"
+    return False, f"no {store}"
 
 
 def claude_source_binary() -> Path | None:

@@ -33,10 +33,11 @@ devin-acp = { path = "/path/to/devin-acp", editable = true }
 
 Out of band — the ACP server never takes a key over the wire:
 
-1. `opencode auth login` (interactive, per OS user) writes
-   `~/.local/share/opencode/auth.json` — the spawned proc reads it
-   itself. This is the documented path for any provider OpenCode
-   supports.
+1. `opencode auth login` / the TUI's `/connect` (interactive, per OS
+   user) writes the provider credential store under
+   `~/.local/share/opencode/` — `auth.json` pre-2.6, `opencode.db`
+   `credential` rows on 2.6.x — the spawned proc reads it itself.
+   This is the documented path for any provider OpenCode supports.
 2. `OPENCODE_API_KEY` env — OpenCode's own (zen) key env; reaches
    spawned sessions through the `OPENCODE_*` session-env allowlist
    prefix.
