@@ -66,7 +66,7 @@ BACKENDS = ("blue-agent",)
 
 #: Agents a secretary conversation may run on (mirrors the sidecar's
 #: ``blue_agent.journal.AGENTS``).
-SECRETARY_AGENTS = ("devin", "claude", "echo")
+SECRETARY_AGENTS = ("devin", "claude", "echo", "opencode")
 
 # Backend name -> store era stamp. Old records-era stores (echo/e2e
 # backends) still conflict with the journal backend.

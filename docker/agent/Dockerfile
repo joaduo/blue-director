@@ -7,8 +7,9 @@
 #
 # The build context is staged by `bsec docker build` at
 # docker/agent/.context/:  blue/ = repo sources (blue-agent,
-# devin-acp, claude-acp, blue-utils), libexec/ = the bsec wrapper
-# scripts, bin/ = optional staged binaries (a Linux `devin` CLI).
+# devin-acp, claude-acp, echo-acp, opencode-acp, blue-utils),
+# libexec/ = the bsec wrapper scripts, bin/ = optional staged
+# binaries (a Linux `devin` CLI).
 
 ARG UBUNTU=ubuntu:24.04
 # Pinned (not :latest) so the copied binary — and every layer above
@@ -69,6 +70,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     UV_LINK_MODE=copy uv venv /opt/blue/venv \
  && UV_LINK_MODE=copy uv pip install --python /opt/blue/venv/bin/python \
       /opt/blue/devin-acp /opt/blue/claude-acp \
+      /opt/blue/echo-acp /opt/blue/opencode-acp \
       -e "/opt/blue/blue-agent[server]"
 
 # blue-utils on PATH (git-branch-commit/-close + agent-skel — the

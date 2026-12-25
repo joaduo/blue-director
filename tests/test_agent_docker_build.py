@@ -160,7 +160,10 @@ class AgentDockerBuildTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.ctx = self.root / 'context'
-        for name in ('blue-agent', 'devin-acp', 'claude-acp', 'blue-utils'):
+        for name in (
+            'blue-agent', 'devin-acp', 'claude-acp', 'echo-acp',
+            'opencode-acp', 'blue-utils',
+        ):
             (self.root / name).mkdir()
         for name, value in (('_repo_root', self.root), ('_ctx_dir', self.ctx)):
             mock = patch.object(docker, name, return_value=value)

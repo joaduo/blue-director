@@ -102,7 +102,9 @@ driven by one source: `blue_agent/session_env.py`.
   `LANG`/`LC_*`/`TMPDIR`/`TERM`/`TZ`), display+agent plumbing
   (`DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `SSH_AUTH_SOCK`),
   toolchain proxies (both casings), claude auth (`ANTHROPIC_*`,
-  `CLAUDE_*`), and the broker-deliberate `BLUE_AGENT_RUN_AS` /
+  `CLAUDE_*`), opencode's own env (`OPENCODE_*` — third-party
+  provider keys stay out; `opencode auth login` is the credential
+  path), and the broker-deliberate `BLUE_AGENT_RUN_AS` /
   `BLUE_AGENT_CLAUDE_PATH`.
 - Never propagated: `PKEEPER_*` (the sidecar's identity key was the
   main leak), master keys, `GROQ_API_KEY`, `GITHUB_TOKEN`, and any
@@ -167,6 +169,39 @@ SDK: <cli_path>=/usr/local/libexec/blue-agent/claude-sdk-runas <sdk args>
   same probes on demand (the broker's legacy mode — no `agent_users`,
   i.e. host-single — reports the broker's own env).
 
+### OpenCode backend spawn chain
+
+`agent: opencode` dispatches reuse the devin spawn chain verbatim —
+`opencode acp` is a native ACP server, so the `devin-acp` wrapper and
+the pooled-conn model apply unchanged:
+
+```
+broker: sudo -n -u <agent_user> /usr/local/libexec/blue-agent/devin-acp <opencode-path> acp
+  → exec <opencode-path> acp   (HOME/USER/LOGNAME/SHELL/umask normalized)
+```
+
+- **`opencode-acp`** is a `devin-acp` subclass (`OpencodeConnection` +
+  `OpencodeSession`): no `authenticate` RPC, modes `build`/`plan`
+  (`build` is the full-execution default; every bypass-ish config
+  alias maps onto it), no revert/fork extension. One proc per
+  (agent_user, conversation) multiplexes that pair's sessions —
+  pooled and reaped exactly like `devin acp` conns.
+- **Binary resolution**: `opencode_path` in the runner config wins;
+  else the agent's own install (`~/.opencode/bin/opencode` — the
+  canonical `curl … opencode.ai/install` target — then
+  `~/.local/bin/opencode`), then the shared libexec copy
+  `/usr/local/libexec/blue-agent/opencode` (`bsec user add`/doctor
+  `--fix` seeds it from the caller's install when found), then PATH.
+- **Auth is out of band**: `opencode auth login` as the agent user
+  writes `~/.local/share/opencode/auth.json`. No credential travels
+  the wire or the env (only `OPENCODE_*` is on the session-env
+  allowlist). OpenCode ships provider-free models, so the readiness
+  report treats auth as a diagnostic — `ok`/`missing`/`unknown` —
+  never a spawn gate; a provider-bound model surfaces its own error
+  at prompt time.
+- **Sudoers**: same pinned-args contract as devin —
+  `devin-acp <opencode-path> acp` and `… --version` (no auth probe).
+
 ## Lifecycle scripts (run as `myuser`)
 
 Heavy lifting is delegated to scripts declared in
@@ -205,9 +240,10 @@ Common env: `AGENT_USER`, `AGENT_HOME`, `PROJECT_NAME`,
 `PROJECT_PATH`, `REPO_SOURCE`; per-step extras (`BRANCH`,
 `PLAN_PATH`, `PLAN_NAME`, `SHARED_SOURCE_PROJECT`, `BLUE_ID`,
 `DEVIN_PATH`, `EXTRA_TOOLS`). `setup_user` additionally gets the
-backend contract: `AGENT_BACKEND` (`devin`|`claude`), `AGENT_CLI_PATH`
-(that backend's resolved binary), plus both `DEVIN_PATH` and
-`CLAUDE_PATH` — it runs once per `(backend, user)` pair so each
+backend contract: `AGENT_BACKEND` (`devin`|`claude`|`echo`|
+`opencode`), `AGENT_CLI_PATH`
+(that backend's resolved binary), plus `DEVIN_PATH`, `CLAUDE_PATH`
+and `OPENCODE_PATH` — it runs once per `(backend, user)` pair so each
 backend's checks apply. Non-zero exit aborts the step
 (fail-closed). Branch name = plan slug. Scripts fire lazily inside
 `BlueBroker` — the broker owns invocation so teardown can't be

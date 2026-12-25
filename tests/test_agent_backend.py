@@ -37,12 +37,14 @@ class AgentBackendToolTest(unittest.TestCase):
 
     def test_tool_list_reports_backends(self):
         self.client.backends_result = {
-            "supported": ["devin", "claude"],
+            "supported": ["devin", "claude", "echo", "opencode"],
             "agent_users_mode": True,
             "backends": {"claude": {"users": {"work": {"spawn": "ok"}}}},
         }
         out = _secretary(self.runner)._tool_agent_backend("list")
-        self.assertEqual(out["supported"], ["devin", "claude"])
+        self.assertEqual(
+            out["supported"], ["devin", "claude", "echo", "opencode"]
+        )
         self.assertEqual(out["default"], self.runner.default_agent)
         self.assertTrue(out["backends"]["agent_users_mode"])
         self.assertEqual(self.client.order[-1], "backends")

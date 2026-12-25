@@ -61,7 +61,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
       --no-install-project \
       --no-install-package blue-agent \
       --no-install-package devin-acp \
-      --no-install-package claude-acp
+      --no-install-package claude-acp \
+      --no-install-package echo-acp \
+      --no-install-package opencode-acp
 
 # 2) Repo sources staged by `bsec docker build --secretary` — the
 #    project root layout, so `uv sync --frozen` resolves exactly the

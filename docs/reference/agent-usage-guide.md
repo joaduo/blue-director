@@ -33,7 +33,8 @@ at `<home>/.service-token`.
   it asks → confirm → `dispatch_plan` (never without your yes).
 - Dispatch needs a **project**: name the directory or it asks via
   `list_projects`. Agent defaults to `devin` (`runner.agents` gates
-  the allowlist — Claude stays off until its CLI is authenticated).
+  the allowlist — each CLI stays off until it is installed and, for
+  claude/opencode, authenticated).
 - Backend selection: `dispatch_plan(agent=...)` overrides per
   dispatch; `agent_backend` (`list`/`set`) reports readiness (spawn +
   auth per agent user, live-probed via the sidecar's `GET /backends`)
@@ -41,7 +42,10 @@ at `<home>/.service-token`.
   (`runner.default_agent`), never implicit. Failures surface as
   `agent_unavailable` (not in `agents`), `agent_not_ready`
   (shim/wrapper/spawn broken), or `agent_auth_missing` (no claude
-  credentials for the agent user).
+  credentials for the agent user). Backends: `devin`, `claude`,
+  `echo` (testing), `opencode` (OpenCode's native ACP — auth is out
+  of band via `opencode auth login` as the agent user; its auth
+  check degrades gracefully, provider-free models work without it).
 - Model selection: `dispatch_plan(model=...)` / `plan_queue
   enqueue(model=...)` pick a model per dispatch (omitted = backend
   default); `agent_backend action=models` lists each backend's
@@ -188,7 +192,8 @@ on success). Restart-only: `agent.port`, `agent.sessions.*`,
   `BLUEDIRECTOR_BACKEND` env wins),
   `url` (the dedicated blue-agent sidecar hosting the secretary agent
   sessions, default `http://127.0.0.1:8771`;
-  `BLUEBUTTON_SECAGENT_URL` env wins), `agent` (`devin`|`claude`|`echo`) and
+  `BLUEBUTTON_SECAGENT_URL` env wins), `agent` (`devin`|`claude`|
+  `echo`|`opencode`) and
   `model` (unset = the agent's default) — the defaults of new
   conversations, `permission`, `poll_s`, `timeout_s`. The persona is
   the home's `AGENTS.md` + `.devin/rules/` (seeded from `home-skel/`,

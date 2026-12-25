@@ -76,7 +76,7 @@ in `docs/reference/devin-acp-second-user.md`; dockerized workers are in
   (same-uid `os.kill`, cross-uid `sudo -n kill`). The per-user pass
   is agent-user-mode only — under host-single the uid is the human's
   and its dev servers are intentional.
-- Pooled `devin acp`/`echo-acp` procs (one per agent_user+conversation,
+- Pooled `devin acp`/`opencode acp`/`echo-acp` procs (one per agent_user+conversation,
   multiplexing that pair's sessions) die when unused:
   `AcpConnection.last_activity` stamps every JSON-RPC frame in both
   directions, a broker sweep (`acp_idle_timeout_s`, default 1800s —
@@ -163,14 +163,23 @@ in `docs/reference/devin-acp-second-user.md`; dockerized workers are in
   per dispatch (`runner.agents` allowlist, `runner.default_agent`,
   `agent_backend` tool); `model` is validated up front
   (`BlueRunner.check_model`, structured `invalid_model`), listed from the
-  sidecar's `GET /models?agent=` (devin: ACP config select; claude:
-  static aliases + `claude-*`), and switchable mid-session
+  sidecar's `GET /models?agent=` (devin + opencode: ACP config select;
+  claude: static aliases + `claude-*`), and switchable mid-session
   (`agent_model` tool → devin applies hot, claude reconnects;
   `agent_model_changed` bus event).
 - `agent="claude"` runs the same agent-user lifecycle: the SDK's
   `cli_path` repoints to the `claude-sdk-runas` shim → `sudo -n -u
   <agent_user>` → `claude-acp` wrapper; readiness probes fail with
   `agent_not_ready`/`agent_auth_missing`.
+- `agent="opencode"` runs OpenCode's native ACP (`opencode-acp`, a
+  `devin-acp` subclass): one pooled `opencode acp` proc per
+  (agent_user, conversation) through the same shared sudoers-pinned
+  wrapper; modes are `build`/`plan` (every bypass-ish alias maps onto
+  `build`); no fork/revert. Auth is out of band — `opencode auth
+  login` as the agent user writes its own
+  `~/.local/share/opencode/auth.json`; provider-free models work
+  without it, so readiness reports auth as a diagnostic, never a
+  spawn gate.
 
 ## Session env isolation
 

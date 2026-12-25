@@ -105,6 +105,7 @@ class RunnerApplyConfigTest(unittest.TestCase):
                 "agent_user_setup_scripts": {},
                 "devin_path": None,
                 "claude_path": None,
+                "opencode_path": None,
                 "loop_guard_enabled": None,
                 "loop_guard_max_noops": None,
                 "loop_guard_window_s": None,

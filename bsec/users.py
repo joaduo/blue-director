@@ -54,6 +54,7 @@ CLAUDE_WRAPPER_PATH = f"{WRAPPER_DIR}/claude-acp"
 CLAUDE_SHIM_PATH = f"{WRAPPER_DIR}/claude-sdk-runas"
 CLAUDE_AUTH_PROBE_PATH = f"{WRAPPER_DIR}/claude-auth-check"
 CLAUDE_BIN_PATH = f"{WRAPPER_DIR}/claude"
+OPENCODE_BIN_PATH = f"{WRAPPER_DIR}/opencode"
 ENV_PROBE_PATH = f"{WRAPPER_DIR}/agent-env-check"
 SUDOERS_DIR = "/etc/sudoers.d"
 # Shared pnpm store: one copy of every package on the machine,
@@ -168,6 +169,48 @@ def claude_path_for(name: str, cfg: dict | None = None) -> str:
     return CLAUDE_BIN_PATH
 
 
+def opencode_path_for(name: str, cfg: dict | None = None) -> str:
+    """Real opencode binary pinned in sudoers — mirrors
+    ``blue_agent.agent_users.default_opencode_path``: configured
+    ``agent.runner.opencode_path`` > the agent user's own install
+    (``~/.opencode/bin`` then ``~/.local/bin``) > shared libexec.
+    Defaults to the canonical ``~/.opencode/bin`` landing spot even
+    before the binary lands so the pin stays stable."""
+    runner = (((cfg or {}).get("agent") or {}).get("runner")) or {}
+    custom = runner.get("opencode_path") or os.environ.get(
+        "BLUE_OPENCODE_PATH"
+    )
+    if custom:
+        return os.path.expanduser(custom)
+    home = user_home(name)
+    for rel in (".opencode/bin/opencode", ".local/bin/opencode"):
+        candidate = Path(home or "") / rel
+        if candidate.exists():
+            return str(candidate)
+    if Path(OPENCODE_BIN_PATH).exists():
+        return OPENCODE_BIN_PATH
+    return str(Path(home or "") / ".opencode" / "bin" / "opencode")
+
+
+def opencode_auth_state_for(name: str) -> tuple[bool, str]:
+    """Auth store check for an agent user's opencode — the file
+    `opencode auth login` writes, statted directly (unreadable home
+    degrades to a soft unknown, never a hard failure: opencode ships
+    provider-free models and auth stays optional)."""
+    store = (
+        Path(user_home(name) or "")
+        / ".local/share/opencode/auth.json"
+    )
+    try:
+        if store.is_file() and store.stat().st_size > 0:
+            return True, str(store)
+        if store.is_file():
+            return False, f"empty auth store: {store}"
+        return False, f"no {store}"
+    except OSError as e:
+        return False, f"cannot inspect {store}: {e}"
+
+
 def claude_source_binary() -> Path | None:
     """A claude binary to seed the shared libexec install — the
     claude-agent-sdk bundles the CLI (no separate install needed);
@@ -204,6 +247,40 @@ def install_claude_binary(src: Path | None = None) -> Path | None:
         sudo=True,
     )
     return Path(CLAUDE_BIN_PATH)
+
+
+def opencode_source_binary() -> Path | None:
+    """An opencode binary to seed the shared libexec install —
+    BLUE_OPENCODE_PATH, the caller's own ~/.opencode/bin install,
+    then PATH. Unlike claude there is no bundled SDK binary; the
+    canonical install is per-user (`curl -fsSL
+    https://opencode.ai/install | bash`)."""
+    custom = os.environ.get("BLUE_OPENCODE_PATH")
+    if custom and Path(custom).is_file():
+        return Path(custom)
+    for cand in (
+        Path.home() / ".opencode" / "bin" / "opencode",
+        Path.home() / ".local" / "bin" / "opencode",
+    ):
+        if cand.is_file():
+            return cand.resolve()
+    found = shutil.which("opencode")
+    return Path(found).resolve() if found else None
+
+
+def install_opencode_binary(src: Path | None = None) -> Path | None:
+    """Copy the resolved opencode binary into shared libexec —
+    root-owned, one install for every agent user. Returns the
+    installed path, or None when no source binary was found."""
+    src = src or opencode_source_binary()
+    if src is None:
+        return None
+    sh(
+        ["install", "-m", "755", "-o", "root", "-g", ROOT_GROUP,
+         str(src), OPENCODE_BIN_PATH],
+        sudo=True,
+    )
+    return Path(OPENCODE_BIN_PATH)
 
 
 # -- group ----------------------------------------------------------------------
@@ -701,7 +778,10 @@ def caller_home() -> str:
 
 
 def sudoers_fragment(
-    name: str, devin: str, claude: str | None = None
+    name: str,
+    devin: str,
+    claude: str | None = None,
+    opencode: str | None = None,
 ) -> str:
     frag = (
         f"# blue-agent: {CALLER} may run the agent CLI wrappers as {name}\n"
@@ -725,6 +805,12 @@ def sudoers_fragment(
             "# arbitrary args (SDK stream-json + `-v`) plus the auth\n"
             "# probe.\n"
         )
+    if opencode:
+        frag += (
+            "# opencode: same pinned-args contract as devin — the\n"
+            "# shared acp wrapper runs `acp`/`--version` on the\n"
+            "# resolved binary only (auth is out of band, no probe).\n"
+        )
     rules = (
         f"{WRAPPER_PATH} {devin} acp, "
         f"{WRAPPER_PATH} {devin} --version, "
@@ -734,16 +820,24 @@ def sudoers_fragment(
     )
     if claude:
         rules += f", {CLAUDE_WRAPPER_PATH} {claude} *, {CLAUDE_AUTH_PROBE_PATH}"
+    if opencode:
+        rules += (
+            f", {WRAPPER_PATH} {opencode} acp, "
+            f"{WRAPPER_PATH} {opencode} --version"
+        )
     frag += f"{CALLER} ALL=({name}) NOPASSWD: {rules}\n"
     return frag
 
 
 def install_sudoers(
-    name: str, devin: str, claude: str | None = None
+    name: str,
+    devin: str,
+    claude: str | None = None,
+    opencode: str | None = None,
 ) -> None:
     target = f"{SUDOERS_DIR}/blue-agent-{name}"
     tmp = Path(f"/tmp/blue-agent-sudoers.{os.getpid()}")
-    tmp.write_text(sudoers_fragment(name, devin, claude))
+    tmp.write_text(sudoers_fragment(name, devin, claude, opencode))
     try:
         sh(["visudo", "-cf", str(tmp)], sudo=True)
         sh(
@@ -926,6 +1020,18 @@ def verify_spawn_claude(name: str, claude: str) -> tuple[bool, str]:
     proc = sh(
         ["sudo", "-n", "-u", name, CLAUDE_WRAPPER_PATH, claude, "-v"],
         check=False,
+    )
+    out = (proc.stdout or proc.stderr or "").strip()
+    return proc.returncode == 0, out
+
+
+def verify_spawn_opencode(name: str, opencode: str) -> tuple[bool, str]:
+    """Same end-to-end check as devin's — opencode spawns through the
+    same shared acp wrapper with pinned `acp`/`--version` args."""
+    proc = sh(
+        ["sudo", "-n", "-u", name, WRAPPER_PATH, opencode, "--version"],
+        check=False,
+        cwd=agent_cwd(name),
     )
     out = (proc.stdout or proc.stderr or "").strip()
     return proc.returncode == 0, out
@@ -1321,9 +1427,21 @@ def cmd_user_add(
             "stays unprovisioned until one lands at "
             f"{CLAUDE_BIN_PATH} or claude_path is configured"
         )
+    opencode_src = opencode_source_binary()
+    if opencode_src and not Path(OPENCODE_BIN_PATH).exists():
+        install_opencode_binary(opencode_src)
+        ok(f"shared opencode binary → {OPENCODE_BIN_PATH} (from {opencode_src})")
+    elif not Path(OPENCODE_BIN_PATH).exists():
+        warn(
+            "no opencode binary found (caller ~/.opencode/bin/PATH) — "
+            "opencode spawn stays unprovisioned until one lands at "
+            f"{OPENCODE_BIN_PATH}, the agent's own install, or "
+            "opencode_path is configured"
+        )
     claude = claude_path_for(name, cfg)
+    opencode = opencode_path_for(name, cfg)
     say("installing sudoers fragment")
-    install_sudoers(name, devin, claude)
+    install_sudoers(name, devin, claude, opencode)
     ok(f"/etc/sudoers.d/blue-agent-{name} (wrapper + probe + helper args pinned)")
 
     ensure_node_stack()
@@ -1349,6 +1467,27 @@ def cmd_user_add(
             f"claude auth missing for {name}: {out} — log in via "
             f"`bsec user runas {name} <claude>` or export "
             "ANTHROPIC_API_KEY in the broker env"
+        )
+    if Path(opencode).exists() or Path(OPENCODE_BIN_PATH).exists():
+        good, out = verify_spawn_opencode(name, opencode)
+        if good:
+            ok(f"sudo -n -u {name} wrapper {Path(opencode).name} --version → {out.splitlines()[0] if out else 'ok'}")
+        else:
+            warn(f"opencode spawn check failed: {out}")
+        good, out = opencode_auth_state_for(name)
+        if good:
+            ok(f"opencode auth for {name}: {out.splitlines()[0] if out else 'ok'}")
+        else:
+            warn(
+                f"opencode auth missing for {name}: {out} — run "
+                f"`opencode auth login` as {name} to enable configured "
+                "providers (provider-free models work without it)"
+            )
+    else:
+        warn(
+            f"no opencode binary for {name} — install per-user "
+            f"(`curl -fsSL https://opencode.ai/install | bash` as "
+            f"{name}) or set agent.runner.opencode_path"
         )
     proc = _env_probe(name)
     if "password is required" in (proc.stderr or ""):
@@ -1468,12 +1607,17 @@ def cmd_user_doctor(
     devin = devin_path_for(name)
     cfg = _load_agent_config(config_path, env)
     claude = claude_path_for(name, cfg)
+    opencode = opencode_path_for(name, cfg)
     if fix:
         claude_src = claude_source_binary()
         if claude_src and not Path(CLAUDE_BIN_PATH).exists():
             install_claude_binary(claude_src)
             ok(f"shared claude binary installed → {CLAUDE_BIN_PATH}")
-        install_sudoers(name, devin, claude)
+        opencode_src = opencode_source_binary()
+        if opencode_src and not Path(OPENCODE_BIN_PATH).exists():
+            install_opencode_binary(opencode_src)
+            ok(f"shared opencode binary installed → {OPENCODE_BIN_PATH}")
+        install_sudoers(name, devin, claude, opencode)
         ok("sudoers fragment regenerated (wrapper + probe + safe.directory pins)")
         ensure_node_stack()
         ensure_pnpm_store()
@@ -1489,6 +1633,21 @@ def cmd_user_doctor(
     good, out = verify_claude_auth(name)
     ok(f"claude auth: {out.splitlines()[0] if out else 'ok'}") if good else warn(
         f"claude auth missing for {name}: {out}"
+    )
+    if Path(opencode).exists():
+        good, out = verify_spawn_opencode(name, opencode)
+        ok(f"opencode spawn check: {out.splitlines()[0] if out else 'ok'}") if good else warn(
+            f"opencode spawn check FAILED: {out}"
+        )
+    else:
+        warn(
+            f"opencode binary missing ({opencode}) — install per-user "
+            "or set agent.runner.opencode_path"
+        )
+    good, out = opencode_auth_state_for(name)
+    ok(f"opencode auth: {out.splitlines()[0] if out else 'ok'}") if good else say(
+        f"opencode auth not configured for {name}: {out} "
+        "(optional — provider-free models work)"
     )
     doctor_node_stack(name)
     warn(f"~/.ssh: {ssh_dir_status(home)}")
@@ -1976,7 +2135,8 @@ def runner_config(cfg: dict | None) -> dict:
 
     Schema (docs/agent_config.example.yaml): agent.runner holds
     agent_users + agent_user_setup_scripts (+ optional
-    devin_path/claude_path/loop_guard_*/acp_idle_timeout_s).
+    devin_path/claude_path/opencode_path/loop_guard_*/
+    acp_idle_timeout_s).
     """
     runner = (((cfg or {}).get("agent") or {}).get("runner")) or {}
     return {
@@ -1984,6 +2144,7 @@ def runner_config(cfg: dict | None) -> dict:
         "agent_user_setup_scripts": runner.get("agent_user_setup_scripts") or {},
         "devin_path": runner.get("devin_path"),
         "claude_path": runner.get("claude_path"),
+        "opencode_path": runner.get("opencode_path"),
         "loop_guard_enabled": runner.get("loop_guard_enabled"),
         "loop_guard_max_noops": runner.get("loop_guard_max_noops"),
         "loop_guard_window_s": runner.get("loop_guard_window_s"),
@@ -2052,6 +2213,7 @@ def secagent_config(cfg: dict, *, check_user: bool = True) -> dict:
         "agent_user_setup_scripts": scripts,
         "devin_path": None,
         "claude_path": None,
+        "opencode_path": None,
     }
 
 

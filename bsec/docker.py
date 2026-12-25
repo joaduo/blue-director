@@ -960,8 +960,8 @@ def _build_director_image(buildkit: bool = True) -> None:
         shutil.copyfile(root / f, ctx / f)
         shutil.copyfile(root / f, manifests / f)
     for pkg in (
-        "blue-agent", "devin-acp", "claude-acp", "bluedirector",
-        "blue-utils", "bsec",
+        "blue-agent", "devin-acp", "claude-acp", "echo-acp",
+        "opencode-acp", "bluedirector", "blue-utils", "bsec",
     ):
         shutil.copytree(root / pkg, ctx / pkg, ignore=_STAGE_IGNORE)
         if (root / pkg / "pyproject.toml").is_file():
@@ -1017,7 +1017,10 @@ def cmd_build(
         shutil.rmtree(ctx)
     # Repo sources the image installs — same dirs the host venv
     # would build, minus caches/venvs.
-    for pkg in ("blue-agent", "devin-acp", "claude-acp", "blue-utils"):
+    for pkg in (
+        "blue-agent", "devin-acp", "claude-acp", "echo-acp",
+        "opencode-acp", "blue-utils",
+    ):
         shutil.copytree(root / pkg, ctx / "blue" / pkg, ignore=_STAGE_IGNORE)
     # The libexec wrappers — rendered from the same templates
     # `bsec user add` installs; their self-user branches carry the

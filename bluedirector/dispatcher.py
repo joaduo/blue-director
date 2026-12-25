@@ -191,6 +191,7 @@ def runner_config_payload(runner_cfg: dict) -> dict:
         or {},
         "devin_path": runner_cfg.get("devin_path"),
         "claude_path": runner_cfg.get("claude_path"),
+        "opencode_path": runner_cfg.get("opencode_path"),
         "loop_guard_enabled": runner_cfg.get("loop_guard_enabled"),
         "loop_guard_max_noops": runner_cfg.get("loop_guard_max_noops"),
         "loop_guard_window_s": runner_cfg.get("loop_guard_window_s"),

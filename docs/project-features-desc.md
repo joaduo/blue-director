@@ -3,7 +3,7 @@
 Blue Director is a voice/text personal secretary that turns speech into
 plans for coding agents. A local voice server records the microphone,
 the shared STT service transcribes it, and the secretary server runs the
-conversation on a coding-agent backend (Devin or Claude), speaking the
+conversation on a coding-agent backend (Devin, Claude or OpenCode), speaking the
 reply back or rendering it in a client. Dispatched plans run as
 dedicated OS users (or Docker containers) on their own checkouts, queued
 and chained per project.

@@ -24,6 +24,7 @@ from ..sessions import (
 from ..sidecar_client import BlueApiError
 from ..version import checkout_version
 from .core import (
+    SECRETARY_AGENTS,
     ActiveConversationError,
     ConvContext,
     ConversationChoiceError,
@@ -476,7 +477,7 @@ class ToolsMixin:
                 "use list|get|set|models"
             }
         out = {
-            "supported": ["devin", "claude"],
+            "supported": list(SECRETARY_AGENTS),
             "enabled": self.runner.agents,
             "default": self.runner.default_agent,
         }
@@ -1070,7 +1071,8 @@ class ToolsMixin:
         projects: Optional[str] = None,
     ) -> dict:
         """Start a new conversation and switch to it — optional
-        ``agent`` (devin | claude) and ``model`` pick the agent session
+        ``agent`` (devin | claude | echo | opencode) and ``model`` pick
+        the agent session
         serving it (default: the configured secretary agent/model);
         ``projects`` (comma names from list_projects) files it under
         them from the start.

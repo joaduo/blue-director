@@ -34,6 +34,7 @@ from tests.test_agent_chat import FakeBlueClient
 MODELS = {
     "devin": ["swe-1", "gpt-x"],
     "claude": ["opus", "sonnet"],
+    "opencode": ["oc/m1", "oc/m2"],
 }
 
 
@@ -292,7 +293,9 @@ class ConversationChoiceTest(unittest.TestCase):
         out = self.sec.secretary_models("claude")
         self.assertEqual([m["value"] for m in out["models"]], ["opus", "sonnet"])
         self.assertEqual(out["agent"], "claude")
-        self.assertEqual(out["agents"], ["devin", "claude", "echo"])
+        self.assertEqual(
+            out["agents"], ["devin", "claude", "echo", "opencode"]
+        )
         self.assertEqual(out["default_agent"], "devin")
         self.assertEqual(self.sec.secretary_models()["agent"], "devin")
 

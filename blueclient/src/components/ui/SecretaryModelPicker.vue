@@ -18,7 +18,7 @@ const ui = useUiStore()
 
 const open = ref(false)
 const busy = ref(false)
-const agents = ref<string[]>(['devin', 'claude'])
+const agents = ref<string[]>(['devin', 'claude', 'echo', 'opencode'])
 /** Agent whose models the menu lists (defaults to the current one). */
 const browsing = ref<string | null>(null)
 const models = ref<AgentModelOption[]>([])

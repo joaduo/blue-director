@@ -100,7 +100,8 @@ agent:
                               # secagent sidecar hosting the secretary's
                               # own sessions (secagent window;
                               # BLUEBUTTON_SECAGENT_URL env wins)
-    agent: devin               # devin | claude | echo — default agent of new
+    agent: devin               # devin | claude | echo | opencode — default
+                             # agent of new
                              # conversations; each conversation picks its
                              # own at creation (web header picker,
                              # POST /conversations/new {agent, model},
@@ -112,7 +113,10 @@ agent:
                              # `__cmd:<tool> [json]` runs the secretary
                              # tool (scripts/secretary-tools) and replies
                              # with its JSON — the release E2E fast lane
-                             # drives it (ECHO_ACP_TOOLCALLS=0 disables)
+                             # drives it (ECHO_ACP_TOOLCALLS=0 disables).
+                             # `opencode` is OpenCode's native ACP
+                             # (opencode-acp); auth is out of band —
+                             # `opencode auth login` as the agent user
     # model: swe-1             # default model of new conversations on the
     #                        # default agent (unset = the agent's own
     #                        # default; the sidecar's GET /models lists
@@ -234,8 +238,10 @@ agent:
     kind: blue                 # blue-agent sidecar (`blue-agent serve`)
     url: http://127.0.0.1:8767  # sidecar port (8765 voice, 8766 agent,
                               # 8771 secretary sidecar)
-    agents: [devin, claude]    # allowed backends; claude needs its
-                             # shared binary + per-user auth (bsec
+    agents: [devin, claude]    # allowed backends (+ echo, opencode);
+                             # claude needs its shared binary + per-user
+                             # auth, opencode its per-user binary +
+                             # optional `opencode auth login` (bsec
                              # user doctor reports readiness)
     default_agent: devin       # backend for dispatches with no
                              # explicit agent= override — the
@@ -247,6 +253,12 @@ agent:
                                        # shared claude binary for agent
                                        # users (the SDK bundles one; bsec
                                        # installs/uses it system-wide)
+    # opencode_path: /usr/local/libexec/blue-agent/opencode
+                                       # shared opencode binary for
+                                       # agent users; default the
+                                       # agent's own ~/.opencode/bin
+                                       # install (then ~/.local/bin,
+                                       # libexec, PATH)
     permission:
       mode: bypass             # unattended — no permission prompts
     max_sessions: 4            # concurrent turns in flight (idle ok)

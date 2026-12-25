@@ -57,7 +57,7 @@ class FakeBlueClient:
         self.repo_fail: Exception | None = None
         # GET /backends stand-in — seeded per test.
         self.backends_result: dict = {
-            "supported": ["devin", "claude"],
+            "supported": ["devin", "claude", "echo", "opencode"],
             "agent_users_mode": True,
             "backends": {},
         }
