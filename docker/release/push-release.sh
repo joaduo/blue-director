@@ -32,6 +32,7 @@ for arg in "$@"; do
   case "$arg" in
     --base)       BASE_MODE=1 ;;
     --dry-run|-n) DRY_RUN=1 ;;
+    -h|--help)    sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)            REMOTE="$arg" ;;
   esac
 done
