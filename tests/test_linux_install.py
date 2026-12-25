@@ -80,10 +80,10 @@ class SingleUserConfigTest(unittest.TestCase):
 
 
 class LinuxScriptsTest(unittest.TestCase):
-    def run_script(self, script, *args, env=None):
+    def run_script(self, script, *args, env=None, timeout=10):
         return subprocess.run(
             ["bash", str(ROOT / script), *args], check=False, capture_output=True, text=True,
-            env=env, timeout=10,
+            env=env, timeout=timeout,
         )
 
     def test_blauncher_usage_is_literal_and_has_no_side_effects(self):
@@ -235,7 +235,11 @@ class LinuxScriptsTest(unittest.TestCase):
             workspace = home / ".local/share/blue-director/dev"
             workspace.mkdir(parents=True)
             env = {**os.environ, "HOME": tmp, "PATH": f"{bindir}:/usr/bin:/bin"}
-            result = self.run_script("scripts/bdirector", "-dev", "-S", env=env)
+            # A down port-keeper makes every status probe burn its
+            # retry budget first — allow for that on headless hosts.
+            result = self.run_script(
+                "scripts/bdirector", "-dev", "-S", env=env, timeout=30
+            )
             self.assertIn(f"folder {ROOT}", result.stdout)
             # The launcher realpaths --home (bdocker's resolve_home
             # resolves before delegating) — /tmp → /private/tmp on macOS.

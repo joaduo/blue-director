@@ -148,6 +148,13 @@ class ScheduleWakeTest(unittest.TestCase):
 
 
 class RequestSleepTest(unittest.TestCase):
+    def setUp(self):
+        # request_sleep is macOS-only by contract — the seams
+        # (_spawn_sleep/pmset) are faked, so pin the platform check.
+        p = mock.patch.object(sys, "platform", "darwin")
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_non_darwin_refuses(self):
         with mock.patch.object(sys, "platform", "linux"), \
                 mock.patch.object(host_sleep, "_spawn_sleep") as spawn:

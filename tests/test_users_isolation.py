@@ -113,6 +113,7 @@ class AuditTest(unittest.TestCase):
 
 
 class GroupAndFragmentTest(unittest.TestCase):
+    @unittest.skipUnless(users.IS_MACOS, "dscl parsing is macOS-only")
     def test_group_gid_parses_dscl(self):
         def fake(cmd, **kw):
             return _cp(cmd, stdout="PrimaryGroupID: 401\n")
@@ -120,6 +121,7 @@ class GroupAndFragmentTest(unittest.TestCase):
         with mock.patch.object(users, "sh", side_effect=fake):
             self.assertEqual(users.group_gid(), 401)
 
+    @unittest.skipUnless(users.IS_MACOS, "the repair path is dscl (macOS-only)")
     def test_ensure_primary_group_repairs_with_fix(self):
         calls = []
 

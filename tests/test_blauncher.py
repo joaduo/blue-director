@@ -280,8 +280,9 @@ class TestValidateOptions(unittest.TestCase):
     def test_no_voice_stt_stays(self):
         """RUN_STT stands on its own — disabling the voice satellite
         no longer turns the shared STT off."""
-        l = launcher(run_voice=0, home_dir=tempfile.gettempdir())
-        l.validate_options()
+        with mock.patch("platform.system", return_value="Darwin"):
+            l = launcher(run_voice=0, home_dir=tempfile.gettempdir())
+            l.validate_options()
         self.assertEqual(l.run_stt, 1)
 
 

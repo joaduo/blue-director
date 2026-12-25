@@ -23,6 +23,13 @@ import soundfile as sf
 from bluedirector.voice import config, speakerverify
 from bluedirector.voice.speakerverify import SpeakerVerifier
 
+try:
+    import scipy  # noqa: F401
+
+    _HAS_SCIPY = True
+except ImportError:
+    _HAS_SCIPY = False
+
 SR = config.SAMPLE_RATE
 HOME_ENV_VAR = "BLUEDIRECTOR_HOME"
 
@@ -166,6 +173,7 @@ class SpeakerVerifierTest(unittest.TestCase):
         self.assertIsNone(out["speaker"])
         self.assertIsNone(out["speaker_score"])
 
+    @unittest.skipUnless(_HAS_SCIPY, "resampling needs scipy")
     def test_ref_audio_resamples_to_16k(self):
         with tempfile.TemporaryDirectory() as td:
             ref = _ref_wav(Path(td), sr=8000)

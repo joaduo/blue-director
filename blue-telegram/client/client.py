@@ -959,8 +959,8 @@ class TelegramClient:
         cooldown, then silence."""
         now = time.monotonic()
         with self._lock:
-            last = self._denied.get(int(chat_id), 0.0)
-            if now - last < DENIED_COOLDOWN_S:
+            last = self._denied.get(int(chat_id))
+            if last is not None and now - last < DENIED_COOLDOWN_S:
                 return None
             self._denied[int(chat_id)] = now
         LOG.info("denied chat %s (not in allowed_chats)", chat_id)

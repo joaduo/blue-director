@@ -220,13 +220,15 @@ class SpeakerVerifier:
         """Decode the reference file to f32 16 kHz mono (stereo folds
         to mono; anything not 16 kHz resamples polyphase)."""
         import soundfile as sf
-        from scipy.signal import resample_poly
 
         data, sr = sf.read(
             str(self.ref_path), dtype="float32", always_2d=True
         )
         mono = data.mean(axis=1)
         if sr != config.SAMPLE_RATE:
+            # scipy is an optional dep — only the resample path needs it.
+            from scipy.signal import resample_poly
+
             g = math.gcd(sr, config.SAMPLE_RATE)
             mono = resample_poly(
                 mono, config.SAMPLE_RATE // g, sr // g

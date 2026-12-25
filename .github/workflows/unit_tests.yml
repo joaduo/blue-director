@@ -21,6 +21,17 @@ permissions:
   contents: read
   pull-requests: read # paths-filter lists PR files via the API
 
+env:
+  # Tests shell out to git (init/commit/checkout) in throwaway dirs —
+  # give them a deterministic identity and default branch.
+  GIT_AUTHOR_NAME: Blue CI
+  GIT_AUTHOR_EMAIL: ci@example.invalid
+  GIT_COMMITTER_NAME: Blue CI
+  GIT_COMMITTER_EMAIL: ci@example.invalid
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -70,14 +81,29 @@ jobs:
         with:
           enable-cache: true
       # sounddevice/opuslib are imported at module level by the voice
-      # tests; their wheels don't bundle the native libs.
-      - name: Install native audio libs
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 libopus0
+      # tests; their wheels don't bundle the native libs. lsof feeds
+      # the launcher's session probes; pulseaudio gives PortAudio a
+      # sound server to attach to.
+      - name: Install native deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libportaudio2 libopus0 lsof pulseaudio
+          # The suite simulates "tool absent" via PATH — the runner
+          # image preinstalls these, so drop the real binaries.
+          sudo rm -f /usr/bin/docker /usr/bin/whiptail /usr/bin/xdg-open /usr/bin/open
+      - name: Start PulseAudio
+        run: pulseaudio --start
       # requires-python >=3.15 — uv resolves and downloads the
       # interpreter itself when the runner image lacks it.
       - name: Sync env
         run: uv sync --locked
       - name: Root unittest suite
+        env:
+          # stt_stream builds its app at import — skip auth probing.
+          BLUEDIRECTOR_NO_AUTH: "1"
+          # rich/truncated --help text must stay wide enough for the
+          # option-name assertions.
+          COLUMNS: "200"
         run: .venv/bin/python -m unittest discover -s tests
 
   python-subprojects:

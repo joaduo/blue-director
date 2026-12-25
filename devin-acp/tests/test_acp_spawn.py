@@ -186,7 +186,9 @@ def test_spawn_check_uses_child_env(monkeypatch):
 
     monkeypatch.setattr(aio, "create_subprocess_exec", fake_exec)
     conn = make_conn(
-        run_as=_current_user(), child_env=lambda: {"CLEAN": "1"}
+        run_as=_current_user(),
+        acp_wrapper="/bin/sh",
+        child_env=lambda: {"CLEAN": "1"},
     )
     run(conn._spawn_check())
     assert seen["env"] == {"CLEAN": "1"}

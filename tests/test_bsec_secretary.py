@@ -122,8 +122,10 @@ class SecretarySpecTest(unittest.TestCase):
         self.assertEqual(spec["name"], "secretary-beta")
         self.assertEqual(spec["projects_root"], "~/projects")
         self.assertEqual(spec["project_name"], "beta")
+        home_root = "/Users" if users.IS_MACOS else "/home"
         self.assertEqual(
-            spec["project_path"], "/Users/secretary-beta/projects/beta"
+            spec["project_path"],
+            f"{home_root}/secretary-beta/projects/beta",
         )
         self.assertEqual(spec["repo"], "/src/secretary-home")
         self.assertEqual(spec["branch"], "beta")
