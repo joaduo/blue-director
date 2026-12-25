@@ -12,8 +12,8 @@
 #                              or stdin is no TTY
 #   blue-setup --legacy        the line checklist (pre-TUI behavior)
 #   blue-setup --dry-run       print every action, write nothing
-#   blue-setup --only STEPS    comma list: admin,devin,claude,groq,
-#                              github,tailscale,agent,sudo
+#   blue-setup --only STEPS    comma list: admin,devin,claude,opencode,
+#                              groq,github,tailscale,agent,sudo
 #   blue-setup --check         read-only verify report — vault slots,
 #                              gitserver ssh, tailscale, secretary
 #                              agent, env services (exit 1 on a
@@ -34,7 +34,8 @@
 # the :3000 daemon hot-reloads it):
 #   blue-director/shared/blue-agent          DEVIN_API_KEY,
 #                                             ANTHROPIC_API_KEY,
-#                                             CLAUDE_CODE_OAUTH_TOKEN —
+#                                             CLAUDE_CODE_OAUTH_TOKEN,
+#                                             OPENCODE_API_KEY —
 #                                             the canonical mirror BOTH
 #                                             sidecars export at boot
 #   blue-director/<env>/blue-director        GROQ_API_KEY, GITHUB_TOKEN
@@ -167,6 +168,7 @@ need_restart() {
 AGENTS=(
   "devin|devin|Devin CLI (devin auth login --force-manual-token-flow)"
   "claude|claude|Claude Code (claude setup-token)"
+  "opencode|opencode|OpenCode (opencode auth login / OPENCODE_API_KEY)"
 )
 MENU_KEYS=(admin)
 for _a in "${AGENTS[@]}"; do MENU_KEYS+=("${_a%%|*}"); done
@@ -504,6 +506,39 @@ step_claude() {
   offer_agent_apply claude
 }
 
+step_opencode() {
+  say "opencode — 'opencode auth login' (guided, any provider) or OPENCODE_API_KEY"
+  note "auth login is interactive per provider (OpenRouter etc.) and"
+  note "stores credentials in opencode's own store under"
+  note "~/.local/share/opencode/ (opencode.db credential rows on 2.6.x)"
+  note "for the '$SVC_USER' account the sessions run as — nothing"
+  note "travels the vault for that path. OPENCODE_API_KEY is OpenCode's"
+  note "hosted zen key; it reaches spawned sessions through the"
+  note "OPENCODE_* session-env allowlist. Provider-free models work"
+  note "with neither — auth stays optional."
+  is_set shared/blue-agent OPENCODE_API_KEY && note "zen key currently set — blank keeps it"
+  if [ "$DRY" = 1 ]; then
+    say "dry-run: opencode auth login"
+    say "dry-run: prompt OPENCODE_API_KEY → shared/blue-agent vault"
+  elif [ -t 0 ] && command -v opencode >/dev/null 2>&1; then
+    local yn=""
+    read -rp "   run 'opencode auth login' now? [y/N]: " yn || true
+    case "$yn" in
+      y|Y)
+        opencode auth login \
+          || note "auth login failed — paste a zen key below instead"
+        ;;
+    esac
+  fi
+  local k=""
+  prompt_secret k "   OPENCODE_API_KEY (blank = skip)"
+  if [ -n "$k" ]; then
+    printf '%s' "$k" | vault_write shared/blue-agent OPENCODE_API_KEY
+    RESULT="OPENCODE_API_KEY enrolled"
+  fi
+  offer_agent_apply opencode
+}
+
 step_groq() {
   say "groq — GROQ_API_KEY (speech-to-text for uploaded takes)"
   is_set blue-director GROQ_API_KEY && note "currently set — blank keeps it"
@@ -691,10 +726,11 @@ cmd_check() {
   clients="$(port-keeper client list 2>/dev/null \
     | grep -vc '^no clients$' || true)"
   check_row "admin web-login clients" "${clients:-0} enrolled"
-  check_row "shared/blue-agent: DEVIN / ANTHROPIC / CLAUDE_OAUTH" \
+  check_row "shared/blue-agent: DEVIN / ANTHROPIC / CLAUDE_OAUTH / OPENCODE" \
     "$(slot_state shared/blue-agent DEVIN_API_KEY) / \
 $(slot_state shared/blue-agent ANTHROPIC_API_KEY) / \
-$(slot_state shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN)"
+$(slot_state shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN) / \
+$(slot_state shared/blue-agent OPENCODE_API_KEY)"
   check_row "env/blue-director: GROQ / GITHUB_TOKEN_DIRECTOR" \
     "$(slot_state blue-director GROQ_API_KEY) / \
 $(slot_state blue-director GITHUB_TOKEN)"
@@ -774,6 +810,18 @@ step_state() {
       is_set shared/blue-agent CLAUDE_CODE_OAUTH_TOKEN && s="oauth"
       is_set shared/blue-agent ANTHROPIC_API_KEY \
         && s="${s:+$s + }api key"
+      echo "${s:-unset}" ;;
+    opencode)
+      local s="" d="$HOME/.local/share/opencode"
+      is_set shared/blue-agent OPENCODE_API_KEY && s="zen key"
+      [ -s "$d/auth.json" ] && s="${s:+$s + }auth.json"
+      if [ -f "$d/opencode.db" ] \
+        && python3 -c "import sqlite3,sys; sys.exit(
+          0 if sqlite3.connect('file:$d/opencode.db?mode=ro',
+          uri=True).execute('select 1 from credential where active=1
+          limit 1').fetchone() else 1)" 2>/dev/null; then
+        s="${s:+$s + }db creds"
+      fi
       echo "${s:-unset}" ;;
     groq)
       is_set blue-director GROQ_API_KEY \

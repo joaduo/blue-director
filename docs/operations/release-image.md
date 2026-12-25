@@ -193,7 +193,7 @@ the up path) and waits for `/health` — `smoke` stays a manual gate.
 | Blue Client | production bundle (`npm run build` at image build) via **Caddy** on :5177 — one static binary (`docker/release/Caddyfile` + `blauncher --web-server caddy`) serving `dist/` and reverse-proxying `/agent`, `/voice` (WebSocket included); no Node process or RAM footprint at runtime. Rollback stays a flag away (`--preview` / `--web-server preview` → `vite preview`) |
 | Port Keeper | file-mode daemon on :3000 (internal only — never publish); `registry.yaml` is the vault on `/data`. Its project venv is baked at image build and the launcher waits for `/healthz` before minting identities — a fresh-volume first boot comes up with working auth, no manual steps |
 | gitserver | in-container sshd (running **as `git`**, unprivileged) + `git-serve` on :8011 (the shared store's own `docker/gitserver` policy/verbs); bare repos at `/data/git`, persistent host keys at `/data/etc-blue/sshd` |
-| agent CLIs | `devin` (pinned manifest-verified bundle), `claude` (npm), ACP agents `devin-acp`/`claude-acp`/`echo-acp` in the repo venv |
+| agent CLIs | `devin` (pinned manifest-verified bundle), `claude` (npm), `opencode` (pinned `opencode.ai/install` script), ACP agents `devin-acp`/`claude-acp`/`echo-acp`/`opencode-acp` in the repo venv |
 | tailscale | `tailscaled` in **userspace-networking** mode — no `/dev/net/tun`, no `NET_ADMIN`; **opt-in** — only joins the tailnet when picked in `blue-setup`, then `tailscale serve` publishes the stack |
 | Groq STT | not a service — `GROQ_API_KEY` in the vault; `stt.model: groq` makes uploaded-take transcription cloud-only. TTS is client-side. The legacy voice server is excluded |
 | watchdog | entrypoint background loop (as `blue`) — every 30s while the `bluebutton-<env>` session lives it probes pk/dr/wk/sec/web and `blue-launch -s`-restarts any that dropped (a dead worker sidecar otherwise fails quietly as 401s); exits with the session so `blue-launch -k env` stays authoritative |
@@ -288,6 +288,14 @@ endpoints and the Credentials UI use — one secrets path:
 - **claude** *(agent)* — guided `claude setup-token` (the supported
   headless path) or a pasted token → `CLAUDE_CODE_OAUTH_TOKEN` /
   `ANTHROPIC_API_KEY` on the same shared mirror.
+- **opencode** *(agent)* — guided `opencode auth login` (interactive
+  per provider — OpenRouter etc.; the credential lands in opencode's
+  own store under `~/.local/share/opencode/`, `opencode.db`
+  `credential` rows on 2.6.x, for the `blue` account the sessions run
+  as — nothing travels the vault) or a pasted `OPENCODE_API_KEY` → the
+  shared mirror (OpenCode's hosted zen key, passed to spawned sessions
+  via the `OPENCODE_*` env allowlist). Provider-free models work with
+  neither — auth stays optional.
 - **groq** — `GROQ_API_KEY` → `blue-director/<env>/blue-director`.
 - **github** — `GITHUB_TOKEN_DIRECTOR` → the `GITHUB_TOKEN` slot on
   `blue-director/<env>/blue-director` (project_create);
@@ -322,7 +330,7 @@ endpoints and the Credentials UI use — one secrets path:
   removes the validated `/etc/sudoers.d/blue` drop-in when the command
   exits — `docker restart`-proof, `docker rm`-proof via the lane file.
 
-After a credential enrolls (devin or claude), the script offers to
+After a credential enrolls (devin, claude or opencode), the script offers to
 switch `agent.secretary.agent` off the seeded `echo` in one step and
 then restart the agent sidecars (`blue-launch -r sec,wk`; the TUI
 queues it for the exit batch) so the fresh
@@ -473,7 +481,8 @@ part of every release:
 - **Base** `ghcr.io/<owner>/blue-director-base`
   (`docker/release/Dockerfile.base`, published by
   `.github/workflows/release-base-image.yml` on `base-*` tags) — OS
-  packages, toolchain pins (Node/uv/pnpm/tailscale/devin/claude/caddy),
+  packages, toolchain pins (Node/uv/pnpm/tailscale/devin/claude/
+  opencode/caddy),
   the service accounts, the `/data` symlink layout and **all baked
   dependencies** (`/opt/blue/.venv`, `port-keeper/.venv`, the
   port-keeper uv tool, `blueclient/node_modules`), produced by the

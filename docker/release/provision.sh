@@ -181,7 +181,7 @@ agent:
     # echo is the zero-credential dispatch backend — a deterministic
     # ACP test agent, useful for smoke-testing a deployment before
     # keys are enrolled (and the e2e fast lane's dispatch target).
-    agents: [devin, claude, echo]
+    agents: [devin, claude, echo, opencode]
     projects_paths: []
     # blue-agent repo-relative lifecycle scripts (same defaults
     # docs/agent_config.example.yaml ships).
@@ -268,10 +268,15 @@ done
 groupadd -f blueagents
 usermod -aG blueagents "$SVC_USER" 2>/dev/null || true
 PYTHONPATH="$SRC" "$SRC/.venv/bin/python" - <<'PY' \
-  || warn "agent runtime install failed (libexec/claude) — project dispatch will report it"
-from bsec.users import install_claude_binary, install_libexec
+  || warn "agent runtime install failed (libexec/claude/opencode) — project dispatch will report it"
+from bsec.users import (
+    install_claude_binary,
+    install_libexec,
+    install_opencode_binary,
+)
 install_libexec()
 install_claude_binary()
+install_opencode_binary()
 PY
 
 # The Credentials UI's agent-cred targets are the shared blue-agent

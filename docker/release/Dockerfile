@@ -8,8 +8,8 @@
 # volume.
 #
 # In-image services: director (bluedirector), private blue-agent
-# sidecar (workers), secagent (secretary sessions — devin/claude/echo
-# ACP bundles are installed into the repo venv by `uv sync`), the
+# sidecar (workers), secagent (secretary sessions — devin/claude/echo/
+# opencode ACP bundles are installed into the repo venv by `uv sync`), the
 # Port Keeper daemon (vault on /data), an in-container gitserver
 # (sshd + git-serve, bare repos on /data/git), tailscaled (userspace
 # networking — no /dev/net/tun or NET_ADMIN needed) and the built

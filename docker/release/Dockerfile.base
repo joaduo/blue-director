@@ -1,7 +1,8 @@
 # docker/release/Dockerfile.base — the dependency base image the
 # release Dockerfile builds FROM (`ghcr.io/<owner>/blue-director-base`).
 # It carries everything below the source layer of the release image:
-# OS packages, toolchain pins (Node/uv/tailscale/devin/claude/caddy),
+# OS packages, toolchain pins (Node/uv/tailscale/devin/claude/
+# opencode/caddy),
 # the service accounts, the /data symlink layout and ALL baked
 # dependencies (/opt/blue/.venv, port-keeper/.venv, the port-keeper uv
 # tool, blueclient/node_modules) — produced by the real
@@ -33,6 +34,7 @@ ARG PNPM_VERSION=10.20.0
 ARG TAILSCALE_VERSION=""
 ARG DEVIN_VERSION=3000.13.4
 ARG CLAUDE_CODE_PKG=@anthropic-ai/claude-code
+ARG OPENCODE_VERSION=2.6.7
 # Caddy — the web client's runtime server (pinned, sha256-verified
 # per arch below).
 ARG CADDY_VERSION=2.11.9
@@ -120,6 +122,20 @@ RUN bash /opt/blue-stage/install_devin.sh "$DEVIN_VERSION" 0 /dev/null \
 # Claude CLI — the agent SDK spawns it; override with
 # --build-arg CLAUDE_CODE_PKG=<pkg>@<version> to pin.
 RUN npm install -g "$CLAUDE_CODE_PKG"
+
+# OpenCode — the pinned official install script (opencode.ai/install,
+# --version; arch/libc target auto-detected). It hardcodes
+# $HOME/.opencode/bin, so it runs against a throwaway staging HOME and
+# the binary is installed system-wide — PATH for every user, and
+# provision seeds it into the shared libexec for the agent path
+# resolution order.
+RUN mkdir -p /opt/opencode-stage \
+ && curl -fsSL https://opencode.ai/install -o /opt/opencode-stage/install.sh \
+ && HOME=/opt/opencode-stage \
+    bash /opt/opencode-stage/install.sh --version "$OPENCODE_VERSION" \
+ && install -m 755 /opt/opencode-stage/.opencode/bin/opencode \
+                   /usr/local/bin/opencode \
+ && rm -rf /opt/opencode-stage
 
 # Caddy — official static release tarball, per-arch sha256 verified.
 # The release env's client window runs it (`--web-server caddy`) to
