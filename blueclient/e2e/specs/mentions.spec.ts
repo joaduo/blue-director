@@ -45,13 +45,13 @@ test.describe('file mentions', () => {
     }
     expect(frame.kind).toBe('user_message')
     expect(frame.data.text).toContain('file mentions')
-    expect(frame.data.text).toContain('@README.md')
+    expect(frame.data.text).toContain('@proj1 README.md')
     expect(frame.data.text).toContain('# proj1')
     expect(frame.data.mentions?.[0]?.path).toBe('README.md')
     // The bubble shows the user's text clean (trailing note stripped)
     // with the chip row on it; the echo reply still lands.
     await expect(
-      page.getByTitle('Mentioned file — README.md')
+      page.getByTitle('Mentioned file — proj1 README.md')
     ).toBeVisible()
     await expect(bubbles(page).last()).toContainText('check this', {
       timeout: 15_000,
@@ -86,7 +86,7 @@ test.describe('file mentions', () => {
       .getByText('src/', { exact: true })
       .click()
     await drawer.getByText('src/util.py', { exact: true }).click()
-    await expect(chips(page)).toContainText('src/util.py')
+    await expect(chips(page)).toContainText('proj1 src util.py')
   })
 
   test('drawer file view: click lines to pick a range @fast', async ({
@@ -107,7 +107,7 @@ test.describe('file mentions', () => {
     await expect(drawer.getByText('def helper():')).toBeVisible()
     await drawer.getByText('return 42').click()
     await page.getByTestId('mentions-insert-range').click()
-    await expect(chips(page)).toContainText('src/util.py:2')
+    await expect(chips(page)).toContainText('proj1 src util.py:2')
   })
 
   test('#plans pseudo-project lists plan drafts @fast', async ({ page }) => {
@@ -118,6 +118,65 @@ test.describe('file mentions', () => {
     await popup(page).getByText('#plans').click()
     await expect(popup(page).getByText('seed-plan.md')).toBeVisible()
     await popup(page).getByText('seed-plan.md').click()
-    await expect(chips(page)).toContainText('#seed-plan.md')
+    await expect(chips(page)).toContainText('#plans seed-plan.md')
+  })
+
+  test('typing in the path field filters live — no refocus needed @fast', async ({
+    page,
+  }) => {
+    const box = composer(page)
+    await box.click()
+    await page.keyboard.type('@')
+    await popup(page).getByText('proj1').click()
+    // Picking the project moved focus into the editable path field.
+    await expect(
+      popup(page).getByTestId('mention-field-path')
+    ).toBeFocused()
+    await page.keyboard.type('util')
+    await expect(
+      popup(page).getByText('src/util.py', { exact: true })
+    ).toBeVisible()
+    await expect(popup(page).getByText('README.md')).toBeHidden()
+    // Enter chips the top row; focus lands back in the composer.
+    await page.keyboard.press('Enter')
+    await expect(chips(page)).toContainText('proj1 src util.py')
+    await expect(box).toBeFocused()
+  })
+
+  test('directory mention: pinned "mention dir/" row chips the dir @fast', async ({
+    page,
+  }) => {
+    const box = composer(page)
+    await box.click()
+    await page.keyboard.type('@')
+    await popup(page).getByText('proj1').click()
+    // A single click on the dir scopes into it; the pinned row
+    // mentions the directory itself.
+    await popup(page).getByText('src/', { exact: true }).click()
+    await page.getByTestId('mention-dir-self').click()
+    await expect(chips(page)).toContainText('proj1 src/')
+  })
+
+  test('drawer: typing in field 2 filters its rows @fast', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByTitle(/^Mentions —/).click()
+    const drawer = page.locator('aside').first()
+    const rows = page.getByTestId('mentions-scope-rows')
+    await page.getByTestId('mentions-field-project').click()
+    // Field 1 is a live filter too.
+    await page.keyboard.type('proj2')
+    await expect(drawer.getByText('proj1', { exact: true })).toBeHidden()
+    await drawer.getByText('proj2', { exact: true }).click()
+    // The pick moved focus to field 2; typing narrows its rows.
+    await expect(
+      page.getByTestId('mentions-field-path')
+    ).toBeFocused()
+    await page.keyboard.type('notes')
+    await expect(rows.getByText('notes.md')).toBeVisible()
+    await page.keyboard.press('Enter')
+    // Enter commits the row — the body shows the file's content.
+    await expect(drawer.getByText('# notes')).toBeVisible()
   })
 })

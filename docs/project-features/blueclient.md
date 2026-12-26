@@ -280,16 +280,26 @@ dispatched agents and projects, and renders assigned speech with
   click-line range picker) and the composer's `@` flow (type `@` →
   floating panel above the textarea; the query filters the active
   field, Tab/arrows+Enter drive it, a space or caret hop leaves a
-  literal `@` for emails). A pick inserts a chip above the textarea
+  literal `@` for emails). Every scope field is an editable combobox
+  — typing filters the candidate rows live, Enter/Tab/click commits
+  and moves focus to the next field, and a first click into a field
+  selects its text wholesale. Directories are mentionable: a
+  double-click on a dir row (or the pinned `mention dir/` row) chips
+  it (`path` keeps the trailing `/`) and the server expands it to a
+  bounded path listing, not file bodies. Chips and the expansion
+  block's `@` lines carry the compressed label `@<project> <parent>
+  <basename>` (`mentionLabel` in `types.ts`, `mention_label` in
+  `bluedirector/mentions.py`); the `---` sections still show the full
+  resolved path. A pick inserts a chip above the textarea
   (removable ×, `localStorage['blueclient.mentions.chips']`); sends
   ride the bus `prompt`'s `mentions` field and come back on
   `user_message`/`turn_queued`/journal frames — bubbles and the
-  queued-row render the same chip labels (`mentionLabel` in
-  `types.ts`). Plans are mentionable under the `#plans`
-  pseudo-project (drafts of `plans_dir`, not a checkout). The file
-  listings/content come from `GET /projects/{p}/files` and
-  `/projects/{p}/file` (`services/api/projects.ts`); a dropped send
-  restores the chips to the draft.
+  queued-row render the same chip labels. Plans are mentionable
+  under the `#plans` pseudo-project (drafts of `plans_dir`, not a
+  checkout). The file listings/content come from
+  `GET /projects/{p}/files` and `/projects/{p}/file`
+  (`services/api/projects.ts`); a dropped send restores the chips to
+  the draft.
 
 ## Behavior details worth knowing
 

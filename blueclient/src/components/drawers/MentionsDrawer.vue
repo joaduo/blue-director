@@ -208,11 +208,12 @@ function pickPath(value: string) {
   }
 }
 
-/** Field-2 row click — a directory's second click (its first scoped
- * into it, making it `dirPrefix`) mentions the dir itself. */
+/** Field-2 row click — the second click of a double-click lands on
+ * whatever row the first click's rescope slid under the cursor; the
+ * just-entered dir (`dirPrefix`) is the intended mention. */
 function scopeRowClick(r: { dir: boolean; value: string }, e: MouseEvent) {
-  if (r.dir && e.detail >= 2) {
-    insert(mentionFor(dirPrefix.value || r.value))
+  if (e.detail >= 2 && dirPrefix.value) {
+    insert(mentionFor(dirPrefix.value))
     return
   }
   pickPath(r.value)

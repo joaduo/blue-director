@@ -422,9 +422,16 @@ A prompt may carry `mentions`: a list of structured file references
 "file"` is a checkout-relative path under a `runner.projects_paths`
 project; `kind: "plan"` is a plans_dir-relative draft under the
 `#plans` pseudo-project (`project` may be `"#plans"` or omitted for
-plans). The secretary expands them into the turn's prompt as a
-trailing `[System note: file mentions …]` block (resolved content,
-bounded) — the stored user text stays clean. The echo keeps them on
+plans). A `path` ending in `/` is a directory mention: it expands to
+a bounded listing of the paths under it (paths only, no file bodies);
+`normalize_mention` keeps exactly one trailing slash so `chat` and
+`chat/` cannot collide. The secretary expands them into the turn's
+prompt as a trailing `[System note: file mentions …]` block
+(resolved content, bounded) — the stored user text stays clean. The
+`@` head lines and the chips carry the compressed label
+(`<project> <parent> <basename>`, dirs keep `/`, plans keep the
+`#plans` sigil; `mention_label` in `bluedirector/mentions.py`). The
+echo keeps them on
 `user_message`, `turn_queued`, the hello_ack `queued` snapshot and
 the journal `user_message` frame's `data`; queued prompts merged
 into a batch turn union their mentions. Two REST endpoints feed the
