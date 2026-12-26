@@ -45,22 +45,38 @@ export interface FileMention {
   /** 1-based inclusive line range — absent = whole file. */
   line_start?: number
   line_end?: number
-  /** Custom chip text — absent = the server's `path[:a-b]`/`#path`. */
+  /** Custom chip text — absent = the compressed default
+   * (`<project> <parent> <basename>` — see `mentionLabel`). */
   label?: string
 }
 
+/** Last links of a mention path — `a/b/c.py` → `b c.py`, a trailing
+ * `/` keeps it (directories). Mirrors `_compact_path` in
+ * `bluedirector/mentions.py`. */
+function compactMentionPath(path: string): string {
+  if (path.endsWith('/')) {
+    const t = path.replace(/\/+$/, '')
+    return t.slice(t.lastIndexOf('/') + 1) + '/'
+  }
+  return path.split('/').slice(-2).join(' ')
+}
+
 /** Chip text of a mention — mirrors `bluedirector/mentions.py`
- * `mention_label` (`#`-sigiled path for plans, `path[:a-b]` files). */
+ * `mention_label`: `<project> <parent> <basename>` compressed (dirs
+ * keep the trailing `/`, plans keep the `#plans` sigil), plus any
+ * `:a-b` line range. `m.label` wins when set. */
 export function mentionLabel(m: FileMention): string {
   if (m.label) return m.label
-  let path = m.path
+  const project = m.project || (m.kind === 'plan' ? '#plans' : '')
+  const tail = compactMentionPath(m.path)
+  let label = project ? `${project} ${tail}` : tail
   if (m.line_start != null) {
-    path +=
+    label +=
       m.line_end != null && m.line_end !== m.line_start
         ? `:${m.line_start}-${m.line_end}`
         : `:${m.line_start}`
   }
-  return m.kind === 'plan' ? `#${path}` : path
+  return label
 }
 
 /** `@`-sigiled chip text — the label form the prompt block's head

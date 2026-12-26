@@ -6,6 +6,7 @@ import {
   Brain,
   ChevronRight,
   Clock,
+  Folder,
   GitFork,
   Globe,
   Mic,
@@ -491,7 +492,10 @@ watch(
                 class="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
                 :title="`Mentioned file — ${mentionLabel(m)}`"
               >
-                <AtSign class="h-3 w-3 shrink-0" />
+                <component
+                  :is="m.path.endsWith('/') ? Folder : AtSign"
+                  class="h-3 w-3 shrink-0"
+                />
                 {{ mentionLabel(m) }}
               </span>
             </div>
@@ -751,7 +755,10 @@ watch(
               class="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
               :title="`Mentioned file — ${mentionLabel(m)}`"
             >
-              <AtSign class="h-3 w-3 shrink-0" />
+              <component
+                :is="m.path.endsWith('/') ? Folder : AtSign"
+                class="h-3 w-3 shrink-0"
+              />
               {{ mentionLabel(m) }}
             </span>
           </div>

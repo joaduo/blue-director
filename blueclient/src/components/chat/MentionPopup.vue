@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { FileText, Folder, Pin, PinOff } from 'lucide-vue-next'
 import { useMentionsStore } from '../../stores/mentions'
 import type { FileMention } from '../../types'
 
-/** The `@` flow's floating panel — two stacked scope fields (project,
- * then dir/file) with pins, over a filtered candidate list. The
- * composer's `@query` filters the active field; the inputs are also
- * directly editable. Scope state lives in the mentions store — the
- * drawer edits the same fields. */
+/** The `@` flow's floating panel — two stacked combobox fields
+ * (project, then dir/file) with pins, over a filtered candidate list.
+ * Typing in a field filters its candidates; the composer's `@query`
+ * mirrors into the active field too. Picks commit the shared scope
+ * (the drawer edits the same fields). */
 const props = defineProps<{
   /** Conversation the scope/chips belong to. */
   convRef: string | null
@@ -29,14 +29,35 @@ const mentions = useMentionsStore()
 const scope = computed(() => mentions.scope(props.convRef))
 void mentions.loadProjects()
 
-/** Which field the `@query` types into: project until one is picked,
- * then the path. Clicking a field flips it. */
+/** Which field the candidate list answers: project until one is
+ * picked, then the path. Focusing a field flips it. */
 const stage = ref<'project' | 'path'>(
   scope.value.project ? 'path' : 'project'
 )
 
+/** Field texts — the visible filters. Committed scope mirrors back
+ * in (watchers below); edits stay local until a pick commits. */
+const projectText = ref('')
+const pathText = ref('')
+
 /** `path:N` / `path:N-M` suffix — the inline range syntax. */
 const RANGE_RE = /^(.*?):(\d+)(?:-(\d+))?$/
+
+/** The dir prefix implied by the field-2 text — everything up to the
+ * last `/`. Candidates list relative to it, filtered by the tail. */
+const typedPrefix = computed(() => {
+  const t = pathText.value
+  if (t.endsWith('/')) return t
+  const i = t.lastIndexOf('/')
+  return i >= 0 ? t.slice(0, i + 1) : ''
+})
+/** Field 2's filter — the text after the last `/`. */
+const pathQuery = computed(() => pathText.value.slice(typedPrefix.value.length))
+/** The committed dir prefix (`scope.path` ending in `/`) — what a
+ * double-clicked dir row just scoped into. */
+const dirPrefix = computed(() =>
+  scope.value.path?.endsWith('/') ? scope.value.path : ''
+)
 
 interface Item {
   key: string
@@ -57,18 +78,18 @@ function match(text: string, q: string): boolean {
 
 const projectItems = computed<Item[]>(() =>
   mentions.projectNames
-    .filter((n) => match(n, props.query))
+    .filter((n) => match(n, projectText.value))
     .slice(0, 40)
     .map((n) => ({ key: `p:${n}`, kind: 'project', text: n, value: n }))
 )
 
-/** Dirs + files under the scoped project filtered by the query —
- * when scope.path is a dir prefix, candidates are relative to it. */
+/** Dirs + files under the field-2 typed prefix, filtered by the
+ * text after the last `/`. */
 const pathItems = computed<Item[]>(() => {
   const project = scope.value.project
   if (!project) return []
-  const prefix = scope.value.path?.endsWith('/') ? scope.value.path : ''
-  const q = props.query
+  const prefix = typedPrefix.value
+  const q = pathQuery.value
   const out: Item[] = []
   const range = q.match(RANGE_RE)
   const fileQ = range?.[1] ?? q
@@ -126,45 +147,99 @@ const filesError = computed(
 watch(
   () => scope.value.project,
   (p) => {
+    projectText.value = p ?? ''
     if (p) {
       stage.value = 'path'
       void mentions.ensureFiles(p)
     } else {
       stage.value = 'project'
     }
-  }
+  },
+  { immediate: true }
+)
+watch(
+  () => scope.value.path,
+  (p) => {
+    pathText.value = p ?? ''
+  },
+  { immediate: true }
+)
+/** The composer's `@query` is an alias for the active field's
+ * filter — mirror it into the field text. */
+watch(
+  () => props.query,
+  (q) => {
+    if (stage.value === 'project') projectText.value = q
+    else pathText.value = dirPrefix.value + q
+  },
+  { immediate: true }
 )
 watch(items, () => {
   if (highlight.value >= items.value.length) highlight.value = 0
 })
+
+/** Field focus flips the stage. A first click into an unfocused
+ * field selects its text wholesale (combobox behavior) so typing
+ * replaces it; clicks while focused place the caret normally and
+ * programmatic refocus (after a pick) keeps the caret at the end so
+ * typing appends to a `dir/` prefix. */
+function focusField(_e: FocusEvent, s: 'project' | 'path') {
+  if (s === 'path' && !scope.value.project) return
+  stage.value = s
+}
+function entryMouse(e: MouseEvent, s: 'project' | 'path') {
+  if (s === 'path' && !scope.value.project) return
+  const el = e.target as HTMLInputElement
+  if (document.activeElement === el) return
+  e.preventDefault()
+  el.focus()
+  el.select()
+  stage.value = s
+}
 
 function pickProject(name: string) {
   mentions.setScope(props.convRef, { project: name, path: null })
   stage.value = 'path'
   void mentions.ensureFiles(name)
   emit('advance')
+  // Next typing target is field 2 — runs after the composer's own
+  // advance refocus so the field ends up focused.
+  void nextTick(() => pathInput.value?.focus())
 }
 
 function pickDir(dir: string) {
   mentions.setScope(props.convRef, { path: dir })
   emit('advance')
+  void nextTick(() => pathInput.value?.focus())
 }
 
-function mentionFor(item: Item): FileMention {
+function mentionFor(path: string, range?: Item['range']): FileMention {
   return {
     kind: mentions.kindOf(scope.value.project ?? ''),
     project: scope.value.project ?? '',
-    path: item.value,
-    ...(item.range?.start != null
-      ? { line_start: item.range.start, line_end: item.range.end }
+    path,
+    ...(range?.start != null
+      ? { line_start: range.start, line_end: range.end }
       : {}),
   }
 }
 
-function activate(item: Item) {
+/** Chip a directory itself (path keeps the trailing `/`). */
+function mentionDir(path: string) {
+  emit('pick', mentionFor(path))
+}
+
+function activate(item: Item, e?: MouseEvent) {
+  // Second click of a double-click lands on whatever row the first
+  // click's rescope slid under the cursor — the just-entered dir
+  // (`dirPrefix`) is the intended mention.
+  if (e && e.detail >= 2 && dirPrefix.value) {
+    mentionDir(dirPrefix.value)
+    return
+  }
   if (item.kind === 'project') pickProject(item.value)
   else if (item.kind === 'dir') pickDir(item.value)
-  else emit('pick', mentionFor(item))
+  else emit('pick', mentionFor(item.value, item.range))
 }
 
 /** Enter picks the highlighted (or first) candidate. */
@@ -227,15 +302,16 @@ const pathInput = ref<HTMLInputElement | null>(null)
       >
       <input
         ref="projectInput"
-        :value="scope.project ?? ''"
+        v-model="projectText"
         :placeholder="
           stage === 'project' ? 'project…' : (scope.project ?? 'project…')
         "
-        readonly
         class="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs text-zinc-200 outline-none placeholder:text-zinc-600"
         :class="stage === 'project' ? 'ring-1 ring-sky-500/40' : ''"
-        title="Mention scope — the project the file comes from"
-        @focus="stage = 'project'"
+        title="Mention scope — type to filter projects, Enter/Tab picks"
+        data-testid="mention-field-project"
+        @focus="focusField($event, 'project')"
+        @mousedown="entryMouse($event, 'project')"
         @click="stage = 'project'"
       />
       <button
@@ -247,6 +323,7 @@ const pathInput = ref<HTMLInputElement | null>(null)
             : 'Pin the project — stays for further mentions'
         "
         data-testid="mention-pin-project"
+        @mousedown.prevent
         @click="toggleProjectPin"
       >
         <component :is="scope.pinnedProject ? Pin : PinOff" class="h-3 w-3" />
@@ -258,18 +335,20 @@ const pathInput = ref<HTMLInputElement | null>(null)
       >
       <input
         ref="pathInput"
-        :value="scope.path ?? ''"
+        v-model="pathText"
+        :disabled="!scope.project"
         :placeholder="
           scope.project ? 'dir/ or file[:N-M]…' : 'pick a project first'
         "
-        readonly
-        class="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs text-zinc-200 outline-none placeholder:text-zinc-600"
+        class="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 disabled:text-zinc-700"
         :class="stage === 'path' ? 'ring-1 ring-sky-500/40' : ''"
         :title="
-          'Mention scope — a directory to browse, a file to reference ' +
-          '(append :N or :N-M for a line range)'
+          'Mention scope — type to filter dirs/files (append :N or ' +
+          ':N-M for a line range); double-click a dir to mention it'
         "
-        @focus="scope.project && (stage = 'path')"
+        data-testid="mention-field-path"
+        @focus="focusField($event, 'path')"
+        @mousedown="entryMouse($event, 'path')"
         @click="scope.project && (stage = 'path')"
       />
       <button
@@ -281,6 +360,7 @@ const pathInput = ref<HTMLInputElement | null>(null)
             : 'Pin the dir/file — stays for further mentions'
         "
         data-testid="mention-pin-path"
+        @mousedown.prevent
         @click="togglePathPin"
       >
         <component :is="scope.pinnedPath ? Pin : PinOff" class="h-3 w-3" />
@@ -310,6 +390,19 @@ const pathInput = ref<HTMLInputElement | null>(null)
         }}
       </div>
       <button
+        v-if="stage === 'path' && typedPrefix"
+        class="flex w-full items-center gap-2 px-3 py-1 text-left text-xs text-sky-300 transition-colors hover:bg-zinc-800"
+        :title="`Mention the directory ${typedPrefix} itself`"
+        data-testid="mention-dir-self"
+        @mousedown.prevent
+        @click="mentionDir(typedPrefix)"
+      >
+        <Folder class="h-3.5 w-3.5 shrink-0 text-amber-400/70" />
+        <span class="min-w-0 flex-1 truncate font-mono"
+          >mention {{ typedPrefix }}</span
+        >
+      </button>
+      <button
         v-for="(item, i) in items"
         :key="item.key"
         class="flex w-full items-center gap-2 px-3 py-1 text-left text-xs transition-colors"
@@ -318,8 +411,10 @@ const pathInput = ref<HTMLInputElement | null>(null)
             ? 'bg-sky-500/15 text-sky-200'
             : 'text-zinc-300 hover:bg-zinc-800'
         "
+        :title="item.kind === 'dir' ? 'Browse — double-click to mention the dir itself' : undefined"
         @mouseenter="highlight = i"
-        @click="activate(item)"
+        @mousedown.prevent
+        @click="activate(item, $event)"
       >
         <component
           :is="

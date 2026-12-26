@@ -6,6 +6,7 @@ import {
   Check,
   Expand,
   FileText,
+  Folder,
   Hand,
   Keyboard,
   ListPlus,
@@ -120,7 +121,8 @@ function trackMention() {
 
 /** A scope level advanced (project or dir picked in the popup):
  * collapse the typed `@query` back to the bare `@` so further typing
- * filters the next level. */
+ * filters the next level — and refocus the textarea (the popup then
+ * moves focus to the field that owns the query, when there is one). */
 function onMentionAdvance() {
   const el = input.value
   const at = mentionAt.value
@@ -129,9 +131,17 @@ function onMentionAdvance() {
   const caret = el.selectionStart ?? el.value.length
   draft.value = el.value.slice(0, at + 1) + el.value.slice(caret)
   void nextTick(() => {
+    el.focus()
     el.setSelectionRange(at + 1, at + 1)
     drafts.setCaret(draftKey.value, at + 1)
   })
+}
+
+/** Escape inside the popup: close the mention and hand focus back to
+ * the textarea — the popup field that had focus is unmounting. */
+function onMentionClose() {
+  closeMention()
+  void nextTick(() => input.value?.focus())
 }
 
 /** A file/plan was picked — chip it and clear the `@query` text. */
@@ -474,7 +484,13 @@ function insertAtCursor(text: string) {
               class="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
             >
               <component
-                :is="m.kind === 'plan' ? FileText : AtSign"
+                :is="
+                  m.path.endsWith('/')
+                    ? Folder
+                    : m.kind === 'plan'
+                      ? FileText
+                      : AtSign
+                "
                 class="h-3 w-3 shrink-0"
               />
               {{ mentionLabel(m) }}
@@ -494,7 +510,7 @@ function insertAtCursor(text: string) {
             :query="mentionQuery"
             @pick="onMentionPick"
             @advance="onMentionAdvance"
-            @close="closeMention"
+            @close="onMentionClose"
           />
           <textarea
             ref="input"

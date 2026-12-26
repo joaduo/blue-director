@@ -72,12 +72,19 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(out[0]["line_start"], 3)
         self.assertEqual(out[0]["line_end"], 9)
 
+    def test_dir_path_keeps_one_trailing_slash(self):
+        out = mentions_mod.normalize_mentions(
+            [{"kind": "file", "project": "p", "path": "a/b//"}]
+        )
+        self.assertEqual(out[0]["path"], "a/b/")
+
     def test_label_formats(self):
+        # Compressed: project + parent-dir basename + basename.
         self.assertEqual(
             mentions_mod.mention_label(
                 {"kind": "file", "project": "p", "path": "a/b.py"}
             ),
-            "a/b.py",
+            "p a b.py",
         )
         self.assertEqual(
             mentions_mod.mention_label(
@@ -89,7 +96,7 @@ class NormalizeTest(unittest.TestCase):
                     "line_end": 9,
                 }
             ),
-            "a/b.py:3-9",
+            "p a b.py:3-9",
         )
         self.assertEqual(
             mentions_mod.mention_label(
@@ -100,13 +107,26 @@ class NormalizeTest(unittest.TestCase):
                     "line_start": 3,
                 }
             ),
-            "a/b.py:3",
+            "p a b.py:3",
+        )
+        self.assertEqual(
+            mentions_mod.mention_label(
+                {"kind": "file", "project": "p", "path": "top.py"}
+            ),
+            "p top.py",
+        )
+        # Directory mentions keep the trailing slash.
+        self.assertEqual(
+            mentions_mod.mention_label(
+                {"kind": "file", "project": "p", "path": "a/b/"}
+            ),
+            "p b/",
         )
         self.assertEqual(
             mentions_mod.mention_label(
                 {"kind": "plan", "project": "", "path": "d/p.md"}
             ),
-            "#d/p.md",
+            "#plans d p.md",
         )
         self.assertEqual(
             mentions_mod.mention_label(
@@ -327,6 +347,8 @@ class MentionPromptTest(unittest.TestCase):
         self.q, self.meta = _client(self.bus, "webclient-a")
         proj = self.root / "projects" / "proj"
         (proj / "code.py").write_text("alpha\nbeta\ngamma\n")
+        (proj / "pkg").mkdir()
+        (proj / "pkg" / "mod.py").write_text("secret-body\n")
 
     def _prompt(self, text, turn_id, mentions=None):
         msg = {"type": "prompt", "text": text, "turn_id": turn_id}
@@ -360,8 +382,8 @@ class MentionPromptTest(unittest.TestCase):
             ],
         )
         self.assertIn(mentions_mod.NOTE_HEADER, block)
-        self.assertIn("@code.py:2-3", block)
-        self.assertIn("@gone.py", block)
+        self.assertIn("@proj code.py:2-3", block)
+        self.assertIn("@proj gone.py", block)
         self.assertIn("--- proj: code.py (lines 2-3)", block)
         self.assertIn("beta\ngamma", block)
         self.assertNotIn("alpha", block)
@@ -383,7 +405,7 @@ class MentionPromptTest(unittest.TestCase):
                 }
             ],
         )
-        self.assertIn("@#some-conv-ab12/plan.md", block)
+        self.assertIn("@#plans some-conv-ab12 plan.md", block)
         self.assertIn("step one", block)
         self.assertIn("step two", block)
         # Escape outside plans_dir resolves to nothing.
@@ -392,6 +414,40 @@ class MentionPromptTest(unittest.TestCase):
             [{"kind": "plan", "project": "", "path": "../x.md"}],
         )
         self.assertIn("(unavailable)", block)
+
+    def test_expand_dir_mention(self):
+        # A `path` ending in `/` expands to a bounded path listing —
+        # the agent sees the tree, not file bodies.
+        block = mentions_mod.expand_mentions(
+            self.sec,
+            [{"kind": "file", "project": "proj", "path": "pkg/"}],
+        )
+        self.assertIn("@proj pkg/", block)
+        self.assertIn("--- proj: pkg/", block)
+        self.assertIn("pkg/mod.py", block)
+        self.assertNotIn("secret-body", block)
+        self.assertNotIn("code.py\n", block)
+
+    def test_expand_plan_dir_mention(self):
+        plans_dir = self.sec.plans_dir
+        d = plans_dir / "some-conv-ab12"
+        d.mkdir(parents=True)
+        (d / "plan.md").write_text("step\n")
+        (d / "notes.md").write_text("n\n")
+        block = mentions_mod.expand_mentions(
+            self.sec,
+            [
+                {
+                    "kind": "plan",
+                    "project": "#plans",
+                    "path": "some-conv-ab12/",
+                }
+            ],
+        )
+        self.assertIn("@#plans some-conv-ab12/", block)
+        self.assertIn("some-conv-ab12/plan.md", block)
+        self.assertIn("some-conv-ab12/notes.md", block)
+        self.assertNotIn("step\n", block)
 
     def test_expand_empty(self):
         self.assertEqual(mentions_mod.expand_mentions(self.sec, []), "")

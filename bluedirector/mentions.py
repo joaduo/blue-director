@@ -10,7 +10,9 @@ picker state::
 ``kind:"plan"`` (or the ``#plans`` pseudo-project) resolves inside the
 secretary's plan-draft store, not a checkout; ``kind:"file"`` resolves
 through the project registry like the ``/projects/{p}/file``
-endpoint.
+endpoint. A ``path`` ending in ``/`` is a directory mention: it
+expands to a bounded listing of the paths under it instead of file
+content.
 
 At turn time :func:`expand_mentions` renders the references into an
 append-only ``[System note: file mentions …]`` block on the prompt the
@@ -52,6 +54,10 @@ def normalize_mention(m) -> Optional[dict]:
     if not isinstance(path, str) or not path.strip():
         return None
     path = path.strip().lstrip("/")
+    if path.endswith("/"):
+        # A directory mention keeps exactly one trailing slash so
+        # `chat` (a file) and `chat/` (its tree) cannot collide.
+        path = path.rstrip("/") + "/"
     project = str(m.get("project") or "").strip()
     kind = m.get("kind")
     if kind not in ("file", "plan"):
@@ -91,19 +97,43 @@ def normalize_mentions(mentions) -> list[dict]:
     return [m for m in (normalize_mention(x) for x in mentions) if m]
 
 
+def _compact_path(path: str) -> str:
+    """Last links of a mention path — ``a/b/c.py`` → ``b c.py``, a
+    directory keeps its trailing slash (``a/b/`` → ``b/``)."""
+    if path.endswith("/"):
+        return path.rstrip("/").rsplit("/", 1)[-1] + "/"
+    return " ".join(path.split("/")[-2:])
+
+
 def mention_label(m: dict) -> str:
-    """The chip text — `path` (+ `:a-b`/`:a` range) for files, the
-    same under a `#` sigil for plans."""
+    """The chip text — ``<project> <parent> <basename>`` compressed
+    (dirs keep ``/``, plans keep the ``#plans`` sigil) plus any
+    ``:a-b``/``:a`` range. ``m["label"]`` wins when set."""
     if m.get("label"):
         return m["label"]
-    path = m["path"]
+    project = m.get("project") or (
+        PLANS_PROJECT if m["kind"] == "plan" else ""
+    )
+    label = f"{project} {_compact_path(m['path'])}" if project else (
+        _compact_path(m["path"])
+    )
     if m.get("line_start"):
         end = m.get("line_end")
-        path += (
+        label += (
             f":{m['line_start']}-{end}" if end and end != m["line_start"]
             else f":{m['line_start']}"
         )
-    return f"#{path}" if m["kind"] == "plan" else path
+    return label
+
+
+def _dir_listing(files: "list[str]", prefix: str) -> str:
+    """``prefix``-relative subtree, paths only, bounded like a file
+    mention (the agent sees the tree, not file bodies)."""
+    names = [f for f in files if f.startswith(prefix)]
+    body = "\n".join(names[:MAX_MENTION_LINES])
+    if len(names) > MAX_MENTION_LINES:
+        body += f"\n… ({len(names) - MAX_MENTION_LINES} more)"
+    return body
 
 
 def _mention_content(secretary, m: dict) -> "tuple[str | None, str]":
@@ -115,12 +145,27 @@ def _mention_content(secretary, m: dict) -> "tuple[str | None, str]":
     )
     if m["kind"] == "plan":
         plans_dir = getattr(secretary, "plans_dir", None)
-        target = (plans_dir / m["path"]).resolve() if plans_dir else None
+        target = (
+            (plans_dir / m["path"].rstrip("/")).resolve()
+            if plans_dir
+            else None
+        )
         location = f"{PLANS_PROJECT}: {m['path']}"
         if target is None or not str(target).startswith(
             str(plans_dir.resolve())
         ):
             return None, location
+        if m["path"].endswith("/"):
+            # Directory mention — a bounded plan listing under it.
+            if not target.is_dir():
+                return None, location
+            names = sorted(
+                str(p.relative_to(plans_dir))
+                for p in target.rglob("*")
+                if p.is_file()
+            )
+            location += f" ({target})"
+            return _dir_listing(names, m["path"]), location
         if target.suffix != ".md" or not target.is_file():
             return None, location
         try:
@@ -135,12 +180,20 @@ def _mention_content(secretary, m: dict) -> "tuple[str | None, str]":
             lines = lines[:MAX_MENTION_LINES]
         return "\n".join(lines), location
     entry = secretary.runner.project_entry(m["project"])
+    location = f"{m['project']}: {m['path']}"
     if entry is None:
-        return None, f"{m['project']}: {m['path']}"
+        return None, location
+    if m["path"].endswith("/"):
+        # Directory mention — the bounded project file listing under
+        # the prefix (paths only, via the same listing the picker uses).
+        r = project_files.list_files(secretary.runner, m["project"])
+        location += f" ({entry['path']})"
+        if "error" in r:
+            return None, location
+        return _dir_listing(r["files"], m["path"]), location
     r = project_files.read_file(
         secretary.runner, m["project"], m["path"], start=start, end=end
     )
-    location = f"{m['project']}: {m['path']}"
     if start:
         location += (
             f" (lines {start}-{m.get('line_end') or r.get('end', '?')})"
