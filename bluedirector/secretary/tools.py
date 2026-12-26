@@ -814,16 +814,22 @@ class ToolsMixin:
         canonical: Optional[str] = None,
         template: Optional[str] = None,
         adopt=None,
+        empty=None,
     ) -> dict:
         """Mint or import the project's canonical git remote +
         register it — runs as the server (secretary) user against
         agent_config.yaml, which ConfigWatcher hot-reloads. The repo
         lands on the shared gitserver store by default
         (``canonical="host"`` is the local-only escape hatch);
-        ``repo_url`` imports a remote onto it; ``adopt`` only
+        ``repo_url`` imports a remote onto it — on an existing
+        registration it is the late-import path and lands only while
+        the store repo still has no commits; ``adopt`` only
         registers a repo already on the store (nothing is minted,
         cloned or pushed — the store repo must exist and have a
-        ``main`` branch)."""
+        ``main`` branch); ``empty`` mints the store repo with NO
+        seed commit so real history can be pushed or imported later
+        without an unrelated-history merge (dispatch refuses until
+        the repo has commits)."""
         try:
             from bsec.projects import BsecError, create_project
         except ImportError as e:
@@ -845,6 +851,7 @@ class ToolsMixin:
                 canonical=canonical or "gitserver",
                 template=template or None,
                 adopt=adopt_flag,
+                empty=_truthy(empty),
                 config_path=str(agent_config_path()),
             )
         except BsecError as e:

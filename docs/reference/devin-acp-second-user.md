@@ -365,8 +365,9 @@ blue-agent as a path dependency:
   can this user see" checks; the pinned probe covers the
   programmatic case.
 - `bsec project add <name> [--user U] [--canonical gitserver|host]
-  [--repo-path DIR] [--repo-url URL] [--adopt]` — start, import or
-  adopt a project, no sudo: provision the canonical repo on the
+  [--repo-path DIR] [--repo-url URL] [--adopt] [--empty]` — start,
+  import or adopt a project, no sudo: provision the canonical repo
+  on the
   shared gitserver store (the default — minted in a temp dir by the
   resolved `setup_new_project` script, packaged default
   `blue-agent/scripts/setup_new_project.sh`, overridable via the
@@ -380,7 +381,17 @@ blue-agent as a path dependency:
   store (pushed by hand or by another env) after re-asserting the
   receive matrix — refuses when the repo is missing or has no
   `main` branch, and can't combine with `--repo-url`/`--template`/
-  `--github`/`--canonical host`. `--user` defaults to
+  `--github`/`--canonical host`. `--empty` instead creates
+  `<name>.git` bare with NO seed commit — the way to land an
+  existing external repo's history verbatim afterwards (the store
+  is append-only, so a seeded repo could never be replaced): a
+  later `project add <name> --repo-url <url>` late-imports while
+  the store repo stays empty, and refuses once it holds commits.
+  `empty` can't combine with `--repo-url`/`--template`/`--adopt`/
+  `--canonical host`; `--github` still creates the (also empty)
+  upstream remote and records it for `gitserver mirror`. An
+  empty-created project registers normally but dispatch refuses
+  until the repo has commits. `--user` defaults to
   `worker` (or the sole configured user); refuses on name
   collision, unknown/ambiguous user, or a non-empty repo dir.
   `bsec project list` shows the registrations.

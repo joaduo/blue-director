@@ -20,7 +20,11 @@
 # unborn HEAD would clone into another unborn HEAD, so the agent's
 # commits could never reach the source's checked-out branch and
 # agent_to_source pushes would be refused as "checked out".
-# BOOTSTRAP_EMPTY_REPO=0 opts out; remote URLs are never touched.
+# BOOTSTRAP_EMPTY_REPO=0 opts out; remote URLs are never touched —
+# an empty REMOTE (`bsec project add --empty`) clones onto an unborn
+# HEAD on purpose: a planted commit would be unrelated history a
+# repo_url late import can't replace. Dispatch then refuses in
+# setup_plan until the canonical repo has commits.
 #
 # Permission model (orchestrator-owned, group-shared via AGENT_GROUP;
 # constants live in lib_perms.sh — contrast with
@@ -150,6 +154,13 @@ case "$REPO_SOURCE" in
         # Clone already sets origin to the source; pin it explicitly so
         # origin is guaranteed to be the canonical store URL.
         git -C "$PROJECT_PATH" remote set-url origin "$REPO_SOURCE"
+        # An EMPTY remote (--empty project) clones onto an unborn
+        # HEAD. Remote sources are NEVER bootstrapped here — a planted
+        # commit would become unrelated history a later repo_url
+        # import can't replace. The checkout is provisioned, but
+        # dispatch refuses (setup_plan) until the repo has commits.
+        git -C "$PROJECT_PATH" rev-parse --verify --quiet HEAD \
+            >/dev/null 2>&1 || log "empty source — unborn checkout; dispatch refuses until the canonical repo has commits"
         ;;
 esac
 

@@ -72,7 +72,12 @@ Everything you reply is spoken aloud by a text-to-speech engine.
 - A brand-new project needs only its name; an existing remote is
   imported by passing its git URL as `repo_url` — its refs are
   pushed onto the store and a GitHub source is recorded for
-  mirroring. A repo already on the store (pushed by hand or created
+  mirroring. `empty=true` registers the project with a truly empty
+  store repo (no seed commit) so an external repo's history can be
+  pushed or imported later without an unrelated-history merge —
+  `repo_url` on an already-registered project is that late import
+  and lands only while the store repo stays empty. A repo already
+  on the store (pushed by hand or created
   by another environment) is registered with `adopt=true` — nothing
   is minted, cloned or pushed; it must have a `main` branch.
   Remotes are only ever touched with your own GitHub

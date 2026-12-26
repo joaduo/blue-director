@@ -104,6 +104,17 @@ log() { echo "setup_plan[$PROJECT_NAME]: $*"; }
 CUR="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
 [ "$CUR" = "HEAD" ] && CUR=""
 
+# Unborn HEAD — the clone of an EMPTY canonical repo (project_create
+# empty=true / `project add --empty`): no mode has a base to offer
+# and `checkout -b` below would die on git's own "not a commit".
+# Refuse plainly: the way back is real history (a repo_url late
+# import — allowed while the store repo is empty — or a manual push).
+if ! git rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+    echo "setup_plan: $PROJECT_PATH has no commits — the canonical repo is empty (unborn HEAD);" >&2
+    echo "setup_plan: import a remote (repo_url) or push an initial commit before dispatching" >&2
+    exit 1
+fi
+
 # -- same-branch guard ---------------------------------------------------------
 # Never two workers on one branch: refuse when the target branch is
 # checked out in a sibling worktree (shared-source projects share the

@@ -24,6 +24,14 @@ the secretary's ``project_create`` tool; both run as the secretary
        commit; on the store the remote is only recorded in
        ``remotes.yaml`` for `bsec gitserver mirror` (or the
        secretary's ``gitserver_mirror`` tool).
+       ``empty`` (gitserver only) instead creates ``<name>.git``
+       through the ``init`` wire verb and pushes NOTHING — no seed
+       commit — so real history can be pushed or imported later
+       without an unrelated-history merge. Dispatch refuses on the
+       unborn repo until it has commits. ``empty`` can't combine
+       with ``template``/``repo_url``/``adopt``; ``github`` still
+       creates the (also empty) upstream remote and records it for
+       the mirror.
      - import: ``repo_url`` given — clone it (with the secretary's
        identity when the URL needs it). Host keeps the clone as the
        canonical repo, its origin the remote only the secretary may
@@ -31,6 +39,13 @@ the secretary's ``project_create`` tool; both run as the secretary
        ``<name>.git`` on the store and — when the URL is a GitHub
        remote — records it in ``remotes.yaml`` so the mirror can
        publish later (nothing is pushed to GitHub during import).
+       ``repo_url`` on an ALREADY-registered project still refuses
+       — except the late-import case: the registered ``repo:`` is
+       ``<name>.git`` on the store and it still has NO commits (a
+       project created ``empty``), when the import lands the
+       remote's refs in place. Once the store repo holds any
+       commit the append-only matrix makes an import an
+       unrelated-history merge, so it keeps refusing.
      - adopt: ``adopt`` — the repo is already on the store (pushed
        by the operator or created by another environment), so only
        the registration happens: the receive matrix is re-asserted
@@ -805,6 +820,61 @@ def _import_on_store(name: str, repo_url: str, gh_cfg: dict) -> bool:
     return True
 
 
+def _is_store_repo_url(url: str, name: str) -> bool:
+    """``url`` addresses ``<name>.git`` on the shared store — the
+    ssh:// form ``repo:`` registrations carry (loopback or
+    host-gateway; the port is taken from the URL)."""
+    m = re.match(
+        r"^ssh://[^/@\s]+@[A-Za-z0-9.-]+(?::[0-9]+)?/(?P<path>\S+)$",
+        url or "",
+    )
+    return bool(m) and m.group("path") == f"{name}.git"
+
+
+def _late_import_on_store(
+    name: str,
+    repo_url: str,
+    registered_repo: str,
+    gh_cfg: dict,
+    github: bool,
+    log,
+) -> tuple[str, bool, list[str]]:
+    """Late import into an ``empty``-created registration: ``repo_url``
+    on an ALREADY-registered project lands the remote's refs on the
+    store — ONLY while ``<name>.git`` still has no commits. The store
+    is append-only, so once a seed exists an import would need an
+    unrelated-history merge and a seeded project keeps refusing.
+    Returns (remote, upstream_recorded, warnings)."""
+    from . import docker, gitserver
+
+    docker.require_gitserver()
+    if not docker.store_has_repo(name):
+        raise BsecError(
+            f"project {name!r} is registered but the store has no "
+            f"{name}.git — drop the registration (`bsec project rm`) "
+            "or re-create it"
+        )
+    if gitserver.remote_refs(registered_repo)["heads"]:
+        raise BsecError(
+            f"project {name!r} already exists and its store repo has "
+            "commits — repo_url imports land only on a still-empty "
+            "store repo (created with --empty / empty=true); a seeded "
+            "project stays append-only"
+        )
+    log(
+        f"project late-import {name} "
+        f"(repo={registered_repo}, from {repo_url})"
+    )
+    upstream_recorded = _import_on_store(name, repo_url, gh_cfg)
+    warnings = []
+    if github:
+        warnings.append(
+            "github ignored — repo_url imports keep the imported URL "
+            "as the upstream remote"
+        )
+    return repo_url, upstream_recorded, warnings
+
+
 def _create_on_store(
     cfg: dict,
     users_map: dict,
@@ -814,20 +884,29 @@ def _create_on_store(
     gh_cfg: dict | None,
     visibility: str,
     repo_ref: str,
+    empty: bool = False,
 ) -> str | None:
     """canonical=gitserver body: mint into a temp dir, push it to a
     fresh hardened store repo, drop the temp dir; with ``gh_cfg``
-    create the GitHub remote and record it for `mirror`. Returns the
-    remote URL (None without github)."""
+    create the GitHub remote and record it for `mirror`. ``empty``
+    instead creates the bare repo through the ``init`` wire verb
+    and pushes NOTHING — no seed commit — so real history can land
+    later without an unrelated-history merge. Returns the remote
+    URL (None without github)."""
     from . import docker, gitserver
 
-    tmp = Path(tempfile.mkdtemp(prefix=f"bsec-project-{name}-"))
-    try:
-        work = tmp / name
-        _mint(cfg, users_map, user, work, name, template)
-        docker.seed_store_repo(name, work)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    if empty:
+        status = gitserver.init_store_repo(name, "main")
+        if status == "created":
+            ok(f"created {docker._store_bare(name)} (ssh)")
+    else:
+        tmp = Path(tempfile.mkdtemp(prefix=f"bsec-project-{name}-"))
+        try:
+            work = tmp / name
+            _mint(cfg, users_map, user, work, name, template)
+            docker.seed_store_repo(name, work)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     if gh_cfg is None:
         return None
     try:
@@ -907,6 +986,7 @@ def create_project(
     canonical: str = "gitserver",
     template: str | None = None,
     adopt: bool = False,
+    empty: bool = False,
     config_path: str | None = None,
     env: str | None = None,
     log=None,
@@ -917,9 +997,12 @@ def create_project(
 
     ``repo_url`` selects the import flow (clone under the secretary's
     identity; ``github`` doesn't apply — the import URL already is the
-    upstream). Otherwise the repo is minted from the skeleton and,
-    when ``github``, a ``visibility`` remote is created with the
-    secretary's dedicated identity.
+    upstream). On an already-registered project ``repo_url`` is the
+    late-import path and only lands while the registered store repo
+    still has no commits (an ``empty``-created project) — once it is
+    seeded the registration refuses as before. Otherwise the repo is
+    minted from the skeleton and, when ``github``, a ``visibility``
+    remote is created with the secretary's dedicated identity.
 
     ``canonical`` = ``gitserver`` (default: the shared blue-gitserver
     store — mint/clone in a temp dir, push to ``<name>.git``,
@@ -981,6 +1064,28 @@ def create_project(
                 "adopt does not combine with github — adoption "
                 "creates no upstream remote"
             )
+    if empty:
+        if not on_store:
+            raise BsecError(
+                "empty only applies to canonical=gitserver — a "
+                "host-canonical repo is born on first clone and has "
+                "no late-import path"
+            )
+        if repo_url:
+            raise BsecError(
+                "empty does not apply to repo_url imports — the "
+                "import IS the seed"
+            )
+        if template:
+            raise BsecError(
+                "empty does not combine with template — the template "
+                "is the seed"
+            )
+        if adopt:
+            raise BsecError(
+                "empty does not combine with adopt — adoption "
+                "registers a repo already on the store"
+            )
     cfg_path = _resolve_config_path(config_path, env)
     if not cfg_path.is_file():
         raise BsecError(
@@ -998,6 +1103,31 @@ def create_project(
     projects = (users_map.get(user) or {}).get("projects") or {}
     if name in projects:
         existing = (projects[name] or {}).get("repo") or "?"
+        if repo_url and on_store and _is_store_repo_url(existing, name):
+            # Late import — the registration stands; the remote's refs
+            # land on the still-empty store repo. A seeded repo (or a
+            # non-store registration) keeps refusing below.
+            remote, upstream_recorded, late_warnings = (
+                _late_import_on_store(
+                    name, repo_url, existing, _github_cfg(cfg),
+                    bool(github), log,
+                )
+            )
+            return {
+                "name": name,
+                "agent_user": user,
+                "repo": existing,
+                "canonical": canonical,
+                "template": None,
+                "imported": True,
+                "adopted": False,
+                "empty": False,
+                "remote": remote,
+                "upstream_recorded": upstream_recorded,
+                "config": str(cfg_path),
+                "registered": True,
+                "warnings": late_warnings,
+            }
         raise BsecError(
             f"project {name!r} already exists under {user!r} "
             f"(repo: {existing})"
@@ -1071,6 +1201,7 @@ def create_project(
             remote = _create_on_store(
                 cfg, users_map, user, name, template,
                 gh_cfg if want_github else None, visibility, repo_ref,
+                empty=empty,
             )
             upstream_recorded = remote is not None
     elif repo_url:
@@ -1130,6 +1261,7 @@ def create_project(
         "template": template or None,
         "imported": bool(repo_url),
         "adopted": bool(adopt),
+        "empty": bool(empty),
         "remote": remote,
         "upstream_recorded": upstream_recorded,
         "config": str(cfg_path),
@@ -1150,6 +1282,7 @@ def cmd_project_add(
     canonical: str = "gitserver",
     template: str | None = None,
     adopt: bool = False,
+    empty: bool = False,
 ) -> None:
     out = create_project(
         name,
@@ -1161,6 +1294,7 @@ def cmd_project_add(
         canonical=canonical,
         template=template,
         adopt=adopt,
+        empty=empty,
         config_path=config_path,
         env=env,
         log=say,
@@ -1181,6 +1315,9 @@ def cmd_project_add(
         if out["adopted"]:
             ok(f"store repo adopted: {repo} "
                "(existing — nothing minted or pushed)")
+        elif out["empty"]:
+            ok(f"store repo ready: {repo} "
+               "(empty — no seed commit)")
         else:
             ok(f"store repo ready: {repo} (branch main, seeded)")
         if out["remote"]:
@@ -1201,7 +1338,12 @@ def cmd_project_add(
     if not user_exists(user):
         say(f"  {step}. create the OS user: bsec user add {user}")
         step += 1
-    say(f"  {step}. dispatch a plan to {name!r} — the agent's clone is provisioned on first dispatch")
+    if out["empty"]:
+        say(f"  {step}. land real history first — the repo is empty "
+            f"(dispatch refuses): push to {repo} or import with "
+            f"`bsec project add {name} --repo-url <url>`")
+    else:
+        say(f"  {step}. dispatch a plan to {name!r} — the agent's clone is provisioned on first dispatch")
     step += 1
     if on_store and out["upstream_recorded"]:
         say(f"  {step}. publish to GitHub: bsec gitserver mirror {name}")

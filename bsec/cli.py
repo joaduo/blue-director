@@ -234,6 +234,17 @@ def project_add(
         "minting it (gitserver canonical only; incompatible with "
         "--repo-url/--template/--github)",
     ),
+    empty: bool = typer.Option(
+        False,
+        "--empty/--no-empty",
+        help="Create the store repo with NO seed commit so real "
+        "history can be pushed into it later without an "
+        "unrelated-history merge (gitserver canonical only; "
+        "incompatible with --repo-url/--template/--adopt; --github "
+        "still creates the upstream remote — also empty). Then "
+        "re-run `project add --repo-url <url>` to import while the "
+        "repo stays empty",
+    ),
     config: str = CONFIG_OPTION,
     env: str = ENV_OPTION,
 ):
@@ -251,6 +262,7 @@ def project_add(
             canonical=canonical,
             template=template,
             adopt=adopt,
+            empty=empty,
         )
     except users.BsecError as e:
         typer.echo(f"error: {e}", err=True)

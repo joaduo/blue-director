@@ -297,6 +297,31 @@ def test_new_remote_source_uses_origin(tmp_path, plan_file):
     assert sha(proj) == remote_sha
 
 
+def test_unborn_checkout_refuses_clearly(tmp_path, plan_file):
+    """Clone of an EMPTY remote (`bsec project add --empty` — no seed
+    commit): unborn HEAD has no base to branch from in ANY mode, so
+    dispatch refuses plainly instead of dying on git's 'not a
+    commit'. The way back is a repo_url late import or a manual push."""
+    remote = tmp_path / "remote.git"
+    remote.mkdir()
+    git("-C", str(remote), "init", "--bare", "-b", "main")
+    proj = tmp_path / "proj"
+    git("clone", str(remote), str(proj))
+    assert git(
+        "-C", str(proj), "rev-parse", "--verify", "HEAD",
+        check=False,
+    ).returncode != 0  # unborn
+
+    for mode in ("new", "from", "current"):
+        r = run_setup_plan(
+            proj, plan_file,
+            extra_env={"BRANCH_MODE": mode, "BRANCH_BASE": "main"},
+        )
+        assert r.returncode != 0, mode
+        assert "canonical repo is empty" in r.stderr, mode
+        assert "unborn HEAD" in r.stderr, mode
+
+
 def test_group_perms_reasserted_after_checkout(tmp_path, plan_file):
     """The core regression: an orchestrator-side `git checkout`
     recreates worktree + .git files with umask 022 (644/755 — the

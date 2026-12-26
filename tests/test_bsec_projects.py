@@ -6,6 +6,7 @@ paths, and shell-level coverage of the default script itself."""
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -1165,6 +1166,143 @@ agent:
             out["repo"], "ssh://git@host.docker.internal:2222/foo.git"
         )
 
+    # -- empty mint + late import --------------------------------------
+
+    def test_empty_creates_unborn_store_repo(self):
+        out = self._create("foo", canonical="gitserver", empty=True)
+        url = "ssh://git@127.0.0.1:2222/foo.git"
+        self.assertTrue(out["empty"])
+        self.assertFalse(out["imported"])
+        self.assertFalse(out["adopted"])
+        self.assertIsNone(out["remote"])
+        self.assertEqual(out["repo"], url)
+        self.assertEqual(self._projects_of()["foo"]["repo"], url)
+        bare = self.store / "foo.git"
+        self.assertTrue(bare.is_dir())
+        # Truly empty — HEAD aims at main but no commit exists;
+        # nothing was minted or pushed.
+        self.assertEqual(
+            _git(bare, "symbolic-ref", "--short", "HEAD"), "main"
+        )
+        self.assertEqual(_git(bare, "branch", "--list"), "")
+        self.assertEqual(self.minted_in, [])
+        self.assertFalse((self.repos_root / "foo").exists())
+        self.assertEqual(
+            _git(bare, "config", "--get", "receive.denyDeletes"), "true"
+        )
+        self.assertEqual(
+            _git(bare, "config", "--get", "receive.denyNonFastForwards"),
+            "true",
+        )
+
+    def test_empty_refuses_combinations(self):
+        for kw, needle in (
+            ({"repo_url": "/x"}, "repo_url"),
+            ({"template": "pages-vue"}, "template"),
+            ({"adopt": True}, "adopt"),
+            ({"canonical": "host"}, "gitserver"),
+        ):
+            with self.assertRaisesRegex(projects.BsecError, needle):
+                self._create("foo", empty=True, **kw)
+            self.assertNotIn("foo", self._projects_of())
+        self.assertFalse((self.store / "foo.git").exists())
+
+    def test_empty_with_github_records_empty_remote(self):
+        cfg = self.config.read_text().replace(
+            "  runner:",
+            "    github:\n      user: \"sec-bot\"\n"
+            "      token_file: \"{0}\"\n  runner:".format(
+                self.dir / "gh.token"
+            ),
+        )
+        self.config.write_text(cfg)
+        (self.dir / "gh.token").write_text("pat-xyz\n")
+        with mock.patch.object(
+            projects,
+            "_github_create_remote",
+            return_value="git@github.com:sec-bot/foo.git",
+        ) as create:
+            out = self._create(
+                "foo", canonical="gitserver", empty=True, github=True
+            )
+        create.assert_called_once()
+        self.assertEqual(out["remote"], "git@github.com:sec-bot/foo.git")
+        self.assertTrue(out["upstream_recorded"])
+        remotes = yaml.safe_load((self.dir / "remotes.yaml").read_text())
+        self.assertEqual(
+            remotes["projects"]["foo"], "git@github.com:sec-bot/foo.git"
+        )
+        # The remote is born empty too — nothing was pushed anywhere.
+        self.assertEqual(
+            _git(self.store / "foo.git", "branch", "--list"), ""
+        )
+
+    def test_late_import_lands_on_empty_project(self):
+        self._create("foo", canonical="gitserver", empty=True)
+        src = self._import_src()
+        out = self._create(
+            "foo", canonical="gitserver", repo_url=str(src)
+        )
+        url = "ssh://git@127.0.0.1:2222/foo.git"
+        self.assertTrue(out["imported"])
+        self.assertFalse(out["empty"])
+        self.assertEqual(out["repo"], url)
+        self.assertEqual(out["remote"], str(src))
+        # History lands without merges — the remote's own tip is
+        # the store's main.
+        bare = self.store / "foo.git"
+        self.assertEqual(
+            _git(bare, "log", "-1", "--format=%s", "main"), "init"
+        )
+        self.assertEqual(_git(src, "rev-parse", "main"),
+                         _git(bare, "rev-parse", "main"))
+        # The registration is untouched.
+        self.assertEqual(self._projects_of()["foo"]["repo"], url)
+
+    def test_late_import_records_github_upstream(self):
+        self._create("foo", canonical="gitserver", empty=True)
+        src = self._import_src()
+        url = "git@github.com:sec-bot/foo.git"
+        real_sh = projects.sh
+
+        def fake_sh(cmd, **kw):
+            if cmd[:2] == ["git", "clone"]:
+                cmd = ["git", "clone", "--quiet", str(src), cmd[-1]]
+            return real_sh(cmd, **kw)
+
+        with mock.patch.object(projects, "sh", side_effect=fake_sh):
+            out = self._create(
+                "foo", canonical="gitserver", repo_url=url
+            )
+        self.assertTrue(out["upstream_recorded"])
+        remotes = yaml.safe_load((self.dir / "remotes.yaml").read_text())
+        self.assertEqual(remotes["projects"]["foo"], url)
+
+    def test_late_import_refuses_seeded_project(self):
+        self._create("foo", canonical="gitserver")  # normal seed commit
+        src = self._import_src()
+        with self.assertRaisesRegex(
+            projects.BsecError, "already exists.*commits"
+        ):
+            self._create("foo", canonical="gitserver", repo_url=str(src))
+
+    def test_late_import_refuses_non_store_registration(self):
+        self._create("foo", canonical="host")
+        src = self._import_src()
+        with self.assertRaisesRegex(projects.BsecError, "already exists"):
+            self._create(
+                "foo", canonical="gitserver", repo_url=str(src)
+            )
+
+    def test_late_import_refuses_missing_store_repo(self):
+        self._create("foo", canonical="gitserver", empty=True)
+        shutil.rmtree(self.store / "foo.git")
+        with self.assertRaisesRegex(projects.BsecError, "has no foo"):
+            self._create(
+                "foo", canonical="gitserver",
+                repo_url=str(self._import_src()),
+            )
+
     def test_repo_path_with_gitserver_refuses(self):
         with self.assertRaisesRegex(projects.BsecError, "repo_path"):
             self._create(
@@ -1260,6 +1398,27 @@ agent:
             )
             self.assertEqual(result.exit_code, 0, result.output)
             self.assertIs(add.call_args.kwargs["adopt"], False)
+
+    def test_cli_add_passes_empty(self):
+        from typer.testing import CliRunner
+
+        from bsec import cli
+
+        with mock.patch.object(projects, "cmd_project_add") as add:
+            result = CliRunner().invoke(
+                cli.app,
+                ["project", "add", "foo", "--empty",
+                 "--config", str(self.config)],
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertIs(add.call_args.kwargs["empty"], True)
+            result = CliRunner().invoke(
+                cli.app,
+                ["project", "add", "foo",
+                 "--config", str(self.config)],
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertIs(add.call_args.kwargs["empty"], False)
 
 
 class GithubTokenResolutionTest(unittest.TestCase):
@@ -1469,6 +1628,21 @@ class ProjectCreateToolTest(unittest.TestCase):
             kw = cp.call_args.kwargs
             self.assertEqual(kw["canonical"], "gitserver")
             self.assertEqual(kw["template"], "pages-vue")
+
+    def test_tool_passes_empty(self):
+        with tempfile.TemporaryDirectory() as td:
+            sec = self._secretary(Path(td))
+            self.addCleanup(sec.close)
+            with mock.patch(
+                "bsec.projects.create_project", return_value={}
+            ) as cp:
+                sec._tool_project_create("x", empty="true")
+            self.assertIs(cp.call_args.kwargs["empty"], True)
+            with mock.patch(
+                "bsec.projects.create_project", return_value={}
+            ) as cp:
+                sec._tool_project_create("x")
+            self.assertIs(cp.call_args.kwargs["empty"], False)
 
     def test_mirror_tool_wraps_cmd_mirror(self):
         with tempfile.TemporaryDirectory() as td:

@@ -109,10 +109,14 @@ summarized in `docs/project-features/docker-runtime.md`.
   sudoers, `safe.directory`, group perms); `user runas <name> CMD...`
   runs a command as the agent via interactive sudo.
 - `bsec project add|rm|list` — mint (`agent.projects.skeleton` or
-  packaged `skeleton/`), import, or adopt (`--adopt`: register a repo
+  packaged `skeleton/`), import, adopt (`--adopt`: register a repo
   already on the store — pushed by hand or by another env — without
   minting/cloning/pushing; requires `<name>.git` with a `main`
-  branch) the canonical repo onto the shared gitserver store,
+  branch) or empty-create (`--empty`: no seed commit, so real
+  history can be pushed/imported later without an unrelated-history
+  merge; `repo_url` on the existing registration is the late import,
+  accepted only while the store repo stays empty) the canonical
+  repo onto the shared gitserver store,
   optional GitHub mirror via `agent.projects.github`,
   `--canonical gitserver|host` (`host` = legacy `repos_root` escape
   hatch), `--template`.

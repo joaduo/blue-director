@@ -93,6 +93,27 @@ stays a downstream mirror; the store is canonical from that point.
 `--canonical host` keeps the old shape (a local repo under
 `repos_root`) for tests and local-only fixtures.
 
+`--empty` / `project_create empty=true` creates `<name>.git` through
+the `init` wire verb and pushes **nothing** — no seed commit, no
+README. That is the way to bring in an existing external repo whose
+history must land verbatim: the store is append-only
+(`denyNonFastForwards`), so a seeded repo can never be replaced —
+every import would need an unrelated-history merge. `--empty`
+combines with `--github` (the upstream remote is created empty too
+and recorded for `mirror`) but refuses `--repo-url`, `--template`,
+`--adopt` and `--canonical host`. An empty project registers like
+any other, but it is **not dispatchable**: the agent clone lands on
+an unborn HEAD and `setup_plan` refuses until the repo has commits —
+land real history first (a `repo_url` import or a manual push).
+
+The same `repo_url` argument doubles as the **late import** on an
+already-registered project: `bsec project add <name> --repo-url
+<url>` / `project_create repo_url=<url>` is accepted only while the
+registered store repo still has no commits — exactly the window
+`--empty` creates. Once any commit exists the call keeps refusing
+"already exists", since an import past that point could only land
+as an unrelated-history merge.
+
 `--adopt` / `project_create adopt=true` registers a repo that is
 **already on the store** — pushed by hand or created by another
 environment — without minting, cloning, seeding or pushing anything.

@@ -187,7 +187,12 @@ agent:
     # the local-only escape hatch for tests/fixtures. adopt=true
     # (--adopt) instead registers a repo already on the store —
     # pushed by hand or by another env — without minting or pushing;
-    # it must exist and have a main branch.
+    # it must exist and have a main branch. empty=true (--empty)
+    # creates <name>.git with NO seed commit so real history can be
+    # pushed or imported later without an unrelated-history merge —
+    # repo_url on an already-registered project is the late-import
+    # path and lands only while the store repo stays empty (dispatch
+    # refuses until it has commits).
     github:
       # Dedicated GitHub identity for project_create: creates remotes,
       # clones repo_url imports and pushes — agent checkouts never see
