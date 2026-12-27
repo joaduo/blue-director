@@ -246,8 +246,8 @@ lane_fast() {
   dexec blue-setup --check || die "blue-setup --check failed"
 
   step "project_create release-e2e (canonical gitserver remote)"
-  # github defaults ON for minting — no identity exists in the
-  # zero-credential lane, so mint the gitserver-store remote only.
+  # github is opt-in — no identity exists in the zero-credential
+  # lane, so mint the gitserver-store remote only (the default).
   reply="$(chat '__cmd:project_create {"name":"release-e2e","github":false}')"
   no_error "$reply"
   # ConfigWatcher hot-reloads agent_config.yaml asynchronously —

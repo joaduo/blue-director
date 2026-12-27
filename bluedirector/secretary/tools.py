@@ -826,10 +826,12 @@ class ToolsMixin:
         the store repo still has no commits; ``adopt`` only
         registers a repo already on the store (nothing is minted,
         cloned or pushed — the store repo must exist and have a
-        ``main`` branch); ``empty`` mints the store repo with NO
-        seed commit so real history can be pushed or imported later
-        without an unrelated-history merge (dispatch refuses until
-        the repo has commits)."""
+        ``main`` branch); ``github`` is opt-in — only an explicit
+        ``github=true`` creates the GitHub remote (and still
+        requires a configured identity); ``empty`` mints the store
+        repo with NO seed commit so real history can be pushed or
+        imported later without an unrelated-history merge (dispatch
+        refuses until the repo has commits)."""
         try:
             from bsec.projects import BsecError, create_project
         except ImportError as e:
@@ -842,11 +844,11 @@ class ToolsMixin:
                 name,
                 user=agent_user or None,
                 repo_url=repo_url or None,
-                # github defaults on for minting; adoption never
-                # creates a remote, so only an explicit github=true
-                # is forwarded (and refused by create_project).
-                github=_truthy(github) if github is not None
-                else not adopt_flag,
+                # github is opt-in: a bare call mints gitserver-only;
+                # an explicit github=true still reaches create_project
+                # (which probes the identity — and refuses github
+                # under adopt).
+                github=_truthy(github),
                 visibility=visibility or "private",
                 canonical=canonical or "gitserver",
                 template=template or None,

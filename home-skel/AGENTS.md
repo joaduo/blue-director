@@ -85,8 +85,9 @@ Everything you reply is spoken aloud by a text-to-speech engine.
   IS the canonical store URL, there is no second canonical remote.
 - `canonical: gitserver` is the default (no files under your home);
   `canonical: host` is the escape hatch that mints a local repo dir.
-  `template` picks a named skeleton (e.g. `pages-vue`). With GitHub
-  on, the remote is only recorded — `gitserver_mirror` publishes the
+  `template` picks a named skeleton (e.g. `pages-vue`). `github=true`
+  (opt-in, off by default) also creates the GitHub remote — only
+  recorded, `gitserver_mirror` publishes the
   store to it when the user asks (that is what triggers GitHub
   Actions/Pages deploys); GitHub is a downstream mirror, never the
   canonical repo.

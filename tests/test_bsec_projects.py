@@ -1584,7 +1584,8 @@ class ProjectCreateToolTest(unittest.TestCase):
             self.assertIsNone(kw["template"])
             self.assertTrue(kw["config_path"].endswith("agent_config.yaml"))
 
-    def test_tool_defaults_github_true(self):
+    def test_tool_defaults_github_false(self):
+        """github is opt-in — a bare call mints gitserver-only."""
         with tempfile.TemporaryDirectory() as td:
             sec = self._secretary(Path(td))
             self.addCleanup(sec.close)
@@ -1592,10 +1593,10 @@ class ProjectCreateToolTest(unittest.TestCase):
                 "bsec.projects.create_project", return_value={}
             ) as cp:
                 sec._tool_project_create("x")
-            self.assertIs(cp.call_args.kwargs["github"], True)
+            self.assertIs(cp.call_args.kwargs["github"], False)
             self.assertIs(cp.call_args.kwargs["adopt"], False)
 
-    def test_tool_passes_adopt_and_skips_github_default(self):
+    def test_tool_passes_adopt_and_explicit_github(self):
         with tempfile.TemporaryDirectory() as td:
             sec = self._secretary(Path(td))
             self.addCleanup(sec.close)
@@ -1605,10 +1606,9 @@ class ProjectCreateToolTest(unittest.TestCase):
                 sec._tool_project_create("x", adopt="true")
             kw = cp.call_args.kwargs
             self.assertIs(kw["adopt"], True)
-            # the github mint default is suppressed under adopt; an
-            # explicit github=true still reaches create_project (which
-            # refuses the combination)
             self.assertIs(kw["github"], False)
+            # an explicit github=true still reaches create_project
+            # (which refuses the adopt+github combination)
             with mock.patch(
                 "bsec.projects.create_project", return_value={}
             ) as cp:
